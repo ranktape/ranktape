@@ -35,6 +35,45 @@ describe('what is kept near', () => {
     expect(await notes(a.id)).toEqual([]);
   });
 
+  test('who is connected, asked at every opening of Home, crosses once; an AI whose permission ended is not on the list', async () => {
+    const { agentsFor } = await import('../setup/routes');
+    const { createTeam, createUser } = await import('../auth/accounts');
+    const owner = await createUser({ email: `near${++n}@example.com`, password: 'long enough password', name: 'N' });
+    const site = await createSite({ domain: `near-ai${n}.com`, teamId: (await createTeam('T', owner.id)).id });
+    const token = (name: string, made: number, ends: number) =>
+      db.together([
+        [
+          'INSERT INTO oauth_clients (client_id, name, redirect_uris, kind, created_at, auth_method) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (client_id) DO NOTHING',
+          `c-${name}${n}`,
+          name,
+          '[]',
+          'dcr',
+          made,
+          'none',
+        ],
+        [
+          'INSERT INTO oauth_tokens (token_hash, kind, family, client_id, user_id, team_id, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          `t-${name}${made}${n}`,
+          'access',
+          'f',
+          `c-${name}${n}`,
+          owner.id,
+          site.team_id,
+          'mcp',
+          made,
+          ends,
+        ],
+      ]);
+    const now = Date.now();
+    await token('Claude', now - 5000, now + 60_000);
+    await token('Claude', now - 9000, now + 60_000);
+    await token('Grok', now - 1000, now - 10);
+    const home = () => personWaits(() => agentsFor(site));
+    expect(await home()).toEqual([{ name: 'Claude', via: 'mcp', at: now - 5000 }]);
+    await Bun.sleep(5);
+    expect(await far(home)).toBe(0);
+  });
+
   test('what a caller does to its rows stays with that caller', async () => {
     const s = await createSite({ domain: `near-c${++n}.com` });
     await ROW(s.id, `c${n}`);
@@ -160,6 +199,20 @@ describe('what is kept near', () => {
     expect(await get('near:b')).toBe(2);
     await db.run("DELETE FROM kv WHERE k LIKE 'near:%'");
     expect(await get('near:a')).toBeNull();
+  });
+
+  test('NEAR_MB=0 switches it off, and no word about it means 128 MB', async () => {
+    const asks = (mb?: string) => {
+      const { NEAR_MB: _, ...env } = process.env;
+      const code = `const { near } = await import('${import.meta.dir}/near.ts'); let n = 0;
+        for (let i = 0; i < 3; i++) await near('SELECT * FROM goals WHERE site_id = ?', ['s'], async () => [{ n: ++n }], () => {}); console.log(n);`;
+      return Bun.spawnSync([process.execPath, '-e', code], {
+        env: { ...env, ...(mb === undefined ? {} : { NEAR_MB: mb }) },
+      })
+        .stdout.toString()
+        .trim();
+    };
+    expect([asks('0'), asks(), asks('16')]).toEqual(['3', '1', '1']);
   });
 
   test('nothing is kept of what may be used once, locks something or is different each time', () => {

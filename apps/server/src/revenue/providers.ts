@@ -54,7 +54,7 @@ const refFrom = (...vals: unknown[]): string | undefined => {
   return undefined;
 };
 const meta = (m: J | undefined | null) =>
-  m && typeof m === 'object' ? refFrom(m.omh_ref, m.omh_vid, m.ranktape_ref, m.omhuman_ref) : undefined;
+  m && typeof m === 'object' ? refFrom(m.omh_ref, m.omh_vid, m.ranktape_ref) : undefined;
 const ourReference = (v: unknown): string | undefined =>
   typeof v === 'string' && /^[pv]_[A-Za-z0-9]{8,40}$/.test(v) ? v : undefined;
 const str = (v: unknown) => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : undefined);

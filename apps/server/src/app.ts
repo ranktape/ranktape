@@ -7,7 +7,7 @@ import { withoutMoney } from './auth/guest';
 import { dataChanged } from './api/fresh';
 import { botRoutes, noteRender } from './ingest/bots';
 import { timingSafeEqual } from 'node:crypto';
-import { CLI_FILE, cliCommand, cliRun, oldCliCommand } from './lib/cli';
+import { CLI_FILE, cliCommand, cliRun } from './lib/cli';
 import { askedForFile, cameTo, movedPage } from './lib/address';
 import { noteTestVisit } from './setup/first-visit';
 import { Hono, type Context } from 'hono';
@@ -120,6 +120,7 @@ import { cachedIcon, cleanDomain, loadIcon, type Icon } from './icons/icons';
 import * as indexnow from './growth/indexnow';
 import { homeFor, xmlFor } from './getfound/map';
 import { ROBOTS } from './lib/robots';
+import { callerGate, networkGate } from './lib/gate';
 import { HttpError, clientIp, readGeo, readJson } from './lib/http';
 import { networksFrom } from './lib/networks';
 import { placesFrom } from './lib/places';
@@ -272,7 +273,7 @@ async function door(
       noteTestVisit(payload, res, now);
       if (res.fingerprint && res.event)
         await notePrint(res.site, res.event.path, res.fingerprint, res.event.visitor_id, now);
-      await indexnow
+      void indexnow
         .discover(res.site, res.url, res.event?.status)
         .catch(orElse(undefined, '[indexnow] telling about a new page', res.site.domain));
     }
@@ -404,6 +405,8 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     });
   }
 
+  app.use('*', networkGate);
+
   app.use('*', async (c, next) => {
     const to = movedPage(c);
     return to ? c.body(null, 302, { Location: to, 'Cache-Control': 'no-store' }) : next();
@@ -429,7 +432,6 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     await next();
     try {
       c.res.headers.set('X-RankTape-CLI', cliCommand());
-      if (config.oldOrigins.length) c.res.headers.set('X-RankTape-CLI', oldCliCommand());
       if (cameTo(c) !== config.appUrl) c.res.headers.set('X-RankTape-App', config.appUrl);
       if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'private, no-store');
     } catch {}
@@ -438,12 +440,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.use('/api/sites/*', async (c, next) => {
     const cliLike =
       /^Bearer /i.test(c.req.header('authorization') || '') && /^node$/i.test(c.req.header('user-agent') || '');
-    if (
-      cliLike &&
-      !c.req.header('x-ranktape-cli-version') &&
-      !c.req.header('x-ranktape-cli-version') &&
-      /\/(setup|integrations)(\/|$|\?)/.test(c.req.path)
-    ) {
+    if (cliLike && !c.req.header('x-ranktape-cli-version') && /\/(setup|integrations)(\/|$|\?)/.test(c.req.path)) {
       const id = c.req.path.split('/')[3] || '';
       const site = getSite(id)?.domain ?? id;
       return c.json(
@@ -685,7 +682,6 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     });
   };
   app.get('/downloads/ranktape-wordpress.zip', plugin);
-  app.get('/downloads/ranktape-wordpress.zip', plugin);
 
   app.get('/cli/:file', (c) => {
     if (!CLI_FILE.test(c.req.param('file'))) return c.json({ error: 'Not found' }, 404);
@@ -752,6 +748,8 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.use('/api/keys', authenticate);
   app.use('/oauth/authorize', authenticate);
 
+  app.use('/api/*', callerGate);
+
   const DEMO_READS = [
     /^\/api\/auth\/(logout|demo)$/,
     /^\/api\/sites\/[^/]+\/links\/suggest$/,
@@ -792,9 +790,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     const status = c.res.status;
     if (status === 401 || status === 404) return;
     const who =
-      p.kind === 'key'
-        ? cliAgent(p.key.name, c.req.header('x-ranktape-agent') ?? c.req.header('x-ranktape-agent'))
-        : await appName(p.grant.clientId);
+      p.kind === 'key' ? cliAgent(p.key.name, c.req.header('x-ranktape-agent')) : await appName(p.grant.clientId);
     noteAct(site.id, {
       who,
       via: p.kind === 'key' ? 'cli' : 'mcp',
@@ -809,8 +805,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     await next();
     const guest = c.get('guest');
     if (!c.res.ok || !(c.res.headers.get('content-type') ?? '').includes('application/json')) return;
-    let hidden = Boolean(guest && !guest.money);
-    if (!hidden) return;
+    if (!guest || guest.money) return;
     const body = withoutMoney(await c.res.json());
     const headers = new Headers(c.res.headers);
     headers.delete('content-length');

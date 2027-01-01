@@ -217,13 +217,11 @@ export function receipt(w: WhyIn): Receipt {
     return {
       id,
       clicks: whole[id],
-      searches: same
-        .slice(0, 6)
-        .map((x) => ({
-          ...x,
-          did: Math.round(x.did),
-          position: [Math.round(x.position[0] * 10) / 10, Math.round(x.position[1] * 10) / 10],
-        })),
+      searches: same.slice(0, 6).map((x) => ({
+        ...x,
+        did: Math.round(x.did),
+        position: [Math.round(x.position[0] * 10) / 10, Math.round(x.position[1] * 10) / 10],
+      })),
       pages: w.moved
         .filter((m) => m.to === id)
         .sort((a, b) => Math.abs(b.c1 - b.c0) - Math.abs(a.c1 - a.c0))

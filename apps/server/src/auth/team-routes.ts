@@ -3,6 +3,7 @@ import { config } from '../config';
 import { sitesForTeams } from '../db/app';
 import { canEmail, sendEmail } from '../lib/email';
 import { HttpError, readJson } from '../lib/http';
+import { limits } from '../lib/ratelimit';
 import { deleteTeam, EraseBlocked } from './erase';
 import {
   createApiKey,
@@ -12,6 +13,7 @@ import {
   listApiKeys,
   listInvites,
   listMembers,
+  normalizeEmail,
   removeMember,
   renameTeam,
   revokeApiKey,
@@ -66,6 +68,11 @@ teamRoutes.post('/:team/invites', async (c) => {
     throw new HttpError(403, 'Confirm your email address first (check your inbox), then invite people.');
   const team = (await getTeam(id))!;
   const body = await readJson<{ email: string; role: Role }>(c);
+  if (
+    emailed &&
+    (!limits.invites.take(id) || !limits.emailPerAddress.take(`invite:${normalizeEmail(body?.email ?? '')}`))
+  )
+    throw new HttpError(429, 'Many invitations just now. Try again in an hour.');
   let invite: { token: string; id: string };
   try {
     invite = await createInvite(id, body?.email || '', body?.role || 'member', user.id);

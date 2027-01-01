@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { MARKETS } from '@ranktape/shared/src/markets';
-import { hardWord, type RaceRow, type Racer, type RaceView, type Seat, type Side } from '@ranktape/shared/src/race';
+import {
+  hardWord,
+  type RaceRow,
+  type Racer,
+  type RaceView,
+  type Seat,
+  type Side,
+  type Taken,
+} from '@ranktape/shared/src/race';
 import { ApiError, send, toast, useData } from '../../api';
 import { useApp } from '../../context';
-import { compact, timeAgo } from '../../format';
+import { compact, money, timeAgo } from '../../format';
 import { useLiveEvent } from '../../live';
 import { usePhone } from '../../media';
 import { Icon } from '../../components/icons';
 import { Flag, SiteIcon } from '../../components/logos';
 import type { PaneDef } from '../../components/Panes';
-import { Button, IconButton, InfoTip, Modal, Spinner } from '../../components/ui';
+import { Button, IconButton, InfoTip, Modal, Spinner, Tabs } from '../../components/ui';
 import { runnable } from './pagesAsk';
 import { busiest, monthOf, spot } from './raceTrack';
 import { CopyPrompt, useCli } from './shared';
@@ -24,6 +32,12 @@ const SIDE: Record<Side, { label: string; says: string; none: string }> = {
 const WANT = { learn: 'to learn', compare: 'to compare', buy: 'to buy', find: 'to find one site' } as const;
 
 const day = (at: number) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const FITS: Record<NonNullable<RaceRow['why']>['kind'], (w: string) => string> = {
+  yours: () => 'Google already shows you for it',
+  about: (w) => `About your ${w}`,
+  page: (w) => `Their page is about ${w}`,
+  both: (w) => `${w} rivals are found for it`,
+};
 const placeWord = (p: number) => (Number.isInteger(p) ? String(p) : p.toFixed(1));
 
 function raceAsk(domain: string, r: RaceRow): string {
@@ -31,11 +45,22 @@ function raceAsk(domain: string, r: RaceRow): string {
   const them = lead
     ? ` ${lead.host} is at place ${placeWord(lead.place)}${/^https?:/.test(lead.page) ? ` with ${lead.page}` : ''}.`
     : '';
+  const won = r.smaller
+    ? ` ${r.smaller.host} has weaker links than we do and is at place ${r.smaller.place}${/^https?:/.test(r.smaller.page) ? ` with ${r.smaller.page}` : ''}, so this can be won: look at what that page does right.`
+    : '';
   const work = r.page
     ? `My page about it is ${r.page}${r.you ? `, at place ${placeWord(r.you.place)}` : ', and Google does not show it yet'}. Open both pages. Tell me what theirs answers that mine doesn't. Then make my page better: answer the search in its first lines, and add facts only we have (our numbers, our screenshots, what we learned). Don't write a second page about the same thing.`
     : `I have no page about it. First tell me if it fits what I really offer; if it doesn't, stop there. If it does, run \`ranktape grow brief "${r.q}"\` and write one page that answers it better, with something only we can say.`;
-  return `The search is "${r.q}", for ${domain}.${them} ${work} Never copy their words, never make up a fact or a number, never add pages by the dozen. Show me before it goes live.`;
+  const ai = r.ai
+    ? ` AI assistants open ${r.ai.page} when somebody asks "${r.ai.question}". Read it, and tell me how we could honestly be named there.`
+    : '';
+  return `The search is "${r.q}", for ${domain}.${them}${won} ${work}${ai} Never copy their words, never make up a fact or a number, never add pages by the dozen. Show me before it goes live.`;
 }
+
+const worthMoney = (w: NonNullable<RaceRow['worth']>, currency: string): string =>
+  w.money
+    ? `${w.money.low >= 1 ? `${money(w.money.low, currency)} to` : 'up to'} ${money(w.money.high, currency)}`
+    : '';
 
 function Face({ host, you, size = 26 }: { host: string; you?: boolean; size?: number }) {
   return (
@@ -105,7 +130,9 @@ function Opened({
   ask,
   canEdit,
   onChecked,
+  onUsed,
 }: {
+  onUsed: () => void;
   r: RaceRow;
   v: RaceView;
   own: string;
@@ -113,7 +140,7 @@ function Opened({
   canEdit: boolean;
   onChecked: () => void;
 }) {
-  const { base } = useApp();
+  const { base, site } = useApp();
   const phone = usePhone();
   const [busy, setBusy] = useState(false);
   const top = busiest(r.months, r.month);
@@ -139,6 +166,10 @@ function Opened({
     top && `Busiest in ${top}`,
     r.cpc !== null && r.cpc > 0 && `Advertisers pay $${r.cpc.toFixed(2)} a click`,
     r.reach && `You already hold page one for ${r.held} searches at least this hard`,
+    r.smaller && `${r.smaller.host} has weaker links than you, and is at ${r.smaller.place}`,
+    r.worth &&
+      `About ${compact(r.worth.visits)} more visits a month at ${r.worth.place}${r.worth.money ? `, ${worthMoney(r.worth, site.currency)} here` : ''}`,
+    r.why && !r.you && FITS[r.why.kind](r.why.with),
   ].filter(Boolean);
   return (
     <div className="fade-in grid grid-cols-1 gap-x-10 gap-y-5 px-1.5 pb-6 pt-2 sm:px-3 lg:grid-cols-[minmax(0,1fr)_260px]">
@@ -185,7 +216,7 @@ function Opened({
         )}
         {canEdit && (
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <CopyPrompt text={ask} id={`race:${r.q}`} label="Give it to my AI" className={BTN} />
+            <CopyPrompt text={ask} id={`race:${r.q}`} label="Give it to my AI" className={BTN} onUsed={onUsed} />
             {v.on && (
               <button type="button" onClick={() => void check()} disabled={busy} className={BTN_QUIET}>
                 {busy ? <Spinner /> : <Icon name="refresh" size={16} />} Check Google now
@@ -533,6 +564,55 @@ function RivalPicker({ v, onDone }: { v: RaceView; onDone: () => void }) {
   );
 }
 
+const CAME: Record<Taken['came'], { says: string; tone: string }> = {
+  up: { says: 'Up', tone: 'text-up-good' },
+  down: { says: 'Down', tone: 'text-[var(--down-bad)]' },
+  same: { says: 'The same', tone: 'text-muted' },
+  early: { says: 'Too early', tone: 'text-muted' },
+  unknown: { says: 'Not known', tone: 'text-muted' },
+};
+
+function Came({ taken }: { taken: Taken[] }) {
+  const [all, setAll] = useState(false);
+  const judged = taken.filter((t) => t.came !== 'early' && t.came !== 'unknown');
+  const where = (p: number | null) => (p === null ? '–' : placeWord(p));
+  const said = (p: number | null) => (p === null ? 'not found' : `place ${placeWord(p)}`);
+  return (
+    <div className="min-w-0 border-t border-[var(--border)] pt-3 lg:col-span-2" aria-label="What came of it">
+      <header className="flex min-h-9 items-center gap-1">
+        <h3 className="card-h">What came of it</h3>
+        <InfoTip>
+          Each search you took on, with your place that day and now. Google needs about four weeks, so nothing is judged
+          before. Other things move places too.
+        </InfoTip>
+        <span className="flex-1" />
+        {judged.length > 0 && (
+          <span className="text-[16px] text-muted">
+            <b className="tnum font-semibold text-ink">{judged.filter((t) => t.came === 'up').length}</b> of{' '}
+            {judged.length} went up
+          </span>
+        )}
+      </header>
+      <ul>
+        {(all ? taken : taken.slice(0, 3)).map((t) => (
+          <li key={t.q} className="flex min-h-10 items-center gap-3 text-[16px]">
+            <span className="min-w-0 flex-1 truncate" title={`${t.q}, since ${day(t.at)}`}>
+              {t.q}
+            </span>
+            <span className="tnum shrink-0 text-muted" title={`${said(t.was)}, then ${said(t.now)}`}>
+              {where(t.was)} → <b className="font-semibold text-ink">{where(t.now)}</b>
+            </span>
+            <span className={`w-[88px] shrink-0 truncate text-right ${CAME[t.came].tone}`} title={CAME[t.came].says}>
+              {CAME[t.came].says}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {!all && taken.length > 3 && <ShowAll n={taken.length} onClick={() => setAll(true)} />}
+    </div>
+  );
+}
+
 export function useRace(): PaneDef[] {
   const { base, canEdit, isDemo, site } = useApp();
   const phone = usePhone();
@@ -540,7 +620,9 @@ export function useRace(): PaneDef[] {
   const [side, setSide] = useState<Side | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [all, setAll] = useState(false);
+  const [others, setOthers] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [move, setMove] = useState(0);
   const cli = useCli();
   const v = q.data;
   const edit = canEdit && !isDemo;
@@ -557,7 +639,8 @@ export function useRace(): PaneDef[] {
   }, [reading, reload]);
   const picked =
     side ?? (v ? (v.sides.behind || v.sides.theirs ? (v.sides.theirs ? 'theirs' : 'behind') : 'ahead') : 'theirs');
-  const rows = useMemo(() => (v ? v.rows.filter((r) => r.side === picked) : []), [v, picked]);
+  const rows = useMemo(() => (v ? v.rows.filter((r) => r.fits && r.side === picked) : []), [v, picked]);
+  const unsure = useMemo(() => (v ? v.rows.filter((r) => !r.fits) : []), [v]);
   const one = (body: ReactNode): PaneDef[] => [{ key: 'race', label: 'Found', icon: 'visitors', body }];
   if (!v)
     return one(
@@ -598,7 +681,23 @@ export function useRace(): PaneDef[] {
     );
   }
 
-  const start = v.rows.find((r) => r.q === v.start) ?? null;
+  const moves = v.moves.flatMap((m) => v.rows.find((r) => r.q === m) ?? []);
+  const start = moves[move] ?? moves[0] ?? null;
+  const took = (r: RaceRow) =>
+    void send('POST', `${base}/grow/race/took`, { q: r.q }).then(reload, (e) => toast((e as Error).message, 'bad'));
+  const line = (r: RaceRow, i: number) => (
+    <Row key={r.q} r={r} own={own} i={i} open={open === r.q} onOpen={() => setOpen(open === r.q ? null : r.q)}>
+      <Opened
+        r={r}
+        v={v}
+        own={own}
+        ask={runnable(raceAsk(site.domain, r), cli)}
+        canEdit={edit}
+        onChecked={reload}
+        onUsed={() => took(r)}
+      />
+    </Row>
+  );
   const first = phone ? 8 : 10;
   const shown = all ? rows : rows.slice(0, first);
   const oldest = Math.min(...v.racers.map((r) => r.at ?? Infinity));
@@ -691,39 +790,102 @@ export function useRace(): PaneDef[] {
           </div>
           {start && (
             <div className="min-w-0 max-lg:border-t max-lg:border-[var(--border)] max-lg:pt-3 lg:border-l lg:border-[var(--border)] lg:pl-12">
-              <h2 className="card-h flex h-9 items-center">Start here</h2>
-              <div className="mt-1 text-[22px] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-[26px]">
-                {start.q}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[16px] text-ink-2">
-                {start.volume !== null && (
-                  <span title="People who search it a month">
-                    <b className="tnum font-semibold text-ink">{compact(start.volume)}</b> a month
-                  </span>
-                )}
-                <Hard d={start.difficulty} reach={start.reach} />
-                {!start.reach && (
-                  <span className="min-w-0 truncate text-muted">
-                    {start.page ? pageName(start.page) : 'No page yet'}
-                  </span>
-                )}
-              </div>
-              <div className="mt-3 pr-3">
-                <Track r={start} own={own} i={0} />
-              </div>
-              {edit && (
-                <div className="mt-4">
-                  <CopyPrompt
-                    primary
-                    text={runnable(raceAsk(site.domain, start), cli)}
-                    id="race-start"
-                    label="Give it to my AI"
-                    className={BTN}
+              <header className="flex h-9 items-center justify-between gap-3">
+                <h2 className="card-h">
+                  {moves.length > 1 ? `Your ${moves.length === 2 ? 'two' : 'three'} moves` : 'Start here'}
+                </h2>
+                {moves.length > 1 && (
+                  <Tabs
+                    value={String(moves.indexOf(start))}
+                    options={moves.map((m, n) => [
+                      String(n),
+                      <span key={m.q} title={m.q} className="num px-1">
+                        {n + 1}
+                      </span>,
+                    ])}
+                    onChange={(n) => setMove(Number(n))}
                   />
+                )}
+              </header>
+              <div key={start.q} className="fade-in">
+                <div className="mt-1 text-[22px] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere] sm:text-[26px]">
+                  {start.q}
                 </div>
-              )}
+                <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[16px] text-ink-2">
+                  {start.volume !== null && (
+                    <span title="People who search it a month">
+                      <b className="tnum font-semibold text-ink">{compact(start.volume)}</b> a month
+                    </span>
+                  )}
+                  <Hard d={start.difficulty} reach={start.reach} />
+                  {!start.reach && (
+                    <span className="min-w-0 truncate text-muted">
+                      {start.page ? pageName(start.page) : 'No page yet'}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-3 pr-3">
+                  <Track r={start} own={own} i={0} />
+                </div>
+                {start.smaller && (
+                  <p
+                    className="mt-2 flex min-w-0 items-center gap-2 text-[16px]"
+                    title={`How strong their links are: ${start.smaller.strength} of 100. Yours: ${start.smaller.yours}.`}
+                  >
+                    <Face host={start.smaller.host} size={22} />
+                    <span className="min-w-0 truncate">
+                      {start.smaller.host}{' '}
+                      <span className="text-muted">is smaller than you, and at {start.smaller.place}</span>
+                    </span>
+                  </p>
+                )}
+                {start.worth && (
+                  <p className="mt-2 flex flex-wrap items-center gap-x-1.5 text-[16px]">
+                    <b className="tnum font-semibold text-up-good">+{compact(start.worth.visits)}</b>
+                    <span className="text-muted">visits a month at {start.worth.place}</span>
+                    {start.worth.money && (
+                      <b className="tnum font-semibold">· {worthMoney(start.worth, site.currency)}</b>
+                    )}
+                    <InfoTip>
+                      How often people press you at that place on Google
+                      {start.worth.money
+                        ? `, and what ${start.worth.money.sales} sales from search brought you in 90 days`
+                        : ''}
+                      . A guess from your own past, not a promise.
+                    </InfoTip>
+                  </p>
+                )}
+                {start.ai && (
+                  <p
+                    className="mt-2 flex min-w-0 items-center gap-2 text-[16px]"
+                    title={`Opened in ${start.ai.times} of ${start.ai.of} answers to "${start.ai.question}".`}
+                  >
+                    <Face host={start.ai.host} size={22} />
+                    <span className="min-w-0 truncate">
+                      <a className="hover:underline" href={start.ai.page} target="_blank" rel="noopener noreferrer">
+                        {start.ai.host}
+                      </a>{' '}
+                      <span className="text-muted">is what AI reads for this</span>
+                    </span>
+                  </p>
+                )}
+                {edit && (
+                  <div className="mt-4">
+                    <CopyPrompt
+                      key={start.q}
+                      primary
+                      text={runnable(raceAsk(site.domain, start), cli)}
+                      id="race-start"
+                      label="Give it to my AI"
+                      className={BTN}
+                      onUsed={() => took(start)}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           )}
+          {v.taken.length > 0 && <Came taken={v.taken} />}
         </section>
       ),
     },
@@ -782,29 +944,23 @@ export function useRace(): PaneDef[] {
               <span className="w-[96px] shrink-0">To win</span>
             </div>
           )}
-          <ol className="line-list">
-            {shown.map((r, i) => (
-              <Row
-                key={r.q}
-                r={r}
-                own={own}
-                i={i}
-                open={open === r.q}
-                onOpen={() => setOpen(open === r.q ? null : r.q)}
-              >
-                <Opened
-                  r={r}
-                  v={v}
-                  own={own}
-                  ask={runnable(raceAsk(site.domain, r), cli)}
-                  canEdit={edit}
-                  onChecked={reload}
-                />
-              </Row>
-            ))}
-          </ol>
+          <ol className="line-list">{shown.map(line)}</ol>
           {!rows.length && <p className="py-8 text-center text-[16px] text-muted">{SIDE[picked].none}</p>}
           {rows.length > shown.length && <ShowAll n={rows.length} onClick={() => setAll(true)} />}
+          {picked === 'theirs' && unsure.length > 0 && (
+            <div className="mt-3">
+              <button
+                type="button"
+                aria-expanded={others}
+                onClick={() => setOthers(!others)}
+                className="press inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-[16px] text-muted hover:text-ink"
+              >
+                <b className="tnum font-semibold">{unsure.length.toLocaleString('en-US')}</b> others, likely not for you
+                <Icon name="chevronDown" size={16} className={`transition-transform ${others ? 'rotate-180' : ''}`} />
+              </button>
+              {others && <ol className="line-list fade-in opacity-80">{unsure.slice(0, 40).map(line)}</ol>}
+            </div>
+          )}
           {(reading || v.stopped || v.homeless.length > 0) && (
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-muted">
               {reading && (

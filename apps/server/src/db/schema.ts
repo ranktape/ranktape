@@ -1663,4 +1663,10 @@ UPDATE teams SET hobby_sites = 2 WHERE plan IN ('hobby', 'trial') AND (SELECT co
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS born TEXT NOT NULL DEFAULT '';
 `,
   },
+  {
+    id: '067_starts_with',
+    sql: `
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS starts_with TEXT;
+`,
+  },
 ];

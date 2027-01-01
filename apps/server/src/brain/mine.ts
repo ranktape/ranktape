@@ -267,15 +267,13 @@ function viewOf(k: Kept): SiteWeek | null {
     answer: n.answer,
     more: n.spare.length > 0,
     results: n.results,
-    before: k.past
-      .slice(0, SHOW_WEEKS)
-      .map((p) => ({
-        week: p.week,
-        states: p.states,
-        job: p.job?.title ?? null,
-        done: p.answer?.what === 'done',
-        came: p.outcome?.verdict ?? null,
-      })),
+    before: k.past.slice(0, SHOW_WEEKS).map((p) => ({
+      week: p.week,
+      states: p.states,
+      job: p.job?.title ?? null,
+      done: p.answer?.what === 'done',
+      came: p.outcome?.verdict ?? null,
+    })),
     rules: n.rules,
     news: n.news,
   };

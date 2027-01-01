@@ -58,7 +58,7 @@ export function liveCommit(cwd: string, asked?: string): string {
 const READABLE =
   /\.(tsx?|jsx?|mjs|cjs|mdx?|astro|vue|svelte|html?|liquid|njk|hbs|php|txt|xml|json|toml|ya?ml|csv)$|(^|\/)(_redirects|_headers|\.htaccess|robots\.txt)$/i;
 const SKIP =
-  /(^|\/)(\.agents|\.claude|\.codex|\.cursor|\.gemini|node_modules|\.next|dist|build|out|coverage|\.git|\.ranktape|\.ranktape|\.vercel|\.svelte-kit|\.astro|\.nuxt|vendor)\/|\.min\.\w+$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock)$/;
+  /(^|\/)(\.agents|\.claude|\.codex|\.cursor|\.gemini|node_modules|\.next|dist|build|out|coverage|\.git|\.ranktape|\.vercel|\.svelte-kit|\.astro|\.nuxt|vendor)\/|\.min\.\w+$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock)$/;
 const MOST_FILES = 600;
 const MOST_LETTERS = 600_000;
 
@@ -289,7 +289,7 @@ function putLauncher(line: string, dir: string): void {
   writeFileSync(join(at, LAUNCHER), launcher(keepCopy(), line));
 }
 
-const MINE = /\.(ranktape|ranktape)\/hook\.mjs/;
+const MINE = /\.ranktape\/hook\.mjs/;
 type Json = Record<string, any>;
 interface App {
   file: string;

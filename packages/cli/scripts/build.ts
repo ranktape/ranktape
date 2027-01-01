@@ -34,7 +34,6 @@ for (const name of ['seo-brain', 'ranktape-grow']) {
   rmSync(join(repo, 'brain/skills', name), { recursive: true, force: true });
   cpSync(join(repo, 'skills', name), join(repo, 'brain/skills', name), { recursive: true });
 }
-for (const f of ['NOTICE']) {
-  if (existsSync(join(repo, f))) cpSync(join(repo, f), join(root, f));
-}
+const notice = [join(repo, 'packages/engine/NOTICE'), join(repo, 'NOTICE')].find((f) => existsSync(f));
+if (notice) cpSync(notice, join(root, 'NOTICE'));
 console.log(`Built ${file}`);

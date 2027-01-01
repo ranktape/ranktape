@@ -189,7 +189,8 @@ type Doc =
   | 'looks'
   | 'spots'
   | 'asked'
-  | 'told';
+  | 'told'
+  | 'taken';
 
 export function withoutFalse<T>(doc: string, value: T): T {
   if (doc === 'serps') {
@@ -2787,14 +2788,12 @@ export async function rankingsSaid(site: Site, opts: { limit?: number } = {}) {
       ...(monthlyOf(numbers.get(x.query.toLowerCase()))
         ? { monthly_searches: monthlyOf(numbers.get(x.query.toLowerCase())) }
         : {}),
-      first_five: x.top
-        .slice(0, 5)
-        .map((t) => ({
-          place: t.place,
-          site: t.host,
-          ...(t.you ? { you: true } : {}),
-          ...(t.competitor ? { competitor: t.competitor } : {}),
-        })),
+      first_five: x.top.slice(0, 5).map((t) => ({
+        place: t.place,
+        site: t.host,
+        ...(t.you ? { you: true } : {}),
+        ...(t.competitor ? { competitor: t.competitor } : {}),
+      })),
     })),
     more: Math.max(0, r.rows.length - limit),
     followed_not_looked_up_yet: r.waiting.slice(0, 50),

@@ -1,7 +1,7 @@
 import { aiOfApp, type AiApp } from '@ranktape/shared/src/ai-apps';
 export { aiOfApp, type AiApp };
 
-export const isOurCli = (agent: string): boolean => agent === 'ranktape CLI' || agent === 'ranktape CLI';
+export const isOurCli = (agent: string): boolean => agent === 'ranktape CLI';
 
 export function aiOfKey(name: string): AiApp | null {
   const i = name.lastIndexOf(' · ');

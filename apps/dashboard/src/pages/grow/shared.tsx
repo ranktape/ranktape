@@ -51,7 +51,9 @@ export function CopyPrompt({
   className = '',
   words = false,
   icon = false,
+  onUsed,
 }: {
+  onUsed?: () => void;
   icon?: boolean;
   text: string;
   label?: string;
@@ -79,6 +81,7 @@ export function CopyPrompt({
           e.stopPropagation();
           if (name) void handOver(text).then(() => setSent(true));
           else copy(text, id);
+          onUsed?.();
         }}
         className={`press grid h-10 w-10 shrink-0 place-items-center rounded-xl hover:bg-hover ${on ? 'text-up-good' : 'text-muted hover:text-ink'} ${className}`}
       >
@@ -92,7 +95,11 @@ export function CopyPrompt({
       data-guide="to-ai"
       disabled={Boolean(name && sent)}
       title={name ? `${name} does it the next time you talk to it` : undefined}
-      onClick={() => (name ? void handOver(text).then(() => setSent(true)) : copy(text, id))}
+      onClick={() => {
+        if (name) void handOver(text).then(() => setSent(true));
+        else copy(text, id);
+        onUsed?.();
+      }}
       className={`press inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl px-4 text-[16px] font-medium ${primary ? 'btn-ink' : 'bg-hover'} ${className}`}
     >
       <Icon name={on ? 'check' : name ? 'ai' : 'copy'} size={15} />

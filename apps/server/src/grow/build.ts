@@ -263,14 +263,12 @@ function said(i: ToolIdea) {
     id: `build:${i.id}`,
     make: i.make,
     name: i.name,
-    searches: i.searches
-      .slice(0, 8)
-      .map((s) => ({
-        search: s.q,
-        ...(s.shown ? { shown_in_4_weeks: s.shown } : {}),
-        ...(s.place ? { place: Math.round(s.place) } : {}),
-        ...(s.volume ? { people_a_month: s.volume } : {}),
-      })),
+    searches: i.searches.slice(0, 8).map((s) => ({
+      search: s.q,
+      ...(s.shown ? { shown_in_4_weeks: s.shown } : {}),
+      ...(s.place ? { place: Math.round(s.place) } : {}),
+      ...(s.volume ? { people_a_month: s.volume } : {}),
+    })),
     ...(i.page ? { put_it_on: i.page } : {}),
     ...(i.rival ? { a_rival_is_found_for_it: { rival: i.rival.host, place: i.rival.place, search: i.rival.q } } : {}),
     page_one: i.seen
@@ -296,15 +294,13 @@ export function buildSaid({ plan, google, own }: BuildFacts, limit = 5) {
     ideas: ideas.slice(0, limit).map(said),
     best: ideas[0] ? { id: `build:${ideas[0].id}`, how: toolJob(ideas[0]) } : null,
     you_have: plan.have.slice(0, 10).map((h) => ({ page: h.page, for: h.q })),
-    not_worth_it: plan.no
-      .slice(0, 10)
-      .map((n) => ({
-        search: n.q,
-        because:
-          n.why === 'one site'
-            ? 'One website holds most of page one: people look for that website.'
-            : `Page one shows people something else: ${wordsOfKinds(n.kinds)}.`,
-      })),
+    not_worth_it: plan.no.slice(0, 10).map((n) => ({
+      search: n.q,
+      because:
+        n.why === 'one site'
+          ? 'One website holds most of page one: people look for that website.'
+          : `Page one shows people something else: ${wordsOfKinds(n.kinds)}.`,
+    })),
     next: ideas.length
       ? 'Do `best` with the owner: `how` is the whole request. One good tool beats ten pages about it. When the page runs, check it with check_tool_page.'
       : !google && !own

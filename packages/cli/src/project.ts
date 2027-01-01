@@ -13,14 +13,10 @@ export interface ProjectFile extends SiteContext {
 
 const cwd = () => process.cwd();
 
-export const fromEnv = (name: string): string | undefined =>
-  process.env[`RANKTAPE_${name}`] ?? process.env[`OMHUMAN_${name}`];
+export const fromEnv = (name: string): string | undefined => process.env[`RANKTAPE_${name}`];
 
-const kept = (dir: string, name: string, before: string): string =>
-  !existsSync(join(dir, name)) && existsSync(join(dir, before)) ? join(dir, before) : join(dir, name);
-
-export const stateDir = () => kept(cwd(), '.ranktape', '.ranktape');
-export const projectFile = (dir = cwd()) => kept(dir, 'ranktape.json', 'ranktape.json');
+export const stateDir = () => join(cwd(), '.ranktape');
+export const projectFile = (dir = cwd()) => join(dir, 'ranktape.json');
 export const reportsDir = () => join(stateDir(), 'reports');
 
 export function ensureState(): void {
@@ -93,7 +89,7 @@ interface GlobalConfig {
   sites: Record<string, SiteLink>;
 }
 
-export const homeDir = () => fromEnv('HOME') || kept(homedir(), '.ranktape', '.ranktape');
+export const homeDir = () => fromEnv('HOME') || join(homedir(), '.ranktape');
 const configFile = () => join(homeDir(), 'config.json');
 
 function readGlobal(): GlobalConfig {
@@ -126,7 +122,7 @@ export const allLinks = (): SiteLink[] => Object.values(readGlobal().sites);
 export const knownApp = (): string => (fromEnv('URL') ? defaultApp() : (allLinks()[0]?.app ?? defaultApp()));
 
 const npxRun = (url: string): string =>
-  `npx --yes ${/\/(?:ranktape|ranktape)-[a-f0-9]{6,40}\.tgz$/.test(url) ? '--prefer-offline ' : ''}${url}`;
+  `npx --yes ${/\/ranktape-[a-f0-9]{6,40}\.tgz$/.test(url) ? '--prefer-offline ' : ''}${url}`;
 
 const OURS = 'https://app.ranktape.com';
 const fromNpm = (): boolean => process.env.RANKTAPE_FROM_NPM === '1';
@@ -159,7 +155,7 @@ function npxSource(file: string): RegExpMatchArray | null {
     };
     return (
       pkg.dependencies?.ranktape?.match(
-        /^(https:\/\/[a-z0-9.-]+(?::\d+)?)\/cli\/(?:ranktape|ranktape)(?:-[a-f0-9]{6,40})?\.tgz$/i,
+        /^(https:\/\/[a-z0-9.-]+(?::\d+)?)\/cli\/ranktape(?:-[a-f0-9]{6,40})?\.tgz$/i,
       ) ?? null
     );
   } catch {
@@ -174,7 +170,7 @@ export const downloadedAs = (file: string = fileURLToPath(import.meta.url)): str
 export function newerCopy(mine: string, newestLine: string | null | undefined): string | null {
   const newest = newestLine?.match(/https:\/\/[a-z0-9.-]+(?::\d+)?\/cli\/ranktape-[a-f0-9]{6,40}\.tgz/i)?.[0];
   if (!mine || !newest) return null;
-  return newest === mine.replace('/cli/ranktape', '/cli/ranktape') ? null : newest;
+  return newest === mine ? null : newest;
 }
 
 export const defaultApp = (): string => (fromEnv('URL') || downloadedFrom() || OURS).replace(/\/+$/, '');

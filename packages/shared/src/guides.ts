@@ -960,7 +960,7 @@ export const GUIDES: Guide[] = [
       { do: "Press **They're found, you're not**.", at: "press:They're found, you're not" },
       { do: 'Start with the first line under **Search by search**.', at: 'see:Search by search' },
     ],
-    then: 'Press a search to see who is on page one.',
+    then: 'Take one of **Your three moves** to your AI. Four weeks later this screen says what came of it.',
   },
   {
     id: 'rewind',

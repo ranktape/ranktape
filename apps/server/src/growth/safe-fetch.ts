@@ -4,7 +4,7 @@ import { calm, fillFromCopy, type CopySeen } from '@ranktape/engine';
 import { config } from '../config';
 
 export const BOT_INFO_URL = `${config.appUrl.replace(/\/+$/, '')}/bot`;
-export const ROBOT_NAMES = 'RankTapeBot OmHumanBot';
+export const ROBOT_NAMES = 'RankTapeBot';
 export const USER_AGENT = `Mozilla/5.0 (compatible; RankTapeBot/0.2; +${BOT_INFO_URL})`;
 
 function privateV4(ip: string): boolean {

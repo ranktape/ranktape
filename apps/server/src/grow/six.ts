@@ -160,18 +160,16 @@ addTools(({ tool, access }) => {
       const open = v.recommend.filter((r) => r.state === 'open' && r.kind !== 'ask-google');
       const doors = first?.places.filter((p) => !p.there && !p.state) ?? [];
       return {
-        places: open
-          .slice(0, limit ?? 10)
-          .map((r) => ({
-            id: r.id,
-            kind: r.kind,
-            title: r.title,
-            where: r.where ?? r.href,
-            why: r.why,
-            how: r.how,
-            ...(r.rivals?.length ? { names_rivals: r.rivals } : {}),
-            ...(r.draft ? { words: r.draft } : {}),
-          })),
+        places: open.slice(0, limit ?? 10).map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          title: r.title,
+          where: r.where ?? r.href,
+          why: r.why,
+          how: r.how,
+          ...(r.rivals?.length ? { names_rivals: r.rivals } : {}),
+          ...(r.draft ? { words: r.draft } : {}),
+        })),
         more: Math.max(0, open.length - (limit ?? 10)),
         ai_answers_lean_on: v.ai.sources.slice(0, 10).map((x) => x.url),
         ...(first
@@ -179,23 +177,19 @@ addTools(({ tool, access }) => {
               first_links: {
                 what: `Directories and launch sites that link to new websites, counted on ${FIRST_COUNT.launches.toLocaleString('en-US')} launches in the public link map of ${FIRST_COUNT.map}. Most new websites since July first.`,
                 link_here_already: first.places.filter((p) => p.there).map((p) => p.name),
-                open: doors
-                  .slice(0, limit ?? 10)
-                  .map((p) => ({
-                    id: `map:${p.host}`,
-                    name: p.name,
-                    add: p.add,
-                    for: p.for === 'any' ? 'any product' : FIRST_KINDS[p.for],
-                    new_websites_since_july: p.since,
-                    ...(p.cost
-                      ? {
-                          costs:
-                            p.cost === 'free'
-                              ? 'nothing, its page says'
-                              : 'a link back, which Google counts for little',
-                        }
-                      : {}),
-                  })),
+                open: doors.slice(0, limit ?? 10).map((p) => ({
+                  id: `map:${p.host}`,
+                  name: p.name,
+                  add: p.add,
+                  for: p.for === 'any' ? 'any product' : FIRST_KINDS[p.for],
+                  new_websites_since_july: p.since,
+                  ...(p.cost
+                    ? {
+                        costs:
+                          p.cost === 'free' ? 'nothing, its page says' : 'a link back, which Google counts for little',
+                      }
+                    : {}),
+                })),
                 more: Math.max(0, doors.length - (limit ?? 10)),
               },
             }

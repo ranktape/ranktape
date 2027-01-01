@@ -1,5 +1,6 @@
 import { db } from '../db/app';
 import { sha256Hex } from '../lib/crypto';
+import { tell } from '../lib/fellback';
 import {
   cleanRole,
   cleanTraits,
@@ -98,10 +99,36 @@ export async function rolesSeen(siteId: string): Promise<Array<{ name: string; p
     .slice(0, 12);
 }
 
-export async function userForVisitor(siteId: string, visitorId: string): Promise<string> {
+const naming = new Map<string, { names: boolean | Promise<boolean>; at: number }>();
+const ASK_AGAIN_MS = 600_000;
+function namesPeople(siteId: string, now = Date.now()): boolean | Promise<boolean> {
+  const kept = naming.get(siteId);
+  if (kept && (kept.names === true || now - kept.at < ASK_AGAIN_MS)) return kept.names;
+  const asked = db.get('SELECT 1 AS yes FROM identities WHERE site_id = ? LIMIT 1', siteId).then(
+    (row) => {
+      const names = Boolean(row) || naming.get(siteId)?.names === true;
+      naming.set(siteId, { names, at: now });
+      return names;
+    },
+    (e) => {
+      tell('[identity] does this website name people', siteId, e);
+      if (naming.get(siteId)?.names === true) return true;
+      if (kept) naming.set(siteId, { names: kept.names, at: now - ASK_AGAIN_MS + 60_000 });
+      else naming.delete(siteId);
+      return true;
+    },
+  );
+  if (naming.size > 50_000) naming.clear();
+  naming.set(siteId, { names: kept ? kept.names : asked, at: now });
+  return kept ? kept.names : asked;
+}
+
+export async function userForVisitor(siteId: string, visitorId: string, now = Date.now()): Promise<string> {
   const k = siteId + '|' + visitorId;
   const hit = cache.get(k);
   if (hit !== undefined) return hit;
+  const names = namesPeople(siteId, now);
+  if (names !== true && !(await names)) return '';
   const row = await db.get<{ user_id: string }>(
     'SELECT user_id FROM identities WHERE site_id = ? AND visitor_id = ?',
     siteId,
@@ -115,6 +142,7 @@ export async function userForVisitor(siteId: string, visitorId: string): Promise
 
 export async function identify(siteId: string, visitorId: string, who: Identity, now = Date.now()): Promise<void> {
   cache.set(siteId + '|' + visitorId, who.key);
+  naming.set(siteId, { names: true, at: now });
   await db.run(
     'INSERT INTO identities (site_id, visitor_id, user_id, updated_at, sealed) VALUES (?, ?, ?, ?, true) ON CONFLICT(site_id, visitor_id) DO UPDATE SET user_id = excluded.user_id, updated_at = excluded.updated_at, sealed = true',
     siteId,

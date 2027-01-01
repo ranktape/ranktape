@@ -61,15 +61,13 @@ export function questionsFor(k: Known, told: Pick<Told, 'id'>[], about: string |
     all.push({ ...a, kind, weight: weight + (about !== null && touches(about, on) ? 200 : 0) });
   };
   for (const h of k.holes)
-    h.needs
-      .slice(0, 2)
-      .forEach((need, i) =>
-        add('hole', 100 - i, `${h.question} ${need}`, {
-          id: idOf('need', `${h.question} ${need}`),
-          ask: `${cut(need, 200).replace(/[?.\s]*$/, '')}?`,
-          why: `People type “${cut(h.question, 120)}”, and none of the ${h.pages} pages that were read for it says this.`,
-        }),
-      );
+    h.needs.slice(0, 2).forEach((need, i) =>
+      add('hole', 100 - i, `${h.question} ${need}`, {
+        id: idOf('need', `${h.question} ${need}`),
+        ask: `${cut(need, 200).replace(/[?.\s]*$/, '')}?`,
+        why: `People type “${cut(h.question, 120)}”, and none of the ${h.pages} pages that were read for it says this.`,
+      }),
+    );
   [...k.searches]
     .filter((s) => s.impressions >= 10)
     .sort((a, b) => b.impressions - a.impressions)

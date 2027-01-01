@@ -1,11 +1,19 @@
 import type { KeywordMetric } from '@ranktape/engine';
-import { couldBeRival, hostOf } from '@ranktape/engine';
+import { compactName, couldBeRival, hostOf } from '@ranktape/engine';
 import { marketWords } from '@ranktape/shared/src/markets';
-import { hardWord, type RaceRow, type RaceView, type Side, type Wants } from '@ranktape/shared/src/race';
+import { hardWord, type RaceRow, type RaceView, type Side, type Wants, type Why } from '@ranktape/shared/src/race';
+import { siteCurve } from '@ranktape/shared/src/whatif';
+import { WORTH_DAYS, worthOf, type SearchMoney, type Worth } from '@ranktape/shared/src/worth';
+import { OPENED_PAGE } from '../analytics/counted';
+import { NET_REVENUE, SALE } from '../analytics/money';
 import { db, getSite, type Site } from '../db/app';
+import { EVENTS, query } from '../db/clickhouse';
 import { isRead, rivalsRoom, roomOf } from '../spend/room';
-import { orElse } from '../lib/fellback';
+import { orElse, tell } from '../lib/fellback';
+import { strengthsOf } from '../linkmap/domain';
+import { theBook } from '../linkmap/book';
 import { publish } from '../live/live';
+import { pagesRead } from '../aiwatch/watch';
 import { SpendCapped } from '../spend/spend';
 import { boughtPaused, dataforseoOn, SERP_ENGINE, SupplierError, VOLUME_SOURCE } from '../suppliers/dataforseo';
 import { theirSearches, type TheirSearch } from '../suppliers/labs';
@@ -22,7 +30,8 @@ import {
 import { startLooking } from './checkout';
 import { chooseMarket, forgetMarkets, marketOf, type SiteMarket } from './market';
 import type { ProductProfile } from './profile';
-import { buildRace, type KeptTheirs } from './race';
+import { cameOf, citedFor, MOVE_DAYS, takeOn, type Read, type Stand, type TakenDoc } from './moves';
+import { buildRace, nameWords, type KeptTheirs } from './race';
 import { latestTest } from './store';
 import { library, metricsOf, noteBought, rankings, readGaps, searchFor, type BoughtNote } from './traffic';
 import type { KeptSerp, PageCheck } from '@ranktape/engine';
@@ -289,8 +298,95 @@ export async function saveTheirs(
   return { rival: host, saved: rows.length, left_out: sent.length - rows.length };
 }
 
+const WEIGHED = 30;
+async function strengthFor(site: Site, rows: RaceRow[], serps: KeptSerp[]): Promise<Map<string, number | null> | null> {
+  const book = theBook();
+  if (!book) return null;
+  const read = new Map(serps.map((s) => [s.query.toLowerCase().replace(/\s+/g, ' ').trim(), s]));
+  const pages = rows
+    .filter((r) => r.fits && r.side !== 'ahead' && read.has(r.q))
+    .slice(0, WEIGHED)
+    .map((r) => read.get(r.q)!);
+  if (!pages.length) return null;
+  try {
+    return await strengthsOf(
+      book,
+      [
+        ownHost(site),
+        ...pages.flatMap((s) => s.results.slice(0, 10).map((x) => hostOf(x.url).replace(/^www\./, ''))),
+      ].filter(Boolean),
+    );
+  } catch (e) {
+    tell('[race] how strong the sites on page one are', site.domain, e);
+    return null;
+  }
+}
+
+const SEARCH_MONEY_SQL = `SELECT count() AS came, countIf(bought > 0) AS buyers, sum(kept) AS stayed
+  FROM (
+    SELECT session_id, countIf(${OPENED_PAGE}) AS opened, countIf(${SALE}) AS bought, ${NET_REVENUE} AS kept
+    FROM ${EVENTS} WHERE site_id = {site:String} AND channel = 'organic_search' AND ts >= now() - INTERVAL ${WORTH_DAYS} DAY
+    GROUP BY session_id HAVING opened > 0)`;
+const searchMoney = async (site: Site): Promise<SearchMoney | null> => {
+  const [r] = await query<{ came: number; buyers: number; stayed: number }>(SEARCH_MONEY_SQL, { site: site.id });
+  return r ? { visits: Number(r.came), sales: Number(r.buyers), money: Number(r.stayed) } : null;
+};
+
+function weigh(
+  rows: RaceRow[],
+  site: Site,
+  name: string,
+  know: { search: Awaited<ReturnType<typeof searchFor>>; money: SearchMoney | null; reads: Read[]; rivals: string[] },
+): RaceRow[] {
+  const mine = nameWords(ownHost(site), name);
+  const curve = know.search?.queries.length
+    ? siteCurve(know.search.queries.filter((q) => !mine.some((n) => compactName(q.query).includes(n))))
+    : null;
+  return rows.map((r) =>
+    r.fits && r.side !== 'ahead'
+      ? {
+          ...r,
+          worth: curve && worthOf(r.volume, r.you?.place ?? null, curve, know.money),
+          ai: citedFor(r.q, know.reads, ownHost(site), know.rivals),
+        }
+      : r,
+  );
+}
+
+function standOf(q: string, rows: RaceRow[], search: Awaited<ReturnType<typeof searchFor>>): Stand | undefined {
+  const r = rows.find((x) => x.q === q);
+  if (r?.you) return { place: r.you.place, from: r.you.from };
+  return r || search?.queries.length ? { place: null, from: null } : undefined;
+}
+
+export async function takeMove(site: Site, q: string, now = Date.now()): Promise<{ taken: boolean }> {
+  const row = (await raceView(site)).rows.find((r) => r.q === q);
+  if (!row) return { taken: false };
+  await library.inTurn(site.id, async () => {
+    const doc = await library.read<TakenDoc>(site.id, 'taken', {});
+    await library.write(site.id, 'taken', takeOn(doc, row, now));
+  });
+  return { taken: true };
+}
+
 export async function raceView(site: Site): Promise<RaceView> {
-  const [m, rivals, carried, search, serps, metrics, checks, latest, note, ranks, homeless] = await Promise.all([
+  const [
+    m,
+    rivals,
+    carried,
+    search,
+    serps,
+    metrics,
+    checks,
+    latest,
+    note,
+    ranks,
+    homeless,
+    profile,
+    money,
+    reads,
+    took,
+  ] = await Promise.all([
     marketOf(site),
     rivalsOf(site),
     roomOf(site.team_id).then((room) => rivalsRoom(site, room.plan)),
@@ -302,23 +398,45 @@ export async function raceView(site: Site): Promise<RaceView> {
     library.read<BoughtNote>(site.id, 'bought', {}),
     rankings(site),
     homelessOf(site),
+    library.read<ProductProfile | null>(site.id, 'profile', null),
+    searchMoney(site).catch(orElse(null, '[race] what people from search bought', site.domain)),
+    pagesRead(site).catch(orElse([], '[race] the pages AI opened', site.domain)),
+    library.read<TakenDoc>(site.id, 'taken', {}),
   ]);
   const doc = await theirsOf(site, m);
-  const race = buildRace({
+  const name = latest?.report.brand?.name || site.name || ownHost(site);
+  const shown = new Map<string, number>();
+  for (const s of search?.queries ?? []) shown.set(s.query, (shown.get(s.query) ?? 0) + s.impressions);
+  const input = {
     domain: site.domain,
-    name: latest?.report.brand?.name || site.name || ownHost(site),
+    name,
     rivals,
     search,
     serps: Object.values(serps).filter((s) => /google/i.test(s.engine)),
     theirs: doc.hosts,
     metrics,
     pages: checks.map((c) => ({ page: c.page, title: c.title ?? '' })),
-  });
+    product: {
+      areas: profile?.areas ?? [],
+      shown: [...shown].map(([q, times]) => ({ q, times })),
+      names: [
+        name,
+        ownHost(site).split('.')[0]!,
+        ...rivals.flatMap((r) => [r.name, r.host.split('.')[0]!]),
+        ...(profile?.areas.flatMap((a) => a.rivals.map((r) => r.name)) ?? []),
+      ],
+    },
+  };
+  const first = buildRace(input);
+  const strength = await strengthFor(site, first.rows, input.serps);
+  const race = strength ? buildRace({ ...input, strength }) : first;
   const on = dataforseoOn();
   const paused = on ? await boughtPaused() : null;
   const racing = new Set(rivals.map((r) => r.host));
   return {
     ...race,
+    rows: weigh(race.rows, site, name, { search, money, reads, rivals: rivals.map((x) => x.host) }),
+    taken: cameOf(took, (q) => standOf(q, race.rows, search), Date.now()),
     on,
     market: {
       country: m.country,
@@ -364,12 +482,18 @@ const FROM_WORDS = {
 } as const;
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 
-export async function raceSaid(site: Site, opts: { limit?: number; side?: Side; rival?: string } = {}) {
+export async function raceSaid(
+  site: Site,
+  opts: { limit?: number; side?: Side; rival?: string; unsure?: boolean } = {},
+) {
   const v = await raceView(site);
   const limit = Math.max(1, Math.min(200, Math.round(opts.limit ?? 30) || 30));
   const host = opts.rival ? competitorHost(opts.rival) : null;
   const rows = v.rows.filter(
-    (r) => (!opts.side || r.side === opts.side) && (!host || r.rivals.some((x) => x.host === host)),
+    (r) =>
+      r.fits === !opts.unsure &&
+      (!opts.side || r.side === opts.side) &&
+      (!host || r.rivals.some((x) => x.host === host)),
   );
   return {
     google_in: v.market.words,
@@ -388,8 +512,25 @@ export async function raceSaid(site: Site, opts: { limit?: number; side?: Side; 
       you_are_ahead: v.sides.ahead,
     },
     start_with: v.start,
-    searches: rows.slice(0, limit).map((r) => said(r)),
-    more: Math.max(0, rows.length - limit) + v.more,
+    three_moves: v.moves,
+    ...(v.taken.length
+      ? {
+          taken_on_before: v.taken.slice(0, 20).map((t) => ({
+            search: t.q,
+            on: day(t.at),
+            place_then: t.was,
+            place_now: t.now,
+            came_of_it: t.came === 'early' ? `too early to say: ask again ${MOVE_DAYS} days after that day` : t.came,
+          })),
+        }
+      : {}),
+    searches: rows.slice(0, limit).map((r) => said(r, site.currency)),
+    more: Math.max(0, rows.length - limit) + (opts.unsure || !v.unsure ? v.more : 0),
+    ...(v.unsure && !opts.unsure
+      ? {
+          not_sure: `${v.unsure} more searches bring people to a rival and say nothing about this product. They are left out here and in every count; ask with unsure: true to see them.`,
+        }
+      : {}),
     left_out: v.names ? `${v.names} searches for somebody's own name: they belong to the owner of the name.` : null,
     not_raced: v.homeless.length
       ? `${v.homeless.join(', ')}: no website of their own, only a page on somebody else's (a code host or an app store), whose searches are not theirs.`
@@ -417,7 +558,18 @@ export async function raceSaid(site: Site, opts: { limit?: number; side?: Side; 
   };
 }
 
-function said(r: RaceRow) {
+const worthWords = (w: Worth, currency: string): string =>
+  `about ${w.visits} more visits a month at place ${w.place}, from this site's own clicks at that place${w.money ? `; those visits usually bring ${w.money.low} to ${w.money.high} ${currency} a month here (${w.money.sales} sales from search in ${WORTH_DAYS} days)` : ''}. A guess from the past, not a promise.`;
+
+const whyWords = (w: Why): string =>
+  ({
+    yours: 'Google already shows this site for it',
+    about: `it says what this product is: ${w.with}`,
+    page: `the rival's page behind it is about ${w.with}`,
+    both: `${w.with} rivals are found for it`,
+  })[w.kind];
+
+function said(r: RaceRow, currency: string) {
   return {
     search: r.q,
     standing: SIDE_WORDS[r.side],
@@ -437,5 +589,27 @@ function said(r: RaceRow) {
       on: day(x.at),
     })),
     page_you_have: r.page,
+    ...(r.smaller
+      ? {
+          someone_smaller_is_there: {
+            site: r.smaller.host,
+            place: r.smaller.place,
+            page: r.smaller.page || null,
+            strength_of_its_links: r.smaller.strength,
+            yours: r.smaller.yours,
+          },
+        }
+      : {}),
+    ...(r.why ? { fits_because: whyWords(r.why) } : {}),
+    ...(r.ai
+      ? {
+          ai_reads: {
+            page: r.ai.page,
+            opened_in: `${r.ai.times} of ${r.ai.of} answers in 28 days`,
+            question: r.ai.question,
+          },
+        }
+      : {}),
+    ...(r.worth ? { worth_to_this_site: worthWords(r.worth, currency) } : {}),
   };
 }

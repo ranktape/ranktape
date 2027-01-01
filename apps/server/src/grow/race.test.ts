@@ -123,6 +123,108 @@ describe('who stands where', () => {
   });
 });
 
+describe('somebody smaller is already there', () => {
+  const serps = [
+    looked('invoice maker', [
+      'big.example',
+      'unknown.example',
+      'small.example',
+      'contoso.example',
+      'tiny.example',
+      'acme.example',
+    ]),
+  ];
+  const strength = new Map<string, number | null>([
+    ['acme.example', 20],
+    ['big.example', 80],
+    ['unknown.example', null],
+    ['small.example', 11],
+    ['tiny.example', 3],
+    ['contoso.example', 44],
+  ]);
+
+  test('the first one on page one with weaker links than yours, and never one nobody has weighed', () => {
+    expect(of(race({ serps, strength }), 'invoice maker')!.smaller).toEqual({
+      host: 'small.example',
+      place: 3,
+      page: 'https://small.example/page',
+      strength: 11,
+      yours: 20,
+    });
+  });
+
+  test('nobody smaller, or your own strength isn’t known: nothing is said', () => {
+    expect(
+      of(race({ serps, strength: new Map([...strength, ['acme.example', 2]]) }), 'invoice maker')!.smaller,
+    ).toBeNull();
+    expect(
+      of(race({ serps, strength: new Map([...strength, ['acme.example', null]]) }), 'invoice maker')!.smaller,
+    ).toBeNull();
+    expect(of(race({ serps }), 'invoice maker')!.smaller).toBeNull();
+  });
+
+  test('it is proof, so the search comes before one that only looks as good', () => {
+    const theirs = {
+      'contoso.example': kept([
+        seen('invoice maker', 2, { volume: 100, difficulty: 50 }),
+        seen('billing app', 2, { volume: 200, difficulty: 50 }),
+      ]),
+    };
+    const two = [looked('invoice maker', ['contoso.example', 'small.example'])];
+    expect(race({ theirs, serps: two }).rows[0]!.q).toBe('billing app');
+    expect(race({ theirs, serps: two, strength }).rows[0]!.q).toBe('invoice maker');
+  });
+});
+
+describe('only what fits the product', () => {
+  const product = {
+    areas: [{ name: 'invoice app', searches: ['invoice maker', 'gst invoice'] }],
+    shown: [],
+    names: ['Acme', 'Contoso', 'Northwind'],
+  };
+  const theirs = {
+    'contoso.example': kept([
+      seen('movie database', 1, { volume: 90_000, difficulty: 1 }),
+      seen('invoice maker', 3, { volume: 50 }),
+      seen('late fee letter', 4, { volume: 80, title: 'Free invoice letters' }),
+      seen('watch on 123movies', 2, { volume: 5000 }),
+    ]),
+    'northwind.example': kept([seen('movie database', 30)]),
+  };
+
+  test('the others stand last, in no count, and are never the one to start with', () => {
+    const r = race({ theirs, product });
+    expect(r.rows.map((x) => [x.q, x.fits])).toEqual([
+      ['invoice maker', true],
+      ['movie database', false],
+      ['late fee letter', false],
+    ]);
+    expect([r.sides.theirs, r.unsure, r.start]).toEqual([1, 2, 'invoice maker']);
+    expect(r.racers.find((x) => x.host === 'contoso.example')).toMatchObject({ pageOne: 1, people: 50 });
+    expect(race({ theirs }).start).toBe('movie database');
+  });
+
+  test('films without paying are on no list, unless Google already shows you for it', () => {
+    expect(of(race({ theirs, product }), 'watch on 123movies')).toBeUndefined();
+    expect(
+      of(race({ theirs, product, search: google([['watch on 123movies', 9]]) }), 'watch on 123movies'),
+    ).toMatchObject({ fits: true, why: { kind: 'yours' } });
+  });
+
+  test('a product nobody wrote down yet: nothing is folded away', () => {
+    const r = race({ theirs, product: { ...product, areas: [] } });
+    expect([r.unsure, r.rows.length, r.rows.every((x) => x.fits && x.why === null)]).toEqual([0, 4, true]);
+  });
+
+  test('a rival called "Paste" owns "paste", not every search with that word', () => {
+    const r = race({
+      rivals: [{ name: 'Paste', host: 'pasteapp.example' }],
+      theirs: { 'pasteapp.example': kept([seen('paste', 1), seen('paste app', 1), seen('copy paste app', 2)]) },
+    });
+    expect([r.rows.map((x) => x.q), r.names]).toEqual([['copy paste app'], 2]);
+  });
+});
+
 describe('what to work on', () => {
   const mine: Array<[string, number]> = [
     ['a one', 3],

@@ -105,7 +105,7 @@ export const KEPT: Kept[] = [
     id: 'waiting',
     who: 'counted',
     what: 'Visits past the free plan',
-    how: 'The free plan counts 200 visitors a day. Visits after that wait, out of the numbers, as they came. A bigger plan lets them in; without one they are deleted after 30 days.',
+    how: 'The free plan counts 3,000 visitors a month. Visits after that wait, out of the numbers, as they came. A bigger plan lets them in; without one they are deleted after 30 days.',
     days: 30,
     clickhouse: { waiting: ['site_id', 'ts', 'came', 'visitor_id', 'session_id', 'type', 'was'] },
   },

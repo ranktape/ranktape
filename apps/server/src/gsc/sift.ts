@@ -395,32 +395,28 @@ export async function siftSite(
       clicks: g.clicks,
       place: round1(g.place),
       page: pathOf(g.page),
-      rows: g.rows
-        .slice(0, WAYS)
-        .map((r) => ({
-          q: r.q,
-          shown: r.shown,
-          clicks: r.clicks,
-          place: round1(r.place),
-          was: r.before ? round1(r.before.place) : null,
-        })),
+      rows: g.rows.slice(0, WAYS).map((r) => ({
+        q: r.q,
+        shown: r.shown,
+        clicks: r.clicks,
+        place: round1(r.place),
+        was: r.before ? round1(r.before.place) : null,
+      })),
     })),
     job: groups.length
       ? siftJob({ domain: site.domain, sift: s, groups, days, most: o.most, searches: rows.length })
       : null,
     ...(o.dots
       ? {
-          dots: l.rows
-            .slice(0, DOTS)
-            .map(
-              (r, i): SiftDot => ({
-                q: r.q,
-                place: round1(r.place),
-                shown: r.shown,
-                clicks: r.clicks,
-                bits: l.bits[i]!,
-              }),
-            ),
+          dots: l.rows.slice(0, DOTS).map(
+            (r, i): SiftDot => ({
+              q: r.q,
+              place: round1(r.place),
+              shown: r.shown,
+              clicks: r.clicks,
+              bits: l.bits[i]!,
+            }),
+          ),
         }
       : {}),
   };

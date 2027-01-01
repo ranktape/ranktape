@@ -69,13 +69,11 @@ function moveOf(v: Pick<MineView, 'host' | 'age' | 'known' | 'others' | 'moves'>
     who: 'both',
     effort: '1 evening',
     sign: 'Google lists the new page, often within 2 weeks.',
-    evidence: m.who
-      .slice(0, 6)
-      .map((w) => ({
-        label: w.eg[0]?.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') ?? w.host,
-        value: `${monthName(w.at)}, ${w.age ? `${ageOf(w.age)} old` : 'from the start'}`,
-        ...(w.eg[0] ? { href: w.eg[0] } : {}),
-      })),
+    evidence: m.who.slice(0, 6).map((w) => ({
+      label: w.eg[0]?.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') ?? w.host,
+      value: `${monthName(w.at)}, ${w.age ? `${ageOf(w.age)} old` : 'from the start'}`,
+      ...(w.eg[0] ? { href: w.eg[0] } : {}),
+    })),
     prompt: rewindAsk(v.host, v.age, m),
   };
 }

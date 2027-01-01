@@ -1,5 +1,36 @@
+const HOUR = 3_600_000;
+const CALLERS_MOST = 1_000;
+const turned = new Map<string, Map<number, { n: number; who: Set<number> }>>();
+function noteTurned(name: string, key: string, now: number): void {
+  const hour = Math.floor(now / HOUR);
+  const hours = turned.get(name) ?? new Map<number, { n: number; who: Set<number> }>();
+  turned.set(name, hours);
+  const at = hours.get(hour) ?? { n: 0, who: new Set<number>() };
+  hours.set(hour, at);
+  at.n++;
+  if (at.who.size < CALLERS_MOST) at.who.add(Number(Bun.hash(key)));
+  for (const h of hours.keys()) if (h <= hour - 24) hours.delete(h);
+}
+export interface Turned {
+  limit: string;
+  calls: number;
+  callers: number;
+}
+export function turnedAway(now = Date.now()): Turned[] {
+  const since = Math.floor(now / HOUR) - 24;
+  return [...turned]
+    .map(([limit, hours]) => {
+      const on = [...hours].filter(([h]) => h > since).map(([, x]) => x);
+      return { limit, calls: on.reduce((s, x) => s + x.n, 0), callers: new Set(on.flatMap((x) => [...x.who])).size };
+    })
+    .filter((x) => x.calls > 0)
+    .sort((a, b) => b.calls - a.calls);
+}
+export const forgetTurned = (): void => turned.clear();
+
 export class RateLimiter {
   private buckets = new Map<string, { tokens: number; at: number }>();
+  name = '';
 
   private refilled(b: { tokens: number; at: number }, now: number): number {
     return Math.min(this.capacity, b.tokens + (Math.max(0, now - b.at) / 1000) * this.refillPerSec);
@@ -21,7 +52,10 @@ export class RateLimiter {
       b.tokens = this.refilled(b, now);
       b.at = now;
     }
-    if (b.tokens < n) return false;
+    if (b.tokens < n) {
+      noteTurned(this.name, key, now);
+      return false;
+    }
     b.tokens -= n;
     return true;
   }
@@ -31,10 +65,10 @@ export class RateLimiter {
     return !b || this.refilled(b, now) >= 1;
   }
 
-  retryAfter(key: string): number {
+  retryAfter(key: string, n = 1): number {
     const b = this.buckets.get(key);
-    if (!b || b.tokens >= 1) return 0;
-    return Math.ceil((1 - b.tokens) / this.refillPerSec);
+    if (!b || b.tokens >= n) return 0;
+    return Math.ceil((Math.min(n, this.capacity) - b.tokens) / this.refillPerSec);
   }
 
   private sweep(now = Date.now()): void {
@@ -69,6 +103,9 @@ export const limits = {
   recIp: new RateLimiter(240, 4),
   recSite: new RateLimiter(2_000, 200),
   ingestSite: new RateLimiter(20_000, 2_000),
+  ingestHobby: new RateLimiter(1_500, 15),
+  invites: new RateLimiter(20, 20 / 3600),
+  addSite: new RateLimiter(120, 60 / 3600),
   redirect: new RateLimiter(120, 4),
   screenError: new RateLimiter(10, 10 / 600),
   viewData: new RateLimiter(60, 1),
@@ -99,3 +136,4 @@ export const limits = {
   oauthRegister: new RateLimiter(60, 120 / 3600),
   adminSignIn: new RateLimiter(6, 6 / 900),
 };
+for (const [name, by] of Object.entries(limits)) by.name = name;

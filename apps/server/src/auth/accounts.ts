@@ -62,6 +62,7 @@ export interface Team {
   plan_extras: string | null;
   plan_gift: string | null;
   trial_started_at: number | null;
+  starts_with?: 'hobby' | 'trial' | null;
   kept_sites: string | null;
   hobby_sites?: number | null;
   billing_event_at: number | null;

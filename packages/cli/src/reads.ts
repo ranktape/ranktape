@@ -97,7 +97,7 @@ export async function onRequest(context) {
 const firstThere = (dir: string, names: string[]): string | undefined => names.find((n) => existsSync(join(dir, n)));
 const isOurs = (file: string): boolean => {
   try {
-    return readFileSync(file, 'utf8').match(/Added by (?:RankTape \(ranktape|RankTape \(ranktape) reads\)/) !== null;
+    return readFileSync(file, 'utf8').match(/Added by RankTape \(ranktape reads\)/) !== null;
   } catch (e) {
     tell('[reads] reading a file', file, e);
     return false;
@@ -181,7 +181,7 @@ function planReadsAt(cwd: string, t: { server: string; domain: string }): ReadsP
     );
   }
   if (existsSync(join(cwd, 'netlify.toml')) || existsSync(join(cwd, '.netlify'))) {
-    const names = ['netlify/edge-functions/ranktape-reads.js', 'netlify/edge-functions/ranktape-reads.js'];
+    const names = ['netlify/edge-functions/ranktape-reads.js'];
     return withFile(cwd, 'Netlify', names[0]!, netlifyFile(t.server, t.domain), names);
   }
   if (wrangler) {

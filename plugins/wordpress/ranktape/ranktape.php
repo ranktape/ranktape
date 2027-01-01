@@ -38,22 +38,6 @@ function ranktape_defaults() {
 	);
 }
 
-/**
- * This plugin used to be called OmHuman. On a site that had it, activating this one brings its settings and its
- * WooCommerce webhooks along and switches the old one off, so nothing is typed again and no visit is sent twice.
- */
-function ranktape_from_old_name() {
-	// The webhooks first: saving the settings looks for them, and would make a second pair.
-	foreach ( array( 'omhuman_wc_webhooks' => RANKTAPE_WEBHOOKS, 'omhuman_settings' => RANKTAPE_OPTION ) as $old => $new ) {
-		$value = get_option( $old, false );
-		if ( false !== $value && false === get_option( $new, false ) ) {
-			add_option( $new, $value );
-		}
-	}
-	deactivate_plugins( 'omhuman/omhuman.php' );
-}
-register_activation_hook( __FILE__, 'ranktape_from_old_name' );
-
 function ranktape_settings() {
 	return wp_parse_args( (array) get_option( RANKTAPE_OPTION, array() ), ranktape_defaults() );
 }

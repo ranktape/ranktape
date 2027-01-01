@@ -173,16 +173,14 @@ export function namedChecks(c: Ctx): Check[] {
       who: 'agent' as const,
       impact: 3 as const,
     };
-    const evidence = (lost.length ? lost : tested)
-      .slice(0, 8)
-      .map((v) => ({
-        saw:
-          v.leadsTo === v.typed
-            ? `"${v.typed}" (${v.how}) → already the name of something else`
-            : v.leadsTo
-              ? `"${v.typed}" (${v.how}) → "${v.leadsTo}"`
-              : `"${v.typed}" (${v.how}) → ${v.reachesYou ? 'reaches you' : 'nothing useful'}`,
-      }));
+    const evidence = (lost.length ? lost : tested).slice(0, 8).map((v) => ({
+      saw:
+        v.leadsTo === v.typed
+          ? `"${v.typed}" (${v.how}) → already the name of something else`
+          : v.leadsTo
+            ? `"${v.typed}" (${v.how}) → "${v.leadsTo}"`
+            : `"${v.typed}" (${v.how}) → ${v.reachesYou ? 'reaches you' : 'nothing useful'}`,
+    }));
     if (reaching.length === tested.length) {
       add(
         'misspellings',
@@ -266,11 +264,9 @@ export function namedChecks(c: Ctx): Check[] {
         `You are number ${exact.rank} when people search your exact name`,
         `Measured with ${brand.rankSource}. ${exact.topResult ? `First is ${exact.topResult}.` : ''} Your own name should be yours.`,
         {
-          evidence: ranked
-            .slice(0, 6)
-            .map((v) => ({
-              saw: `"${v!.typed}": ${v!.rank ? `you are #${v!.rank}` : 'not in the top results'}${v!.topResult ? `, first is ${v!.topResult}` : ''}`,
-            })),
+          evidence: ranked.slice(0, 6).map((v) => ({
+            saw: `"${v!.typed}": ${v!.rank ? `you are #${v!.rank}` : 'not in the top results'}${v!.topResult ? `, first is ${v!.topResult}` : ''}`,
+          })),
           fix: {
             what: 'Make your home page the clear answer to your name',
             how: 'Put the exact name in the title, first heading, first paragraph and Organization data. Keep every profile linked to your domain. If a similar name is first, always add what you are next to your name.',
@@ -289,11 +285,9 @@ export function namedChecks(c: Ctx): Check[] {
         "You aren't in the top results for your own name",
         `Measured with ${brand.rankSource}. ${exact.topResult ? `First is ${exact.topResult}.` : ''} Often this means Google hasn't listed the site yet.`,
         {
-          evidence: ranked
-            .slice(0, 6)
-            .map((v) => ({
-              saw: `"${v!.typed}": ${v!.rank ? `you are #${v!.rank}` : 'not in the top results'}${v!.topResult ? `, first is ${v!.topResult}` : ''}`,
-            })),
+          evidence: ranked.slice(0, 6).map((v) => ({
+            saw: `"${v!.typed}": ${v!.rank ? `you are #${v!.rank}` : 'not in the top results'}${v!.topResult ? `, first is ${v!.topResult}` : ''}`,
+          })),
           fix: {
             what: 'Check that Google has your site at all',
             how: `Search site:${crawl.host.replace(/^www\./, '')}. If nothing shows, verify in Google Search Console, submit your sitemap and request indexing for your home page.`,
@@ -365,11 +359,9 @@ export function namedChecks(c: Ctx): Check[] {
         ? 'Someone who mistypes your address lands on these. Probably harmless, but worth a look.'
         : 'Registering the likeliest one and forwarding it to you costs little. Worth it once you have paying customers.',
       {
-        evidence: brand.typoDomains
-          .slice(0, 6)
-          .map((d) => ({
-            saw: `${d.domain}: ${d.taken === null ? 'could not check' : d.taken ? `in use${d.title ? `, "${d.title}"` : ''}` : 'no address found'}`,
-          })),
+        evidence: brand.typoDomains.slice(0, 6).map((d) => ({
+          saw: `${d.domain}: ${d.taken === null ? 'could not check' : d.taken ? `in use${d.title ? `, "${d.title}"` : ''}` : 'no address found'}`,
+        })),
       },
     );
   }

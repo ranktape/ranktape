@@ -337,9 +337,7 @@ export async function unlinkStore(i: Integration): Promise<void> {
   }
 }
 
-export function storeView(
-  i: Integration,
-): {
+export function storeView(i: Integration): {
   url: string;
   linked_at: number;
   webhooks: boolean;

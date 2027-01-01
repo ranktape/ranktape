@@ -1196,20 +1196,18 @@ function GlobeArea({
   const faces = useMemo<GlobeVisitor[]>(
     () =>
       mode === 'replay'
-        ? pts
-            .slice(Math.max(from, to - 60), to)
-            .map((p) => ({
-              id: `${p.f ?? p.hue}:${p.t}`,
-              face: p.f ?? `${p.hue}:${p.t}`,
-              lat: p.lat!,
-              lon: p.lon!,
-              country: p.country,
-              source: p.source,
-              state: 'past',
-              revenue: p.revenue,
-              name: p.name || p.city || countryName(p.country),
-              path: '',
-            }))
+        ? pts.slice(Math.max(from, to - 60), to).map((p) => ({
+            id: `${p.f ?? p.hue}:${p.t}`,
+            face: p.f ?? `${p.hue}:${p.t}`,
+            lat: p.lat!,
+            lon: p.lon!,
+            country: p.country,
+            source: p.source,
+            state: 'past',
+            revenue: p.revenue,
+            name: p.name || p.city || countryName(p.country),
+            path: '',
+          }))
         : [],
     [mode, pts, from, to],
   );

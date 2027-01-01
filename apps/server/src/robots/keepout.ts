@@ -344,10 +344,7 @@ async function giveBack(r: RobotRow, now: number, here: ReadonlySet<string> = ne
         (x) => ({ ...(JSON.parse(x.was) as Record<string, unknown>), site_id: r.site_id }) as Record<string, unknown>,
       )
       .filter((x) => !here.has(String(x.session_id)));
-    if (t === 'events') {
-      back.filter((x) => x.type === 'pageview');
-    }
-    if (back.length) await insertRows(FROM[t], back, `back:${r.id}:${t}`);
+    if (t === 'events') if (back.length) await insertRows(FROM[t], back, `back:${r.id}:${t}`);
   }
   await command(`DELETE FROM ${SET_ASIDE} WHERE site_id = {site:String} AND robot = {robot:String}`, {
     site: r.site_id,

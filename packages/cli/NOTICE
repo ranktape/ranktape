@@ -1,21 +1,7 @@
-RankTape
-Copyright 2026-2027 RankTape (https://ranktape.com)
+ranktape
+Copyright 2026 RankTape
 
-RankTape is licensed under AGPL-3.0 (LICENSE), except:
-  packages/tracker                                  MIT
-  packages/engine, packages/report, packages/cli    Apache-2.0
+This product includes software developed at RankTape (https://ranktape.com).
 
-It carries work by others:
-
-  IP Geolocation by DB-IP (https://db-ip.com), CC BY 4.0. Each server downloads the list for itself.
-  Country and city names, borders: Natural Earth, public domain. The picture of the Earth is ours, made from public-domain data.
-  Stars: Yale Bright Star Catalogue, 5th edition; Smithsonian Astrophysical Observatory star catalogue.
-  Milky Way: NASA/Goddard Space Flight Center Scientific Visualization Studio, "Deep Star Maps 2020" (ESA/Gaia/DPAC).
-  Flags: flag-icons by Panayiotis Lipiridis, MIT (apps/dashboard/public/assets/flags/v1/LICENSE.txt).
-  Brand icons: Simple Icons, CC0-1.0. Names and logos belong to their owners.
-  Fonts: Geist and Geist Mono by Vercel, SIL Open Font License 1.1 (packages/report/fonts/OFL-LICENSE.txt).
-  Shared web addresses: Public Suffix List, MPL-2.0 (apps/server/src/linkmap/shared-hosts.txt).
-  Referrer spam: Matomo's referrer-spam-list, public domain (apps/server/src/ingest/spam-links.txt).
-  Links between websites: Common Crawl, read only when WEB_MAPS=1 (https://commoncrawl.org/terms-of-use).
-
-The name RankTape and its mark are not covered by these licences.
+Fonts: Geist and Geist Mono, by Vercel, under the SIL Open Font License 1.1 (packages/report/fonts/OFL-LICENSE.txt).
+Brand icons in packages/report/src/logos.json come from Simple Icons (https://simpleicons.org), CC0-1.0. Brand names and logos belong to their owners and are used only to name the services the test checks.

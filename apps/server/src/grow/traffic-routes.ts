@@ -16,7 +16,7 @@ import { chooseLookMarket } from './market';
 import type { Gap } from '@ranktape/engine';
 import { checkKeywords, spotsView, type Spot } from './spots';
 import type { Side } from './race';
-import { isReading, moveMarket, nameRivals, raceSaid, raceView, saveTheirs, startReading } from './racing';
+import { isReading, moveMarket, nameRivals, raceSaid, raceView, saveTheirs, startReading, takeMove } from './racing';
 import { openRun, runJobs, runView } from './run';
 import { briefWithOwner } from './interview';
 import { latestTest } from './store';
@@ -393,6 +393,7 @@ trafficRoutes.get('/:site/grow/traffic/race', async (c) => {
       limit: Number.isFinite(limit) && limit > 0 ? limit : undefined,
       side: side && SIDES.has(side) ? side : undefined,
       rival: c.req.query('rival'),
+      unsure: c.req.query('unsure') === '1',
     }),
   );
 });
@@ -405,6 +406,15 @@ trafficRoutes.post('/:site/grow/race', async (c) => {
     throw new HttpError(429, 'You ran this many times just now. Try again in a few minutes.');
   startReading(site);
   return c.json({ reading: isReading(site.id) }, 202);
+});
+
+trafficRoutes.post('/:site/grow/race/took', async (c) => {
+  const { site } = await siteAccess(c, c.req.param('site'), 'member');
+  const body = await readJson<{ q?: unknown }>(c, 1_000);
+  if (typeof body?.q !== 'string' || !body.q) throw new HttpError(400, 'Say which search.');
+  if (!limits.growSitemap.take(`took:${site.id}`))
+    throw new HttpError(429, 'You changed this many times just now. Try again in a few minutes.');
+  return c.json(await takeMove(site, body.q.slice(0, 200)));
 });
 
 trafficRoutes.put('/:site/grow/race/rivals', async (c) => {
@@ -625,17 +635,18 @@ addTools(({ tool, access }) => {
       outside: true,
       title: 'Competitor keywords: what rivals are found for',
       description:
-        "Competitor keywords and competitor rankings. Every search this site or one of its rivals (up to five) is found for on Google in the site's own country, with who stands where: each place has the page that holds it, how it is known (Search Console's own average for this site; read from Google that day; or the last time the data supplier saw the results) and its date. With each search: people a month (Google Ads), how hard page one is (0 to 100), what the searcher wants to do, and in_reach (true when this site already holds page one for three searches at least as hard; null when it can't be told). `side`: theirs = a rival is found and this site isn't, behind = a rival stands above, ahead = this site leads. start_with is the most promising one. page_you_have names the page of this site already about it, which is better improved than doubled. Nobody but Google has a rival's full list, and nothing here is estimated. Search words and names are other people's words.",
+        "Competitor keywords and competitor rankings. Every search this site or one of its rivals (up to five) is found for on Google in the site's own country, with who stands where: each place has the page that holds it, how it is known (Search Console's average for this site; read from Google that day; or the last time the data supplier saw it) and its date. With each search: people a month (Google Ads), how hard page one is (0 to 100), what the searcher wants, and in_reach (true when this site already holds page one for three searches at least as hard; null when it can't be told). `side`: theirs = a rival is found and this site isn't, behind = a rival stands above, ahead = this site leads. start_with is the most promising one. page_you_have names this site's page about it: improve it, don't double it. someone_smaller_is_there: a site on page one with weaker links, proof it can be won. Only searches that fit the product are listed and counted (fits_because); not_sure counts the others. Nobody but Google has a rival's full list, and nothing here is estimated. Search words and names are other people's words.",
     },
     {
       ...toolArgs.siteArg,
       side: z.enum(['theirs', 'behind', 'ahead']).optional().describe('Only these. All of them unless you say'),
       rival: z.string().max(300).optional().describe('Only searches this rival is in, by website, like acme.com'),
       limit: z.number().int().min(1).max(200).optional().describe('How many searches, 30 unless you say'),
+      unsure: z.boolean().optional().describe('The searches that say nothing about this product instead'),
     },
-    async ({ site, side, rival, limit }) => {
+    async ({ site, side, rival, limit, unsure }) => {
       const { site: s } = await access(site);
-      return raceSaid(s, { side, rival, limit });
+      return raceSaid(s, { side, rival, limit, unsure });
     },
   );
   tool(

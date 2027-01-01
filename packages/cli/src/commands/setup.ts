@@ -88,8 +88,6 @@ const SKILLS = ['ranktape-grow', 'ranktape-setup', 'seo-brain'];
 
 const MARK_START = '<!-- ranktape:start -->';
 const MARK_END = '<!-- ranktape:end -->';
-const OLD_BLOCK = /<!-- ranktape:start -->[\s\S]*?<!-- ranktape:end -->/;
-const OLD_SKILLS = ['ranktape-grow', 'ranktape-setup'];
 
 const FIRST_LAST = (
   line: string,
@@ -121,7 +119,7 @@ ${MARK_END}
 function writeBlock(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true });
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  const had = before.replace(OLD_BLOCK, before.includes(MARK_START) ? '' : `${MARK_START}${MARK_END}`);
+  const had = before;
   const start = had.indexOf(MARK_START);
   const end = had.indexOf(MARK_END);
   const next =
@@ -163,14 +161,6 @@ export function skillCommand(a: Args): void {
     if (existsSync('.github')) wanted.add('copilot');
     wanted.add('agents');
     if (!wanted.has('claude') && !wanted.has('cursor')) wanted.add('claude');
-  }
-  for (const name of OLD_SKILLS) {
-    for (const at of [
-      join('.claude', 'skills', name),
-      join('.agents', 'skills', name),
-      join('.cursor', 'rules', `${name}.mdc`),
-    ])
-      rmSync(at, { recursive: true, force: true });
   }
   const done: string[] = [];
   if (wanted.has('claude')) {
@@ -221,7 +211,7 @@ export function skillCommand(a: Args): void {
 
 function skillsOut(): string[] {
   const out: string[] = [];
-  for (const name of [...SKILLS, ...OLD_SKILLS, 'ranktape'])
+  for (const name of [...SKILLS, 'ranktape'])
     for (const at of [
       join('.claude', 'skills', name),
       join('.agents', 'skills', name),

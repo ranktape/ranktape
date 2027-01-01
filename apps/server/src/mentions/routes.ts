@@ -166,17 +166,15 @@ addTools(({ tool, access }) => {
       const v = await mentionsView(site, { paid: true });
       return {
         names: v.names,
-        mentions: v.items
-          .slice(0, a.limit ?? 30)
-          .map((m) => ({
-            url: m.url,
-            source: m.source,
-            strength: m.strength,
-            title: m.title,
-            quote: m.quote,
-            author: m.author,
-            posted: m.posted_at ? new Date(m.posted_at).toISOString() : null,
-          })),
+        mentions: v.items.slice(0, a.limit ?? 30).map((m) => ({
+          url: m.url,
+          source: m.source,
+          strength: m.strength,
+          title: m.title,
+          quote: m.quote,
+          author: m.author,
+          posted: m.posted_at ? new Date(m.posted_at).toISOString() : null,
+        })),
         total: v.items.length,
         still_searching: v.sources
           .filter((s) => s.refreshing)

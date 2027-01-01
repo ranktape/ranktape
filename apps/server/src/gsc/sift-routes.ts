@@ -66,16 +66,14 @@ function said(domain: string, a: SiftAnswer, limit: number) {
       clicks: a.stays.clicks,
       ...(a.stays.money === null ? {} : { money_these_clicks_brought: a.stays.money }),
     },
-    questions: a.groups
-      .slice(0, limit)
-      .map((g) => ({
-        asked: g.q,
-        ...(g.ways > 1 ? { asked_in_ways: g.ways, also: g.rows.slice(1, 4).map((r) => r.q) } : {}),
-        shown: g.shown,
-        clicks: g.clicks,
-        place: g.place,
-        page: g.page,
-      })),
+    questions: a.groups.slice(0, limit).map((g) => ({
+      asked: g.q,
+      ...(g.ways > 1 ? { asked_in_ways: g.ways, also: g.rows.slice(1, 4).map((r) => r.q) } : {}),
+      shown: g.shown,
+      clicks: g.clicks,
+      place: g.place,
+      page: g.page,
+    })),
     lenses_that_find_more: Object.fromEntries(
       Object.entries(a.counts).filter(([id]) => !a.sift.lenses.includes(id as LensId)),
     ),

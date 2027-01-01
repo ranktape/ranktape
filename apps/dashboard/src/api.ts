@@ -222,6 +222,8 @@ export interface Me {
     billingMessage: string | null;
     ended: 'trial' | 'plan' | 'payment' | null;
     outgrown: boolean;
+    pick: boolean;
+    soon: boolean;
   }>;
   owner?: boolean;
   features: {

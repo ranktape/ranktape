@@ -58,7 +58,7 @@ export async function glanceOf(sites: Site[], now = Date.now()): Promise<Glance[
   const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - (DAYS - 1));
   const keys = Array.from({ length: DAYS }, (_, i) => new Date(start + i * DAY).toISOString().slice(0, 10));
   const params = { ids, from: chTime(start) };
-  const [daily, totals, before, google, rows, all, paused] = await Promise.all([
+  const [daily, totals, before, google, rows, paused] = await Promise.all([
     query<{ site_id: string; w_day: string; v: number }>(DAILY_SQL, params),
     query<{ site_id: string; v: number; rev: number; seen_ms: number | string }>(TOTAL_SQL, params),
     query<{ site_id: string; v: number }>(BEFORE_SQL, {
@@ -74,7 +74,6 @@ export async function glanceOf(sites: Site[], now = Date.now()): Promise<Glance[
       'SELECT id, site_id, token, period, words, replies, made_at, sent_at, opens, last_open_at, read_at FROM client_reports WHERE site_id = ANY(?::text[]) ORDER BY made_at DESC',
       ids,
     ),
-    Promise.all(sites.map((s) => true)),
     Promise.all(sites.map((s) => false)),
   ]);
   const byDay = new Map(daily.map((r) => [`${r.site_id}|${r.w_day}`, Number(r.v)]));
@@ -106,7 +105,7 @@ export async function glanceOf(sites: Site[], now = Date.now()): Promise<Glance[
       id: s.id,
       visitors: Number(byTotal.get(s.id)?.v ?? 0),
       visitors_before: byBefore.get(s.id) ?? 0,
-      revenue: all[i] ? Number(byTotal.get(s.id)?.rev ?? 0) : 0,
+      revenue: Number(byTotal.get(s.id)?.rev ?? 0),
       online: liveStats(s.id).online,
       last_visit_at: Number(byTotal.get(s.id)?.seen_ms) || null,
       days: keys.map((k) => byDay.get(`${s.id}|${k}`) ?? 0),

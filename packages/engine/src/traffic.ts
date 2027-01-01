@@ -1277,14 +1277,12 @@ export function buildPlan(input: {
       who: 'both',
       effort: '1 hour',
       sign: 'Back in Google 1 to 3 weeks after they return.',
-      evidence: fall.lost
-        .slice(0, 8)
-        .map((p) => ({
-          label: p.page,
-          shown: p.impressions,
-          place: p.position,
-          value: `${p.impressions.toLocaleString('en-US')} shown, place ${p.position}`,
-        })),
+      evidence: fall.lost.slice(0, 8).map((p) => ({
+        label: p.page,
+        shown: p.impressions,
+        place: p.position,
+        value: `${p.impressions.toLocaleString('en-US')} shown, place ${p.position}`,
+      })),
       prompt: `On ${domain} these pages used to be shown by Google and now redirect:\n${fall.lost
         .slice(0, 40)
         .map(
@@ -1406,14 +1404,12 @@ export function buildPlan(input: {
       who: 'ai',
       effort: '1 hour',
       sign: 'Places improve in 3 to 14 days.',
-      evidence: top
-        .slice(0, 8)
-        .map((c) => ({
-          label: c.query,
-          shown: c.impressions,
-          place: c.position,
-          value: `place ${c.position}, ${c.impressions} shown${c.titleSaysIt === false ? ", title doesn't say it" : ''}`,
-        })),
+      evidence: top.slice(0, 8).map((c) => ({
+        label: c.query,
+        shown: c.impressions,
+        place: c.position,
+        value: `place ${c.position}, ${c.impressions} shown${c.titleSaysIt === false ? ", title doesn't say it" : ''}`,
+      })),
       prompt: `These searches on ${domain} are near the top of Google, at places 4 to 20. For each page: run \`ranktape grow brief "<search>" --page <page>\` for the facts. Then make the title start with the words people typed if that reads naturally, answer the search in the first 60 words, add one heading with those words, and add a real link from a related page. Change the words, not the address.\n\n${top.map((c) => `- "${c.query}" on ${c.page}: position ${c.position}, shown ${c.impressions} times${c.title ? `. Title today: "${c.title}"` : ''}`).join('\n')}\n\n${SOURCED}\n\n${KEEP_RULES}`,
     });
   }
@@ -1429,14 +1425,12 @@ export function buildPlan(input: {
       who: 'ai',
       effort: '20 min',
       sign: 'Clicks within a week or two.',
-      evidence: unclicked
-        .slice(0, 6)
-        .map((c) => ({
-          label: c.query,
-          shown: c.impressions,
-          place: c.position,
-          value: `place ${c.position}, ${c.impressions} shown, 0 clicks`,
-        })),
+      evidence: unclicked.slice(0, 6).map((c) => ({
+        label: c.query,
+        shown: c.impressions,
+        place: c.position,
+        value: `place ${c.position}, ${c.impressions} shown, 0 clicks`,
+      })),
       prompt: `On ${domain}, rewrite the title and description of these pages so someone searching these words wants to click. Say what they get, plainly. Don't change the address.\n\n${unclicked
         .slice(0, 12)
         .map((c) => `- "${c.query}" on ${c.page}. Title today: "${c.title}"`)

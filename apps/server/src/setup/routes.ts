@@ -20,7 +20,7 @@ import { ensureDefaultAlerts } from '../alerts/alerts';
 import { cliCommand, saidToday } from '../lib/cli';
 import { sendEmail } from '../lib/email';
 import { HttpError, readJson } from '../lib/http';
-import { RateLimiter } from '../lib/ratelimit';
+import { limits, RateLimiter } from '../lib/ratelimit';
 import { publish, stats as liveStats } from '../live/live';
 import { addTools, toolArgs, ToolError } from '../mcp/server';
 import { activeProxy } from '../proxy/proxy';
@@ -96,6 +96,7 @@ export async function addSiteFor(
   if (existing && existing.team_id === teamId) return existing;
   if (existing) throw new HttpError(409, TAKEN(parsed.domain), 'taken');
   if (needsProof(parsed.domain)) throw new HttpError(403, PROOF(parsed.domain), 'proof');
+  if (!limits.addSite.take(teamId)) throw new HttpError(429, 'Many websites just now. Try again in an hour.');
   let site: Site;
   try {
     site = await createSite({
@@ -203,7 +204,7 @@ export function safeAction(action: string | undefined): string | undefined {
   if (/^https:\/\/[^\s"'<>`]+$/.test(a) && a.length <= 500) return a;
   const app = `(?:${[config.appUrl, ...config.oldOrigins].map((o) => o.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`;
   const ours = new RegExp(
-    `^(npx --yes (--prefer-offline )?${app}/cli/(?:ranktape|ranktape)(-[a-f0-9]{6,40})?\\.tgz|npx ranktape|RANKTAPE_URL=${app} npx ranktape)( [a-z0-9][\\w .:/=@-]*)?$`,
+    `^(npx --yes (--prefer-offline )?${app}/cli/ranktape(-[a-f0-9]{6,40})?\\.tgz|npx ranktape|RANKTAPE_URL=${app} npx ranktape)( [a-z0-9][\\w .:/=@-]*)?$`,
     'i',
   );
   return ours.test(a) && a.length <= 300 ? a : undefined;
@@ -424,14 +425,13 @@ export async function setupStatus(site: Site, opts: { fresh?: boolean } = {}) {
   };
 }
 
-async function agentsFor(site: Site): Promise<Array<{ name: string; via: 'mcp' | 'cli'; at: number }>> {
+export async function agentsFor(site: Site): Promise<Array<{ name: string; via: 'mcp' | 'cli'; at: number }>> {
   if (!site.team_id) return [];
   const now = Date.now();
-  const [apps, keys] = await Promise.all([
-    db.all<{ name: string; at: number }>(
-      'SELECT c.name AS name, MAX(t.created_at) AS at FROM oauth_tokens t JOIN oauth_clients c ON c.client_id = t.client_id WHERE t.team_id = ? AND t.revoked_at IS NULL AND t.expires_at > ? GROUP BY c.name',
+  const [tokens, keys] = await Promise.all([
+    db.all<{ name: string; at: number; ends: number }>(
+      'SELECT c.name AS name, t.created_at AS at, t.expires_at AS ends FROM oauth_tokens t JOIN oauth_clients c ON c.client_id = t.client_id WHERE t.team_id = ? AND t.revoked_at IS NULL ORDER BY t.expires_at DESC LIMIT 500',
       site.team_id,
-      now,
     ),
     db.all<{ name: string; at: number }>(
       'SELECT name, last_used_at AS at FROM api_keys WHERE team_id = ? AND revoked_at IS NULL AND last_used_at IS NOT NULL AND (site_id IS NULL OR site_id = ?)',
@@ -439,8 +439,10 @@ async function agentsFor(site: Site): Promise<Array<{ name: string; via: 'mcp' |
       site.id,
     ),
   ]);
+  const apps = new Map<string, number>();
+  for (const t of tokens) if (Number(t.ends) > now) apps.set(t.name, Math.max(apps.get(t.name) ?? 0, Number(t.at)));
   return [
-    ...apps.map((a) => ({ name: a.name, via: 'mcp' as const, at: Number(a.at) })),
+    ...[...apps].map(([name, at]) => ({ name, via: 'mcp' as const, at })),
     ...keys.map((k) => ({ name: k.name, via: 'cli' as const, at: Number(k.at) })),
   ]
     .sort((a, b) => b.at - a.at)

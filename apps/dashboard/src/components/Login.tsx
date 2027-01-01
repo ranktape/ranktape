@@ -358,7 +358,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
           {features.first ? 'The first account owns it. Then sign-up closes.' : ''}
         </Say>
         <form
-          className="space-y-3"
+          className="mt-9 grid gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             void run(async () =>

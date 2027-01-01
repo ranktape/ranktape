@@ -2,7 +2,7 @@ import { MIGRATIONS } from './schema';
 
 const FRESH_MS = 60_000;
 const KEEP_MS = 30 * 60_000;
-const ROOM = (Number(process.env.NEAR_MB) || 128) * 1e6;
+const ROOM = Number(process.env.NEAR_MB || 128) * 1e6;
 const MOST_OF_ONE = ROOM / 16;
 const NEVER = new Set(['auth_tokens', 'cli_devices', 'jobs', 'schema_migrations']);
 const NOW_MS = 5 * 60_000;
@@ -173,6 +173,7 @@ export async function near(
   behind: (work: () => Promise<unknown>) => void,
   now = Date.now(),
 ): Promise<unknown[]> {
+  if (!ROOM) return fetch();
   const r = reading(text);
   if (!r.keep) return fetch();
   const moving = params.some((p) => offClock(p, now)) && !r.tables.some((t) => TO_THE_MS.has(t));

@@ -358,10 +358,7 @@ export type TxtLookup = (name: string) => Promise<string[][]>;
 
 export async function hasProof(teamId: string, domain: string, txt: TxtLookup = resolveTxt): Promise<boolean> {
   const want = proofRecord(teamId, domain);
-  for (const { name, value } of [
-    want,
-    { name: want.name.replace('_ranktape.', '_omhuman.'), value: want.value.replace('ranktape-', 'ranktape-') },
-  ]) {
+  for (const { name, value } of [want]) {
     try {
       if ((await txt(name)).some((r) => r.join('').trim() === value)) return true;
     } catch (e) {

@@ -346,8 +346,7 @@ export async function noteRender(
 
 const waiting = new Map<string, (ok: boolean) => void>();
 const testLimit = new RateLimiter(6, 6 / 60);
-const CHECK_UA = (nonce: string) =>
-  `Mozilla/5.0 (compatible; RankTape-Check/${nonce}; RankTape-Check/${nonce}; +${BOT_INFO_URL})`;
+const CHECK_UA = (nonce: string) => `Mozilla/5.0 (compatible; RankTape-Check/${nonce}; +${BOT_INFO_URL})`;
 
 export async function testCapture(
   site: Site,

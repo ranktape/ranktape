@@ -58,7 +58,8 @@ Nothing is held back for the paid version: funnels, sales, recordings and the AI
 - Search Console beside your visits: what people searched, what they did next, who paid
 - Visits from ChatGPT, Claude, Perplexity and Gemini, and which AI robots read your pages
 - A site check that says what is broken and how to fix it, page by page
-- Rivals, keywords nobody has answered yet, and who links to them but not to you
+- Rivals: three searches worth your time, what each would bring *you*, and later what came of it
+- Keywords nobody has answered yet, and who links to your rivals but not to you
 
 **Your AI**
 - An MCP server with more than 100 tools, so your assistant can read the numbers and do the work
@@ -82,7 +83,7 @@ https://analytics.example.com/mcp
 | Search volumes, rankings, AI answers | With your own DataForSEO account | Included |
 | Who links to your rivals, how others grew | `WEB_MAPS=1`, if your server can read 8 to 12 GB at a time | Included |
 | Updates and backups | `./update.sh`, `./backup.sh` | Done for you |
-| Price | Your server and your time | Free for one website, more from $20 a month |
+| Price | Your server and your time | Free for one small website (3,000 visitors a month), more from $20 |
 
 **You can change your mind.** In either one, Settings → Website → **Move** makes a link that takes a website along with every visit, sale, customer and goal. Paste it in the other one. Nothing counts twice.
 

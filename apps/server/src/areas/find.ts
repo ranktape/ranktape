@@ -212,9 +212,7 @@ export const TOTAL_SQL = `SELECT count() AS views, uniq(visitor_id) AS people FR
 
 interface FindDeps {
   fetcher: Fetcher;
-  visits: (
-    site: Site,
-  ) => Promise<{
+  visits: (site: Site) => Promise<{
     rows: Array<{ h: string; w: string; views: number; people: number }>;
     total: { views: number; people: number };
   } | null>;

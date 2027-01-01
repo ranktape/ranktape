@@ -327,6 +327,35 @@ describe("sent by the owner's AI", () => {
   });
 });
 
+test("what a search is worth: from this site's own clicks, never from searches for its own name, and only where you could climb", async () => {
+  const site = await withRival('worthy.example');
+  theirs['worthy.example'] = [row('invoice maker', 8, 'worthy.example'), row('receipt maker', 1, 'worthy.example')];
+  await r.readRace(site);
+  expect((await r.raceView(site)).rows.every((x) => x.worth === null)).toBe(true);
+  const q = (query: string, position: number, clicks: number, impressions: number) => ({
+    query,
+    page: '/',
+    position,
+    clicks,
+    impressions,
+  });
+  await library.write(site.id, 'search', {
+    source: 'sent by your AI',
+    at: Date.now(),
+    queries: [q('worthy', 3, 900, 1000), q('bill template', 3, 100, 1000), q('invoice maker', 8, 20, 1000)],
+    pages: [],
+  });
+  const rows = new Map((await r.raceView(site)).rows.map((x) => [x.q, x.worth]));
+  expect(rows.get('invoice maker')).toEqual({ place: 3, visits: 80, money: null });
+  expect(rows.get('late fee calculator')).toEqual({ place: 3, visits: 100, money: null });
+  const said = (await r.raceSaid(site)).searches.find((x) => x.search === 'late fee calculator') as {
+    worth_to_this_site?: string;
+  };
+  expect(said.worth_to_this_site).toBe(
+    "about 100 more visits a month at place 3, from this site's own clicks at that place. A guess from the past, not a promise.",
+  );
+});
+
 test('over the web: the owner names rivals and moves country, a reader only reads, a stranger gets nothing', async () => {
   const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
   const stamp = Date.now().toString(36);
@@ -377,6 +406,11 @@ test('over the web: the owner names rivals and moves country, a reader only read
       you: null,
       rivals: [{ site: 'rival.example', place: 4, on: '2026-11-22' }],
     });
+    expect((await call('POST', '/grow/race/took', { authorization: `Bearer ${read}` }, { q: 'x' })).status).toBe(403);
+    expect((await call('POST', '/grow/race/took', { cookie }, {})).status).toBe(400);
+    expect(await (await call('POST', '/grow/race/took', { cookie }, { q: 'never on the list' })).json()).toEqual({
+      taken: false,
+    });
     expect((await call('PUT', '/grow/race/market', { cookie }, { country: 'IN' })).status).toBe(200);
     while (r.isReading(site.id)) await Bun.sleep(5);
     expect((await call('PUT', '/grow/race/market', { cookie }, { country: 'ZZ' })).status).toBe(400);
@@ -384,4 +418,28 @@ test('over the web: the owner names rivals and moves country, a reader only read
     await db.run('DELETE FROM teams WHERE id = ?', team.id);
     await db.run('DELETE FROM users WHERE id = ?', owner.id);
   }
+});
+
+test('a search that was taken on keeps the place it had that day, and says nothing before four weeks', async () => {
+  const site = await withRival('taker.example');
+  theirs['taker.example'] = [row('invoice maker', 8, 'taker.example')];
+  await r.readRace(site);
+  const day = Date.now();
+  expect(await r.takeMove(site, 'invoice maker', day - 30 * DAY)).toEqual({ taken: true });
+  expect(await r.takeMove(site, 'late fee calculator', day)).toEqual({ taken: true });
+  expect((await r.raceView(site)).taken).toEqual([
+    { q: 'late fee calculator', at: day, was: null, now: null, came: 'early' },
+    { q: 'invoice maker', at: day - 30 * DAY, was: 8, now: 8, came: 'same' },
+  ]);
+  await library.write(site.id, 'search', {
+    source: 'sent by your AI',
+    at: day,
+    queries: [{ query: 'invoice maker', page: '/', position: 3, clicks: 1, impressions: 10 }],
+    pages: [],
+  });
+  expect((await r.raceView(site)).taken.find((t) => t.q === 'invoice maker')).toMatchObject({
+    was: 8,
+    now: 3,
+    came: 'up',
+  });
 });

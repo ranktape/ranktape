@@ -249,7 +249,7 @@ async function gatherReport(
     },
     money: money || moneyBefore ? { made: money, before: moneyBefore, orders: Number(o.current.orders) || 0 } : null,
     climb: c.climb,
-    rivals: race && race.rows.length && race.racers.length > 1 ? race.racers : null,
+    rivals: race && race.rows.some((r) => r.fits) && race.racers.length > 1 ? race.racers : null,
     ai: {
       people: Number(ai.current.visitors) || 0,
       before: Number(ai.previous.visitors) || 0,

@@ -270,12 +270,10 @@ export async function workNight(
     ],
     offer,
     stopped,
-    names: taken
-      .slice(0, MOST_NAMES)
-      .map((n) => ({
-        ...n,
-        first: !kept.nights.some((x) => x.day < day && x.names?.some((y) => y.domain === n.domain)),
-      })),
+    names: taken.slice(0, MOST_NAMES).map((n) => ({
+      ...n,
+      first: !kept.nights.some((x) => x.day < day && x.names?.some((y) => y.domain === n.domain)),
+    })),
     answer: null,
   };
   const fresh = await read(site.id);

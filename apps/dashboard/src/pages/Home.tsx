@@ -348,7 +348,7 @@ const STEPS: Array<{ key: keyof Checklist; label: string; view: View; params?: R
   { key: 'search', label: 'Connect Google', view: 'grow', params: { tab: 'connect' } },
   { key: 'ai', label: 'Connect your AI', view: 'settings', params: { tab: 'ai' } },
 ];
-STEPS.filter((s) => s.key !== 'payments' && s.key !== 'links');
+STEPS.filter((s) => s.key !== 'links');
 
 export function nextStep(c: Checklist, basic: boolean): { label: string; ring: ReactNode; go: () => void } | null {
   const steps = STEPS;

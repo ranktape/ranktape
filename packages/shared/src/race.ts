@@ -1,3 +1,5 @@
+import type { Worth } from './worth';
+
 export type Wants = 'learn' | 'compare' | 'buy' | 'find';
 
 export type PlaceFrom = 'google' | 'looked' | 'seen';
@@ -11,6 +13,35 @@ export interface Seat {
 }
 
 export type Side = 'theirs' | 'behind' | 'ahead';
+
+export interface Why {
+  kind: 'yours' | 'about' | 'page' | 'both';
+  with: string;
+}
+
+export interface Smaller {
+  host: string;
+  place: number;
+  page: string;
+  strength: number;
+  yours: number;
+}
+
+export interface Cited {
+  host: string;
+  page: string;
+  times: number;
+  of: number;
+  question: string;
+}
+
+export interface Taken {
+  q: string;
+  at: number;
+  was: number | null;
+  now: number | null;
+  came: 'up' | 'down' | 'same' | 'early' | 'unknown';
+}
 
 export interface RaceRow {
   q: string;
@@ -26,6 +57,11 @@ export interface RaceRow {
   held: number | null;
   reach: boolean;
   page: string | null;
+  why: Why | null;
+  smaller: Smaller | null;
+  worth: Worth | null;
+  ai: Cited | null;
+  fits: boolean;
 }
 
 export interface Racer {
@@ -43,7 +79,9 @@ export interface Race {
   rows: RaceRow[];
   sides: Record<Side, number>;
   start: string | null;
+  moves: string[];
   names: number;
+  unsure: number;
   more: number;
 }
 
@@ -63,6 +101,7 @@ export interface RaceView extends Race {
   stopped: string | null;
   sources: string[];
   search: boolean;
+  taken: Taken[];
   homeless: string[];
 }
 

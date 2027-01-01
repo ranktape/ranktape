@@ -2,7 +2,9 @@ import type { KeywordMetric, KeptSerp, SearchData } from '@ranktape/engine';
 import { compactName, hostOf } from '@ranktape/engine';
 import type { PlaceFrom, Race, Racer, RaceRow, Seat } from '@ranktape/shared/src/race';
 import type { TheirSearch } from '../suppliers/labs';
+import { everyday, fitter, neverFor, SURE_OF, type Product } from './fit';
 import type { Competitor } from './gaps';
+import { threeMoves } from './moves';
 
 export type { Race, Side } from '@ranktape/shared/src/race';
 
@@ -57,6 +59,8 @@ export interface RaceInput {
   theirs: Record<string, KeptTheirs>;
   metrics: Map<string, KeywordMetric>;
   pages: Array<{ page: string; title: string }>;
+  product?: Product | null;
+  strength?: Map<string, number | null>;
 }
 
 export function buildRace(input: RaceInput): Race {
@@ -82,6 +86,11 @@ export function buildRace(input: RaceInput): Race {
         held: null,
         reach: false,
         page: null,
+        why: null,
+        fits: true,
+        smaller: null,
+        worth: null,
+        ai: null,
       };
       rows.set(key, r);
     }
@@ -106,6 +115,11 @@ export function buildRace(input: RaceInput): Race {
     else if (better(r.rivals[at], s)) r.rivals[at] = { ...s, host };
   };
 
+  const said = new Map<string, Array<{ title: string; url: string }>>();
+  const says = (q: string, title: string, url: string) => {
+    const key = norm(q);
+    said.set(key, [...(said.get(key) ?? []), { title, url }]);
+  };
   for (const [host, kept] of Object.entries(input.theirs)) {
     if (host !== own && !hosts.has(host)) continue;
     for (const k of kept.rows) {
@@ -120,13 +134,19 @@ export function buildRace(input: RaceInput): Race {
       };
       if (host === own) {
         if (better(r.you, s)) r.you = s;
-      } else seat(r, host, s);
+      } else {
+        seat(r, host, s);
+        says(k.q, k.title, k.url);
+      }
     }
   }
   for (const s of input.serps) {
-    const met = s.results
-      .slice(0, 10)
-      .map((x, i) => ({ host: hostOf(x.url).replace(/^www\./, ''), place: i + 1, url: x.siteOnly ? '' : x.url }));
+    const met = s.results.slice(0, 10).map((x, i) => ({
+      host: hostOf(x.url).replace(/^www\./, ''),
+      place: i + 1,
+      url: x.siteOnly ? '' : x.url,
+      title: x.title,
+    }));
     for (const m of met) {
       const rival = [...hosts.keys()].find((h) => m.host === h || m.host.endsWith(`.${h}`));
       const mine = m.host === own || m.host.endsWith(`.${own}`);
@@ -135,7 +155,25 @@ export function buildRace(input: RaceInput): Race {
       const next: Seat = { place: m.place, page: mine ? pathOf(m.url) : m.url, from: 'looked', at: s.at };
       if (mine) {
         if (better(r.you, next)) r.you = next;
-      } else seat(r, rival!, next);
+      } else {
+        seat(r, rival!, next);
+        says(s.query, m.title, m.url);
+      }
+    }
+    const yours = input.strength?.get(own);
+    if (typeof yours === 'number') {
+      const small = met.find(
+        (m) => m.host !== own && !m.host.endsWith(`.${own}`) && (input.strength!.get(m.host) ?? Infinity) < yours,
+      );
+      const r = rows.get(norm(s.query));
+      if (small && r)
+        r.smaller = {
+          host: small.host,
+          place: small.place,
+          page: small.url,
+          strength: input.strength!.get(small.host)!,
+          yours,
+        };
     }
     const known = rows.get(norm(s.query));
     if (known)
@@ -169,12 +207,17 @@ export function buildRace(input: RaceInput): Race {
     };
 
   const mine = nameWords(own, input.name);
-  const theirNames = input.rivals.flatMap((r) => nameWords(r.host, r.name));
+  const plain = input.rivals.filter((r) => everyday(r.name)).flatMap((r) => nameWords(r.host, r.name));
+  const theirNames = input.rivals.filter((r) => !everyday(r.name)).flatMap((r) => nameWords(r.host, r.name));
+  const fit = input.product ? fitter(input.product) : null;
   let names = 0;
   const kept: RaceRow[] = [];
   for (const r of rows.values()) {
     const flat = compactName(r.q);
-    if ([...mine, ...theirNames].some((n) => flat.includes(n)) && !/\b(alternatives?|vs|versus|compare)\b/.test(r.q)) {
+    if (
+      ([...mine, ...theirNames].some((n) => flat.includes(n)) || plain.includes(flat)) &&
+      !/\b(alternatives?|vs|versus|compare)\b/.test(r.q)
+    ) {
       names++;
       continue;
     }
@@ -191,6 +234,17 @@ export function buildRace(input: RaceInput): Race {
     r.rivals = r.rivals.filter((x) => hosts.has(x.host)).sort((a, b) => a.place - b.place);
     const lead = r.rivals[0];
     if (!r.you && (!lead || lead.place > FOUND_BY)) continue;
+    if (fit) {
+      if (!r.you && neverFor(r.q)) continue;
+      r.why = fit({
+        q: r.q,
+        you: r.you !== null,
+        rivals: r.rivals.filter((x) => x.place <= FOUND_BY).length,
+        pages: said.get(r.q) ?? [],
+        finds: r.wants === 'find',
+      });
+      r.fits = r.why !== null;
+    }
     r.side = !r.you ? 'theirs' : lead && lead.place < r.you.place - 0.5 ? 'behind' : 'ahead';
     if (r.difficulty !== null) {
       r.held = holds.filter((d) => d >= r.difficulty!).length;
@@ -207,13 +261,14 @@ export function buildRace(input: RaceInput): Race {
   const worth = (r: RaceRow) => {
     const people = r.volume ?? r.you?.shown ?? 0;
     const room = !r.you ? 1 : Math.min(1, Math.max(0.05, (r.you.place - 1) / 10));
-    const ease = r.reach ? 1 : r.difficulty === null ? 0.4 : 0.6 * (1 - r.difficulty / 100);
-    return people * room * ease * (r.side === 'ahead' ? 0.2 : 1);
+    const ease = r.reach || r.smaller ? 1 : r.difficulty === null ? 0.4 : 0.6 * (1 - r.difficulty / 100);
+    return people * room * ease * (r.side === 'ahead' ? 0.2 : 1) * (r.why ? SURE_OF[r.why.kind] : 1);
   };
-  out.sort((a, b) => worth(b) - worth(a) || a.q.localeCompare(b.q));
+  out.sort((a, b) => Number(b.fits) - Number(a.fits) || worth(b) - worth(a) || a.q.localeCompare(b.q));
+  const ours = out.filter((r) => r.fits);
 
   const racer = (host: string, name: string, you: boolean): Racer => {
-    const on = out.filter(
+    const on = ours.filter(
       (r) =>
         r.volume !== null &&
         (you ? r.you && r.you.place <= 10.5 : r.rivals.some((x) => x.host === host && x.place <= 10)),
@@ -229,17 +284,20 @@ export function buildRace(input: RaceInput): Race {
       total: k?.total ?? null,
     };
   };
-  const chase = out.filter((r) => r.side !== 'ahead');
+  const chase = ours.filter((r) => r.side !== 'ahead');
+  const start = (chase.find((r) => r.reach) ?? chase[0])?.q ?? null;
   return {
     racers: [racer(own, input.name, true), ...input.rivals.map((r) => racer(r.host, r.name, false))],
     rows: out.slice(0, MOST_RACE),
     sides: {
-      theirs: out.filter((r) => r.side === 'theirs').length,
-      behind: out.filter((r) => r.side === 'behind').length,
-      ahead: out.filter((r) => r.side === 'ahead').length,
+      theirs: ours.filter((r) => r.side === 'theirs').length,
+      behind: ours.filter((r) => r.side === 'behind').length,
+      ahead: ours.filter((r) => r.side === 'ahead').length,
     },
-    start: (chase.find((r) => r.reach) ?? chase[0])?.q ?? null,
+    start,
+    moves: threeMoves(out, start),
     names,
+    unsure: out.length - ours.length,
     more: Math.max(0, out.length - MOST_RACE),
   };
 }

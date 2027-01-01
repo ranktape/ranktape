@@ -474,8 +474,7 @@ export function buildServer(p: Principal, { all = false, chat = false, cloud = c
         };
       noteToolCall(name);
       try {
-        const all = await inTime(name, run(args));
-        const out = all;
+        const out = await inTime(name, run(args));
         if (!meta.card)
           void noteTool(name, meta, args as Record<string, unknown>, true, out).catch(
             orElse(undefined, '[mcp] noting a tool call', name),

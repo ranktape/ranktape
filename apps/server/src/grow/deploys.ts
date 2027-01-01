@@ -85,16 +85,14 @@ export async function deploysBetween(siteId: string, from: number, to: number): 
     from,
     to,
   );
-  return rows
-    .reverse()
-    .map((r) => ({
-      id: r.id,
-      at: Number(r.at),
-      source: r.source,
-      message: (r.message || (r.source === 'tracker' && r.page ? `A new version of ${r.page}` : 'A new version'))
-        .split('\n')[0]!
-        .slice(0, 140),
-    }));
+  return rows.reverse().map((r) => ({
+    id: r.id,
+    at: Number(r.at),
+    source: r.source,
+    message: (r.message || (r.source === 'tracker' && r.page ? `A new version of ${r.page}` : 'A new version'))
+      .split('\n')[0]!
+      .slice(0, 140),
+  }));
 }
 
 function rowOf(siteId: string, d: NewDeploy, at: number): Deploy {

@@ -180,13 +180,11 @@ function cleanRules(rules: LinkRule[] | undefined): LinkRule[] {
 }
 
 function cleanVariants(v: LinkVariant[] | undefined): LinkVariant[] {
-  const out = (v ?? [])
-    .slice(0, 5)
-    .map((x, i) => ({
-      id: String.fromCharCode(97 + i),
-      url: validUrl(x.url),
-      weight: Math.max(0, Math.min(100, Number(x.weight) || 0)),
-    }));
+  const out = (v ?? []).slice(0, 5).map((x, i) => ({
+    id: String.fromCharCode(97 + i),
+    url: validUrl(x.url),
+    weight: Math.max(0, Math.min(100, Number(x.weight) || 0)),
+  }));
   if (out.length === 1) throw new Error('An A/B test needs at least two destinations.');
   return out;
 }

@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { RateLimiter } from './ratelimit';
+import { describe, expect, test } from 'bun:test';
+import { forgetTurned, limits, RateLimiter, turnedAway } from './ratelimit';
 
 test('a key gets its burst at once, then waits for the refill', () => {
   const r = new RateLimiter(3, 1);
@@ -54,4 +54,21 @@ test('a clock that steps back never locks a key out', () => {
   for (let i = 0; i < 598; i++) r.take('ip', 1, t);
   expect(r.take('ip', 1, t)).toBe(false);
   expect(r.take('ip', 1, t + 1000)).toBe(true);
+});
+
+describe('who was told to wait', () => {
+  test('is counted by limit and by caller for 24 hours, and no address is kept', () => {
+    forgetTurned();
+    const by = new RateLimiter(1, 0);
+    by.name = 'mine';
+    const now = Date.parse('2027-01-01T12:00:00Z');
+    for (const who of ['203.0.113.7', '203.0.113.7', '203.0.113.7', '203.0.113.8', '203.0.113.8']) by.take(who, 1, now);
+    expect(turnedAway(now)).toEqual([{ limit: 'mine', calls: 3, callers: 2 }]);
+    expect(turnedAway(now + 23 * 3_600_000)).toHaveLength(1);
+    expect(turnedAway(now + 25 * 3_600_000)).toEqual([]);
+    forgetTurned();
+  });
+  test('every limit has its name', () => {
+    for (const [name, by] of Object.entries(limits)) expect(by.name).toBe(name);
+  });
 });

@@ -205,30 +205,26 @@ addTools(({ tool, access }) => {
               }
             : {}),
         },
-        who_makes_it_strong: d.now.from
-          .slice(0, 15)
-          .map((f) => ({
-            site: f.host,
-            percent_of_your_strength: f.part,
-            its_place: f.place,
-            ...(f.gives ? { it_links_to: f.gives } : {}),
-            ...(f.since ? { new_since: new Date(f.since).toISOString().slice(0, 10) } : {}),
-            ...(d.sent[f.host] ? { sent_in_28_days: d.sent[f.host] } : {}),
-          })),
+        who_makes_it_strong: d.now.from.slice(0, 15).map((f) => ({
+          site: f.host,
+          percent_of_your_strength: f.part,
+          its_place: f.place,
+          ...(f.gives ? { it_links_to: f.gives } : {}),
+          ...(f.since ? { new_since: new Date(f.since).toISOString().slice(0, 10) } : {}),
+          ...(d.sent[f.host] ? { sent_in_28_days: d.sent[f.host] } : {}),
+        })),
         and_others: d.now.rest,
-        links_since_the_map: d.found
-          .slice(0, 20)
-          .map((f) => ({
-            site: f.host,
-            page: f.url,
-            seen:
-              f.state === 'there'
-                ? 'yes'
-                : f.state === 'gone'
-                  ? 'gone'
-                  : 'somebody came from there; the link itself was not found',
-            since: new Date(f.at).toISOString().slice(0, 10),
-          })),
+        links_since_the_map: d.found.slice(0, 20).map((f) => ({
+          site: f.host,
+          page: f.url,
+          seen:
+            f.state === 'there'
+              ? 'yes'
+              : f.state === 'gone'
+                ? 'gone'
+                : 'somebody came from there; the link itself was not found',
+          since: new Date(f.at).toISOString().slice(0, 10),
+        })),
         ...(r
           ? {
               road_from_hacker_news: r.road.stops
@@ -243,18 +239,16 @@ addTools(({ tool, access }) => {
             }
           : {}),
         rivals: d.rivals.map((r) => ({ name: r.name, site: r.host, ...stands(r) })),
-        next: v.next
-          .slice(0, 12)
-          .map((n) => ({
-            site: n.host,
-            id: n.item.id,
-            ...(n.name ? { name: n.name } : {}),
-            ...(n.line ? { about: n.line } : {}),
-            ...(n.page ? { page_that_names_them: n.page.url } : { find_the_page: n.item.href }),
-            links_to: n.rivals,
-            you_would_stand_at: n.then.place,
-            strength_then: n.then.strength,
-          })),
+        next: v.next.slice(0, 12).map((n) => ({
+          site: n.host,
+          id: n.item.id,
+          ...(n.name ? { name: n.name } : {}),
+          ...(n.line ? { about: n.line } : {}),
+          ...(n.page ? { page_that_names_them: n.page.url } : { find_the_page: n.item.href }),
+          links_to: n.rivals,
+          you_would_stand_at: n.then.place,
+          strength_then: n.then.strength,
+        })),
         ...(v.together
           ? {
               with_the_first: {

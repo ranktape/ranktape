@@ -1,6 +1,6 @@
 import { db } from '../db/app';
 
-export type Meter = 'events' | 'ai' | 'keywords' | 'looks' | 'waiting';
+export type Meter = 'events' | 'ai' | 'keywords' | 'looks' | 'visitors' | 'waiting';
 type Counter = Meter | `s:${string}` | `d:${string}`;
 
 const pending = new Map<string, number>();

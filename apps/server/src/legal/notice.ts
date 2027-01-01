@@ -35,7 +35,7 @@ export const FOR_VISITORS: Record<string, { name: string; says: string; when?: W
   },
   waiting: {
     name: 'visits past the plan of {owner}',
-    says: 'On a day or in a month with more visits than the plan of {owner} counts, the ones after that are kept apart, as they came, and out of the numbers.',
+    says: 'In a month with more visits than the plan of {owner} counts, the ones after that are kept apart, as they came, and out of the numbers.',
     when: 'hobby',
   },
   arrival: {

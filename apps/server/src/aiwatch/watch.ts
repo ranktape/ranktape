@@ -388,6 +388,22 @@ async function readingsFrom(site: Site, day: string) {
   });
 }
 
+export async function pagesRead(site: Site, now = Date.now()): Promise<Array<{ question: string; sources: string[] }>> {
+  const rows = await db.all<{ question: string; sources: string }>(
+    'SELECT q.question, r.sources FROM ai_readings r JOIN ai_questions q ON q.id = r.question_id WHERE r.site_id = ? AND r.day >= ? ORDER BY r.day DESC LIMIT 2000',
+    site.id,
+    dayOf(now - 28 * DAY),
+  );
+  return rows.flatMap((r) => {
+    try {
+      return [{ question: r.question, sources: JSON.parse(r.sources) as string[] }];
+    } catch (e) {
+      tell('[aiwatch] reading the pages an AI opened', site.domain, e);
+      return [];
+    }
+  });
+}
+
 export async function namedBetween(
   site: Site,
   from: string,

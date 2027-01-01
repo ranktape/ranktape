@@ -193,14 +193,12 @@ export async function pagesInGoogle(site: Site, now = Date.now()) {
       : {}),
     ...(m.ask?.asked.length
       ? {
-          asked_google_for: m.ask.asked
-            .slice(0, 20)
-            .map((a) => ({
-              page: a.path,
-              on: day(a.at),
-              google_came_after_hours: a.came === null ? null : Math.max(1, Math.round(a.came / 3_600_000)),
-              in_google_now: a.stage === 'kept',
-            })),
+          asked_google_for: m.ask.asked.slice(0, 20).map((a) => ({
+            page: a.path,
+            on: day(a.at),
+            google_came_after_hours: a.came === null ? null : Math.max(1, Math.round(a.came / 3_600_000)),
+            in_google_now: a.stage === 'kept',
+          })),
         }
       : {}),
     left_google: m.left.map((l) => ({

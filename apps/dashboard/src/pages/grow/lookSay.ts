@@ -98,9 +98,7 @@ export const aiSays = (a: AiSide): Said =>
     ? { text: a.position && a.position > 1 ? `Names you ${nth(a.position)}` : 'Names you', good: true }
     : { text: 'Not named', good: false };
 
-export function ladder(
-  g: GoogleSide,
-): {
+export function ladder(g: GoogleSide): {
   steps: Array<{ host: string; place: number; strength: number; is: 'you' | 'under' | 'over' }>;
   you: number;
   under: number;

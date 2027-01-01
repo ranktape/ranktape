@@ -150,7 +150,10 @@ async function totals(
       n: number;
       first: number;
       last: number;
-    }>("SELECT source, COUNT(*) AS n, MIN(at) AS first, MAX(at) AS last FROM deploys WHERE site_id = ? AND source IN ('vercel', 'github') GROUP BY source", siteId)
+    }>(
+      "SELECT source, COUNT(*) AS n, MIN(at) AS first, MAX(at) AS last FROM deploys WHERE site_id = ? AND source IN ('vercel', 'github') GROUP BY source",
+      siteId,
+    )
     .catch(orElse(null, '[connect] the releases that arrived', siteId));
   if (releases) for (const id of RELEASES) counted.add(id);
   for (const r of releases ?? [])
