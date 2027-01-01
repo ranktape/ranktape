@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+.data
+*.tgz
+.DS_Store
+/brain
+/packages/cli/skills
+/packages/cli/*.tgz
+/.ranktape
+/backups
+/docker-compose.override.yml

@@ -1,0 +1,101 @@
+const MOST_STEPS = 60_000_000;
+const MOST_STEPS_LOOSE = 400_000_000;
+const MOST_OPEN = 4000;
+
+const ALONE = new Set('area base br col embed hr img input link meta param source track wbr path'.split(' '));
+const CLOSED_BY_THE_NEXT = new Set('li p td th'.split(' '));
+const LOOSE = new Set([...CLOSED_BY_THE_NEXT, ...'tr dt dd option optgroup thead tbody tfoot a b i s u q'.split(' ')]);
+const RAW = new Set(['script', 'style', 'textarea', 'title']);
+const SOUGHT = new Set(
+  'a article aside b body button code div em footer form h1 h2 h3 h4 h5 h6 head header html i iframe label li main nav noscript ol option p pre s script section select span strong style svg table td template textarea th title tr u ul loc url entry item'.split(
+    ' ',
+  ),
+);
+
+interface Open {
+  times: number;
+  first: number;
+  now: number;
+}
+
+function trouble(html: string, code: boolean): number {
+  const end = html.length;
+  const ease = code ? 10 : 1;
+  const tags = new Map<string, Open>();
+  const name = /[a-z][a-z0-9:-]{0,40}/iy;
+  let open = 0;
+  let gt = -2;
+  let raw = code ? end : 0;
+  const never = new Set<string>();
+  let waiting = 0;
+  let waitingFrom = 0;
+  let notes = 0;
+  let notesFrom = 0;
+  let noteEnd = -2;
+
+  for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at + 1)) {
+    if (gt !== -1 && gt < at) {
+      gt = html.indexOf('>', at);
+      waiting = 0;
+      waitingFrom = at;
+    }
+    if (++waiting * ((gt < 0 ? end : gt) - waitingFrom) > MOST_STEPS * ease) return waitingFrom;
+
+    if (html.startsWith('!--', at + 1)) {
+      if (noteEnd !== -1 && noteEnd < at) {
+        noteEnd = html.indexOf('-->', at);
+        notes = 0;
+      }
+      if (noteEnd === -1) {
+        if (!notes++) notesFrom = at;
+        if (notes * (end - notesFrom) > MOST_STEPS * ease) return notesFrom;
+      }
+      continue;
+    }
+    const closing = html.charCodeAt(at + 1) === 47;
+    name.lastIndex = at + (closing ? 2 : 1);
+    const tag = name.exec(html)?.[0].toLowerCase();
+    if (!tag || ALONE.has(tag)) continue;
+    const inside = at < raw;
+    if (inside && !SOUGHT.has(tag)) continue;
+    let t = tags.get(tag);
+    if (!t) tags.set(tag, (t = { times: 0, first: at, now: 0 }));
+    if (closing) {
+      t.times = 0;
+      if (!inside && t.now) {
+        t.now--;
+        open--;
+      }
+      continue;
+    }
+    if (!t.times) t.first = at;
+    t.times += inside && tag.length === 1 && !/[\s>]/.test(html[at + 2] ?? '') ? 0.1 : 1;
+    if (inside || (gt > 0 && html.charCodeAt(gt - 1) === 47)) continue;
+    if (RAW.has(tag) && !never.has(tag)) {
+      const close = new RegExp(`</${tag}`, 'gi');
+      close.lastIndex = at;
+      const found = close.exec(html);
+      if (found) raw = found.index;
+      else never.add(tag);
+      continue;
+    }
+    if (CLOSED_BY_THE_NEXT.has(tag)) continue;
+    t.now++;
+    if (++open > MOST_OPEN) return at;
+  }
+  let cut = -1;
+  for (const [tag, t] of tags)
+    if (
+      SOUGHT.has(tag) &&
+      t.times * (end - t.first) > (LOOSE.has(tag) ? MOST_STEPS_LOOSE : MOST_STEPS) * ease &&
+      (cut < 0 || t.first < cut)
+    )
+      cut = t.first;
+  return cut;
+}
+
+export function calm(text: string, contentType = 'text/html'): string {
+  if (text.length < 20_000) return text;
+  const at = trouble(text, /javascript|ecmascript|json|css/i.test(contentType));
+  return at < 0 ? text : text.slice(0, at);
+}

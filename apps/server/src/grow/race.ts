@@ -1,0 +1,263 @@
+import type { KeywordMetric, KeptSerp, SearchData } from '@ranktape/engine';
+import { compactName, hostOf } from '@ranktape/engine';
+import type { PlaceFrom, Race, Racer, RaceRow, Seat } from '@ranktape/shared/src/race';
+import type { TheirSearch } from '../suppliers/labs';
+import type { Competitor } from './gaps';
+
+export type { Race, Side } from '@ranktape/shared/src/race';
+
+export interface KeptTheirs {
+  at: number;
+  source: string;
+  total: number;
+  rows: TheirSearch[];
+}
+
+const HELD_ENOUGH = 3;
+const MOST_RACE = 300;
+const FOUND_BY = 20;
+
+const norm = (q: string) => q.toLowerCase().replace(/\s+/g, ' ').trim();
+const SMALL = new Set([
+  'a',
+  'an',
+  'the',
+  'for',
+  'of',
+  'to',
+  'in',
+  'on',
+  'and',
+  'or',
+  'is',
+  'how',
+  'what',
+  'my',
+  'your',
+  'with',
+  'best',
+  'free',
+  'online',
+]);
+const wordsOf = (s: string) =>
+  norm(s)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 1 && !SMALL.has(w))
+    .map((w) => w.replace(/(ies|s)$/, (m) => (m === 'ies' ? 'y' : '')));
+
+export const nameWords = (host: string, name: string): string[] =>
+  [...new Set([compactName(host.split('.')[0] ?? ''), compactName(name)])].filter((n) => n.length >= 4);
+
+export interface RaceInput {
+  domain: string;
+  name: string;
+  rivals: Competitor[];
+  search: SearchData | null;
+  serps: KeptSerp[];
+  theirs: Record<string, KeptTheirs>;
+  metrics: Map<string, KeywordMetric>;
+  pages: Array<{ page: string; title: string }>;
+}
+
+export function buildRace(input: RaceInput): Race {
+  const own = input.domain.replace(/^www\./, '').toLowerCase();
+  const hosts = new Map(input.rivals.map((r) => [r.host, r]));
+  const rows = new Map<string, RaceRow>();
+  const row = (q: string): RaceRow => {
+    const key = norm(q);
+    let r = rows.get(key);
+    if (!r) {
+      const m = input.metrics.get(key);
+      r = {
+        q: key,
+        side: 'ahead',
+        you: null,
+        rivals: [],
+        volume: m?.volume ?? null,
+        difficulty: m?.difficulty ?? null,
+        cpc: m?.cpc ?? null,
+        wants: null,
+        months: [],
+        month: null,
+        held: null,
+        reach: false,
+        page: null,
+      };
+      rows.set(key, r);
+    }
+    return r;
+  };
+  const know = (r: RaceRow, k: TheirSearch) => {
+    r.volume ??= k.volume;
+    r.difficulty ??= k.difficulty;
+    r.cpc ??= k.cpc;
+    r.wants ??= k.wants;
+    if (!r.months.length) {
+      r.months = k.months;
+      r.month = k.month;
+    }
+  };
+  const SURE: Record<PlaceFrom, number> = { google: 2, looked: 1, seen: 1 };
+  const better = (had: Seat | null | undefined, next: Seat) =>
+    !had || SURE[next.from] > SURE[had.from] || (SURE[next.from] === SURE[had.from] && next.at > had.at);
+  const seat = (r: RaceRow, host: string, s: Seat) => {
+    const at = r.rivals.findIndex((x) => x.host === host);
+    if (at < 0) r.rivals.push({ ...s, host });
+    else if (better(r.rivals[at], s)) r.rivals[at] = { ...s, host };
+  };
+
+  for (const [host, kept] of Object.entries(input.theirs)) {
+    if (host !== own && !hosts.has(host)) continue;
+    for (const k of kept.rows) {
+      const r = row(k.q);
+      know(r, k);
+      const s: Seat = {
+        place: k.place,
+        page: host === own ? pathOf(k.url) : k.url,
+        from: 'seen',
+        at: k.seen,
+        move: k.move,
+      };
+      if (host === own) {
+        if (better(r.you, s)) r.you = s;
+      } else seat(r, host, s);
+    }
+  }
+  for (const s of input.serps) {
+    const met = s.results
+      .slice(0, 10)
+      .map((x, i) => ({ host: hostOf(x.url).replace(/^www\./, ''), place: i + 1, url: x.siteOnly ? '' : x.url }));
+    for (const m of met) {
+      const rival = [...hosts.keys()].find((h) => m.host === h || m.host.endsWith(`.${h}`));
+      const mine = m.host === own || m.host.endsWith(`.${own}`);
+      if (!rival && !mine) continue;
+      const r = row(s.query);
+      const next: Seat = { place: m.place, page: mine ? pathOf(m.url) : m.url, from: 'looked', at: s.at };
+      if (mine) {
+        if (better(r.you, next)) r.you = next;
+      } else seat(r, rival!, next);
+    }
+    const known = rows.get(norm(s.query));
+    if (known)
+      known.rivals = known.rivals.filter(
+        (x) =>
+          !(
+            x.from === 'seen' &&
+            x.at < s.at &&
+            x.place <= 10 &&
+            !met.some((m) => m.host === x.host || m.host.endsWith(`.${x.host}`))
+          ),
+      );
+  }
+  const best = new Map<string, { position: number; page: string; shown: number }>();
+  for (const s of input.search?.queries ?? []) {
+    const key = norm(s.query);
+    const had = best.get(key);
+    const shown = (had?.shown ?? 0) + s.impressions;
+    best.set(
+      key,
+      had && had.position <= s.position ? { ...had, shown } : { position: s.position, page: s.page, shown },
+    );
+  }
+  for (const [q, b] of best)
+    row(q).you = {
+      place: Math.round(b.position * 10) / 10,
+      page: pathOf(b.page),
+      from: 'google',
+      at: input.search!.at,
+      shown: b.shown,
+    };
+
+  const mine = nameWords(own, input.name);
+  const theirNames = input.rivals.flatMap((r) => nameWords(r.host, r.name));
+  let names = 0;
+  const kept: RaceRow[] = [];
+  for (const r of rows.values()) {
+    const flat = compactName(r.q);
+    if ([...mine, ...theirNames].some((n) => flat.includes(n)) && !/\b(alternatives?|vs|versus|compare)\b/.test(r.q)) {
+      names++;
+      continue;
+    }
+    kept.push(r);
+  }
+
+  const holds = kept.filter((r) => r.you && r.you.place <= 10.5 && r.difficulty !== null).map((r) => r.difficulty!);
+  const pages = input.pages.map((p) => ({
+    page: p.page,
+    words: new Set([...wordsOf(p.title), ...wordsOf(decode(p.page))]),
+  }));
+  const out: RaceRow[] = [];
+  for (const r of kept) {
+    r.rivals = r.rivals.filter((x) => hosts.has(x.host)).sort((a, b) => a.place - b.place);
+    const lead = r.rivals[0];
+    if (!r.you && (!lead || lead.place > FOUND_BY)) continue;
+    r.side = !r.you ? 'theirs' : lead && lead.place < r.you.place - 0.5 ? 'behind' : 'ahead';
+    if (r.difficulty !== null) {
+      r.held = holds.filter((d) => d >= r.difficulty!).length;
+      r.reach = r.held >= HELD_ENOUGH;
+    }
+    if (r.you?.page) r.page = r.you.page;
+    else {
+      const want = wordsOf(r.q);
+      r.page = want.length ? (pages.find((p) => want.every((w) => p.words.has(w)))?.page ?? null) : null;
+    }
+    out.push(r);
+  }
+
+  const worth = (r: RaceRow) => {
+    const people = r.volume ?? r.you?.shown ?? 0;
+    const room = !r.you ? 1 : Math.min(1, Math.max(0.05, (r.you.place - 1) / 10));
+    const ease = r.reach ? 1 : r.difficulty === null ? 0.4 : 0.6 * (1 - r.difficulty / 100);
+    return people * room * ease * (r.side === 'ahead' ? 0.2 : 1);
+  };
+  out.sort((a, b) => worth(b) - worth(a) || a.q.localeCompare(b.q));
+
+  const racer = (host: string, name: string, you: boolean): Racer => {
+    const on = out.filter(
+      (r) =>
+        r.volume !== null &&
+        (you ? r.you && r.you.place <= 10.5 : r.rivals.some((x) => x.host === host && x.place <= 10)),
+    );
+    const k = input.theirs[host];
+    return {
+      host,
+      name,
+      you,
+      pageOne: on.length,
+      people: on.reduce((s, r) => s + r.volume!, 0),
+      at: k?.at ?? null,
+      total: k?.total ?? null,
+    };
+  };
+  const chase = out.filter((r) => r.side !== 'ahead');
+  return {
+    racers: [racer(own, input.name, true), ...input.rivals.map((r) => racer(r.host, r.name, false))],
+    rows: out.slice(0, MOST_RACE),
+    sides: {
+      theirs: out.filter((r) => r.side === 'theirs').length,
+      behind: out.filter((r) => r.side === 'behind').length,
+      ahead: out.filter((r) => r.side === 'ahead').length,
+    },
+    start: (chase.find((r) => r.reach) ?? chase[0])?.q ?? null,
+    names,
+    more: Math.max(0, out.length - MOST_RACE),
+  };
+}
+
+function decode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+function pathOf(url: string): string {
+  if (!url || url.startsWith('/')) return url;
+  try {
+    const u = new URL(url);
+    return `${u.pathname}${u.search}`;
+  } catch {
+    return '';
+  }
+}

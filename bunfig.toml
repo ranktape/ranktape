@@ -1,0 +1,3 @@
+[test]
+# Every test run gets a throwaway app database, no real ClickHouse and no real email.
+preload = ["./apps/server/test-setup.ts"]

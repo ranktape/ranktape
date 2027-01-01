@@ -1,0 +1,14 @@
+{
+  "name": "@ranktape/tracker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/omh.ts --outfile dist/omh.js --minify --target browser --format iife"
+  },
+  "dependencies": {
+    "@ranktape/shared": "workspace:*",
+    "@rrweb/record": "2.4.1"
+  },
+  "license": "MIT"
+}

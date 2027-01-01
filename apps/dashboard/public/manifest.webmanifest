@@ -1,0 +1,16 @@
+{
+  "name": "RankTape",
+  "short_name": "RankTape",
+  "description": "Who is on your website, where they came from, and what to do next.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f5f3",
+  "theme_color": "#f5f5f3",
+  "icons": [
+    { "src": "/assets/app-192.v2.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/app-512.v2.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/app-maskable-512.v2.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

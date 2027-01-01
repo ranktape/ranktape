@@ -1,0 +1,22 @@
+name: Something is broken
+description: What you did, what you saw, what you expected
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: The steps, and what you saw. A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What did you expect?
+  - type: input
+    attributes:
+      label: Version
+      description: From https://your-server/api/health
+  - type: textarea
+    attributes:
+      label: Logs
+      description: docker compose logs --tail 50 app. Take out anything private.
+      render: text

@@ -1,0 +1,62 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { createApp } from './app';
+import { createSession, createUser } from './auth/accounts';
+import { config } from './config';
+
+const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '', idJs: '' });
+const OURS = ['visits', 'refusedBy', 'sessions', 'liveListeners', 'reads', 'jobs', 'boughtData'];
+const ALARM = [
+  'ok',
+  'sqlMistakes',
+  'pendingRows',
+  'lostRows',
+  'unbalanced',
+  'lastSaveMs',
+  'copies',
+  'stood',
+  'memMB',
+  'endpoints',
+];
+
+const health = async (headers: Record<string, string>) =>
+  (await (await app.fetch(new Request('http://server.internal/api/health', { headers }))).json()) as Record<
+    string,
+    unknown
+  > & { endpoints: Record<string, unknown> };
+const OUTSIDE = { 'x-forwarded-for': '8.8.8.8', 'x-door-ip': '8.8.8.8' };
+
+const owners = [...config.ownerEmails];
+let owner = '';
+let customer = '';
+beforeAll(async () => {
+  config.ownerEmails.push('health-owner@example.com');
+  const login = async (email: string) =>
+    `omh_s=${await createSession((await createUser({ email, password: 'a long enough password', verified: true })).id)}`;
+  owner = await login('health-owner@example.com');
+  customer = await login('health-customer@example.com');
+});
+afterAll(() => {
+  config.ownerEmails.splice(0, config.ownerEmails.length, ...owners);
+});
+
+test('a stranger, and a customer, read how well we are and never how much we are used', async () => {
+  for (const headers of [
+    OUTSIDE,
+    { 'x-forwarded-for': '8.8.8.8' },
+    { ...OUTSIDE, cookie: customer },
+    { ...OUTSIDE, cookie: 'omh_s=made-up' },
+  ]) {
+    const h = await health(headers);
+    for (const key of OURS) expect(h).not.toHaveProperty(key);
+    expect(Object.keys(h.endpoints).sort()).toEqual(['failing', 'guessing']);
+    for (const key of ALARM) expect(h).toHaveProperty(key);
+  }
+});
+
+test('the owner, signed in, and the server itself read everything', async () => {
+  for (const headers of [{ ...OUTSIDE, cookie: owner }, {}] as Array<Record<string, string>>) {
+    const h = await health(headers);
+    for (const key of [...OURS, ...ALARM]) expect(h).toHaveProperty(key);
+    expect(h.endpoints).toHaveProperty('calls5m');
+  }
+});

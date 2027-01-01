@@ -1,0 +1,128 @@
+import { getCookie, setCookie } from 'hono/cookie';
+import { deviceWords } from './where';
+import { config } from '../config';
+import { db } from '../db/app';
+import { placeWords } from '../letters/door';
+import { randomToken, sha256Hex } from '../lib/crypto';
+import { clearKeyCache, consumeToken, createToken, deleteUserSessions, forgetSessions, type User } from './accounts';
+import type { Ctx } from './middleware';
+
+const COOKIE = 'rt_b';
+const YEAR = 365 * 86_400_000;
+
+export function nameOf(c: Ctx): string {
+  const name = getCookie(c, COOKIE);
+  return name && name.length >= 20 && name.length <= 80 ? name : randomToken(24);
+}
+export const printOf = (name: string): string => sha256Hex(name);
+
+export async function meetBrowser(c: Ctx, name: string, userId: string): Promise<{ first: boolean; known: boolean }> {
+  setCookie(c, COOKIE, name, {
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: config.appUrl.startsWith('https://'),
+    path: '/',
+    maxAge: 365 * 86_400,
+  });
+  const print = printOf(name);
+  const now = Date.now();
+  const before = await db.get<{ n: number; mine: number }>(
+    'SELECT count(*) AS n, count(*) FILTER (WHERE browser = ?) AS mine FROM known_browsers WHERE user_id = ?',
+    print,
+    userId,
+  );
+  await db.run(
+    'INSERT INTO known_browsers (user_id, browser, first_at, seen_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, browser) DO UPDATE SET seen_at = excluded.seen_at',
+    userId,
+    print,
+    now,
+    now,
+  );
+  return { first: Number(before?.n ?? 0) === 0, known: Number(before?.mine ?? 0) > 0 };
+}
+
+export async function purgeBrowsers(now = Date.now()): Promise<void> {
+  await db.run('DELETE FROM known_browsers WHERE seen_at < ?', now - YEAR);
+}
+
+export interface SignedIn {
+  id: string;
+  device: string;
+  place: string;
+  created_at: number;
+  seen_at: number;
+  here: boolean;
+}
+
+export async function signedIn(userId: string, token: string): Promise<SignedIn[]> {
+  const here = sha256Hex(token);
+  const rows = await db.all<{
+    id_hash: string;
+    ua: string | null;
+    city: string | null;
+    country: string | null;
+    created_at: number;
+    last_seen_at: number;
+  }>(
+    'SELECT id_hash, ua, city, country, created_at, last_seen_at FROM auth_sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC LIMIT 50',
+    userId,
+    Date.now(),
+  );
+  return rows
+    .map((r) => ({
+      id: r.id_hash.slice(0, 16),
+      device: deviceWords(r.ua ?? ''),
+      place: placeWords(r.city, r.country),
+      created_at: Number(r.created_at),
+      seen_at: Number(r.last_seen_at),
+      here: r.id_hash === here,
+    }))
+    .sort((a, b) => Number(b.here) - Number(a.here));
+}
+
+export async function signOut(userId: string, short: string): Promise<boolean> {
+  if (!/^[0-9a-f]{16}$/.test(short)) return false;
+  const { changes } = await db.run(
+    'DELETE FROM auth_sessions WHERE user_id = ? AND left(id_hash, 16) = ?',
+    userId,
+    short,
+  );
+  forgetSessions(userId);
+  return changes > 0;
+}
+
+export const notMeToken = (user: User, since = Date.now()): Promise<string> =>
+  createToken('not_me', 7 * 86_400_000, { userId: user.id, email: user.email, data: { since } });
+
+export async function lockToInbox(token: string): Promise<{ userId: string; email: string } | null> {
+  const t = await consumeToken<{ since: number }>('not_me', token);
+  if (!t?.userId || !t.email) return null;
+  const since = Number(t.data?.since ?? 0) - 60_000;
+  const now = Date.now();
+  await db.tx(async () => {
+    await db.run('UPDATE users SET password_hash = NULL WHERE id = ?', t.userId);
+    await db.run('DELETE FROM passkeys WHERE user_id = ? AND created_at >= ?', t.userId, since);
+    await db.run('DELETE FROM known_browsers WHERE user_id = ?', t.userId);
+    await db.run(
+      'UPDATE api_keys SET revoked_at = ? WHERE created_by = ? AND created_at >= ? AND revoked_at IS NULL',
+      now,
+      t.userId,
+      since,
+    );
+    await db.run(
+      'UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND created_at >= ? AND revoked_at IS NULL',
+      now,
+      t.userId,
+      since,
+    );
+    await db.run(
+      "UPDATE auth_tokens SET used_at = ? WHERE used_at IS NULL AND ((kind = 'magic' AND email = ?) OR (kind IN ('reset', 'passkey') AND user_id = ?))",
+      now,
+      t.email,
+      t.userId,
+    );
+  });
+  await deleteUserSessions(t.userId);
+  clearKeyCache();
+  return { userId: t.userId, email: t.email };
+}

@@ -1,0 +1,9 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3300 {
+		header_up X-Door-Ip {remote_host}
+		flush_interval -1
+		lb_try_duration 60s
+		lb_try_interval 250ms
+	}
+}

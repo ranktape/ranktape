@@ -1,0 +1,7 @@
+clipfen-wordmark.woff2 is Bricolage Grotesque ExtraBold (latin subset).
+Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+
+caveat.woff2 is Caveat (latin subset), by Impallari Type.
+Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org

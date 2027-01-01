@@ -1,0 +1,344 @@
+import { describe, expect, test } from 'bun:test';
+import { createSite, db, deleteSite } from '../db/app';
+import { createApp } from '../app';
+import { config } from '../config';
+import { createSession, createTeam, createUser } from '../auth/accounts';
+import { purgeAppData } from '../sites/purge';
+import { listDeploys, recordDeploy } from './deploys';
+import {
+  checkChain,
+  cleanPrediction,
+  gradePrediction,
+  lockPrediction,
+  predictionHash,
+  PredictionError,
+  predictionWords,
+  sitePredictions,
+  type PredictionInput,
+} from './predictions';
+import type { ChangeResult, Checkpoint, Totals } from './results';
+
+const T = Date.parse('2026-12-01T10:00:00Z');
+const google: PredictionInput = { measure: 'google', direction: 'up', size: 10, page: '/pricing', days: 28 };
+
+describe('locking a prediction', () => {
+  test('what is sent is checked, and said back plainly when it is wrong', () => {
+    expect(
+      cleanPrediction({ measure: 'google', direction: 'up', size: 10, page: 'https://shop.example/pricing/?ref=x' }),
+    ).toEqual({ ...google, days: 28 });
+    expect(() => cleanPrediction({ ...google, measure: 'views' })).toThrow(
+      /measure must be one of page_visits, google, ai, sales/,
+    );
+    expect(() => cleanPrediction({ ...google, direction: 'sideways' })).toThrow(/up or down/);
+    expect(() => cleanPrediction({ ...google, size: 12.5 })).toThrow(/whole percent/);
+    expect(() => cleanPrediction({ ...google, direction: 'down', size: 120 })).toThrow(/more than 100%/);
+    expect(() => cleanPrediction({ ...google, days: 30 })).toThrow(/7, 14 or 28/);
+    expect(() => cleanPrediction({ ...google, page: '' })).toThrow(/page/);
+    expect(predictionWords(google)).toBe('Visits from Google up at least 10% in 28 days');
+    expect(predictionWords({ ...google, measure: 'page_visits', days: 7 })).toBe(
+      'Visits to /pricing up at least 10% in 7 days',
+    );
+  });
+
+  test("a locked prediction hashes what it says and when, follows the site's one before it, and one release has one", async () => {
+    const site = await createSite({ domain: 'registry-chain.example' });
+    const a = await recordDeploy(site.id, { source: 'agent', message: 'New pricing' }, T);
+    const b = await recordDeploy(site.id, { source: 'agent', message: 'New guide' }, T + 1000);
+    const first = await lockPrediction(site.id, a.id, google, 'agent', T);
+    const second = await lockPrediction(
+      site.id,
+      b.id,
+      { ...google, measure: 'page_visits', page: '/guide' },
+      'owner',
+      T + 1000,
+    );
+    expect(first.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(first.prev).toBe('');
+    expect(second.prev).toBe(first.hash);
+    const { hash, ...body } = first;
+    expect(predictionHash(body)).toBe(hash);
+    expect(predictionHash({ ...body, at: body.at + 1 })).not.toBe(hash);
+    expect(predictionHash({ ...body, size: 11 })).not.toBe(hash);
+    expect(predictionHash({ ...body, page: '/pricing-old' })).not.toBe(hash);
+    await expect(lockPrediction(site.id, a.id, { ...google, size: 50 }, 'agent', T + 2000)).rejects.toBeInstanceOf(
+      PredictionError,
+    );
+    const read = await sitePredictions(site.id);
+    expect(read.chain).toBe(true);
+    expect(read.rows.map((r) => [r.deploy_id, r.size, r.intact])).toEqual([
+      [a.id, 10, true],
+      [b.id, 10, true],
+    ]);
+  });
+
+  test('Postgres refuses to change or remove a prediction; changed behind its back, the hash no longer matches', async () => {
+    const site = await createSite({ domain: 'registry-locked.example' });
+    const d = await recordDeploy(site.id, { source: 'agent', message: 'New pricing' }, T);
+    const p = await lockPrediction(site.id, d.id, google, 'agent', T);
+    await expect(db.run('UPDATE predictions SET size = 2 WHERE id = ?', p.id)).rejects.toThrow(/locked/);
+    await expect(db.run('UPDATE predictions SET size = 2, hash = ? WHERE id = ?', 'x', p.id)).rejects.toThrow(/locked/);
+    await expect(db.run('DELETE FROM predictions WHERE id = ?', p.id)).rejects.toThrow(/locked/);
+    expect((await db.get<{ size: number }>('SELECT size FROM predictions WHERE id = ?', p.id))?.size).toBe(10);
+    await db.exec('ALTER TABLE predictions DISABLE TRIGGER predictions_locked');
+    try {
+      await db.run('UPDATE predictions SET size = 2 WHERE id = ?', p.id);
+    } finally {
+      await db.exec('ALTER TABLE predictions ENABLE TRIGGER predictions_locked');
+    }
+    const read = await sitePredictions(site.id);
+    expect([read.rows[0]!.size, read.rows[0]!.intact, read.chain]).toEqual([2, false, false]);
+    await expect(db.run('UPDATE predictions SET size = 10 WHERE id = ?', p.id)).rejects.toThrow(/locked/);
+  });
+
+  test('a removed or slipped-in prediction breaks the chain, even when every row hashes right', () => {
+    const body = (n: number, prev: string) => ({
+      id: `p${n}`,
+      site_id: 's',
+      deploy_id: `d${n}`,
+      ...google,
+      author: 'agent' as const,
+      at: T + n,
+      prev,
+    });
+    const p1 = { ...body(1, ''), hash: '' };
+    p1.hash = predictionHash(p1);
+    const p2 = { ...body(2, p1.hash), hash: '' };
+    p2.hash = predictionHash(p2);
+    const p3 = { ...body(3, p2.hash), hash: '' };
+    p3.hash = predictionHash(p3);
+    expect(checkChain([p1, p2, p3]).chain).toBe(true);
+    const gone = checkChain([p1, p3]);
+    expect([gone.chain, gone.rows.every((r) => r.intact)]).toEqual([false, true]);
+  });
+
+  test('a prediction goes only with its website: deleting the site removes it, and nothing else can', async () => {
+    const site = await createSite({ domain: 'registry-deleted.example' });
+    const d = await recordDeploy(site.id, { source: 'agent', message: 'x' }, T);
+    await lockPrediction(site.id, d.id, google, 'agent', T);
+    await expect(db.run('DELETE FROM predictions WHERE site_id = ?', site.id)).rejects.toThrow(/locked/);
+    await deleteSite(site.id);
+    await purgeAppData(site.id);
+    expect((await sitePredictions(site.id)).rows.length).toBe(0);
+    expect((await listDeploys(site.id)).length).toBe(0);
+  });
+});
+
+describe('releases say which pages they changed', () => {
+  test('pages are kept as paths, once each; a release without pages reads back as none, as before', async () => {
+    const site = await createSite({ domain: 'release-pages.example' });
+    await recordDeploy(site.id, { source: 'cli', message: 'old style' }, T);
+    await recordDeploy(
+      site.id,
+      {
+        source: 'agent',
+        message: 'with pages',
+        pages: ['https://release-pages.example/pricing/', '/pricing', 'guide', ''],
+      },
+      T + 1000,
+    );
+    const [withPages, old] = await listDeploys(site.id);
+    expect(withPages!.pages).toEqual(['/pricing', '/guide']);
+    expect(old!.pages).toEqual([]);
+    expect(old!.message).toBe('old style');
+  });
+});
+
+describe('POST /:site/grow/deploys with a prediction', () => {
+  const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
+  const call = (path: string, init: RequestInit = {}) => app.fetch(new Request('http://localhost:3300' + path, init));
+
+  test('a good one is locked with the release and its receipt comes back; a bad one records nothing', async () => {
+    const user = await createUser({
+      email: 'registry-owner@example.com',
+      password: 'a long enough password',
+      verified: true,
+    });
+    const team = await createTeam('Registry team', user.id);
+    const site = await createSite({ domain: 'registry-http.example', teamId: team.id });
+    const headers = {
+      'content-type': 'application/json',
+      cookie: `omh_s=${await createSession(user.id)}`,
+      origin: config.appOrigin,
+    };
+    const bad = await call(`/api/sites/${site.id}/grow/deploys`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ message: 'New pricing', predict: { ...google, days: 30 } }),
+    });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: string }).error).toContain('days must be 7, 14 or 28');
+    expect((await listDeploys(site.id)).length).toBe(0);
+
+    const ok = await call(`/api/sites/${site.id}/grow/deploys`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ message: 'New pricing', pages: ['/pricing'], predict: google }),
+    });
+    expect(ok.status).toBe(201);
+    const body = (await ok.json()) as { id: string; pages: string[]; prediction: { says: string; hash: string } };
+    expect(body.pages).toEqual(['/pricing']);
+    expect(body.prediction.says).toBe('Visits from Google up at least 10% in 28 days');
+    const [row] = (await sitePredictions(site.id)).rows;
+    expect([row!.deploy_id, row!.author, row!.hash, row!.intact]).toEqual([
+      body.id,
+      'owner',
+      body.prediction.hash,
+      true,
+    ]);
+  });
+});
+
+const totals = (t: Partial<Totals>): Totals => ({ visits: 1000, google: 0, ai: 0, money: 0, ...t });
+function change(cp: Partial<Checkpoint>, days: Checkpoint['days'] = 28): ChangeResult {
+  const verdictFields = {
+    estimate: null,
+    smallest: null,
+    control: 'past',
+    clear_on_day: null,
+    google: [],
+    said: '',
+  } as const;
+  const at: Checkpoint = {
+    days,
+    verdict: 'no_change',
+    ready_on: '2026-12-30',
+    before: totals({}),
+    after: totals({}),
+    change: 0,
+    normal: { expected: 0, band: 0.1, pairs: 5 },
+    overlaps: 0,
+    ...verdictFields,
+    google: [],
+    ...cp,
+  };
+  const waiting = (n: Checkpoint['days']): Checkpoint => ({
+    days: n,
+    verdict: 'too_early',
+    ready_on: '2026-12-30',
+    before: null,
+    after: null,
+    change: null,
+    normal: null,
+    overlaps: 0,
+    ...verdictFields,
+    google: [],
+  });
+  return {
+    day: '2026-12-01',
+    at: T,
+    what: ['New pricing'],
+    ids: ['d1'],
+    pages: [],
+    so_far: null,
+    checkpoints: ([7, 14, 28] as const).map((n) => (n === days ? at : waiting(n))),
+  };
+}
+
+describe('grading the one prediction', () => {
+  test('right: it moved the way that was said, by at least as much, and past the usual swing', () => {
+    const g = gradePrediction(
+      google,
+      change({ before: totals({ google: 200 }), after: totals({ google: 262 }) }),
+      null,
+    );
+    expect([g.grade, g.why, g.change]).toEqual(['right', 'It went up 31%; you said up at least 10%.', 0.31]);
+  });
+
+  test('wrong: it moved less than said, or the other way', () => {
+    expect(
+      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 208 }) }), null),
+    ).toMatchObject({ grade: 'wrong', why: 'It went up 4%; you said up at least 10%.' });
+    expect(
+      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 150 }) }), null),
+    ).toMatchObject({ grade: 'wrong', why: 'It went down 25%; you said up at least 10%.' });
+    expect(
+      gradePrediction(
+        { ...google, direction: 'down', size: 20 },
+        change({ before: totals({ google: 200 }), after: totals({ google: 150 }) }),
+        null,
+      ).grade,
+    ).toBe('right');
+  });
+
+  test("can't tell yet: before its days have passed, with too few visits, or inside the site's usual ups and downs", () => {
+    const early = gradePrediction(
+      google,
+      change({ verdict: 'too_early', ready_on: '2026-12-30', before: null, after: null }),
+      null,
+    );
+    expect([early.grade, early.why, early.ready_on]).toEqual([
+      'cant_tell',
+      'Graded on 30 Dec, when its 28 days have passed.',
+      '2026-12-30',
+    ]);
+    expect(gradePrediction(google, change({ verdict: 'too_few' }), null).grade).toBe('cant_tell');
+    expect(
+      gradePrediction(google, change({ before: totals({ google: 12 }), after: totals({ google: 30 }) }), null),
+    ).toMatchObject({ grade: 'cant_tell', why: 'Too few to tell: 12 before, 30 after (each side needs 20).' });
+    const noisy = gradePrediction(
+      google,
+      change({
+        before: totals({ google: 200 }),
+        after: totals({ google: 230 }),
+        normal: { expected: 0, band: 0.2, pairs: 5 },
+      }),
+      null,
+    );
+    expect([noisy.grade, noisy.why]).toEqual([
+      'cant_tell',
+      "It went up 15%, as said, but this site's visits often move that much on their own.",
+    ]);
+    expect(
+      gradePrediction(
+        google,
+        change({
+          before: totals({ google: 200 }),
+          after: totals({ google: 230 }),
+          normal: { expected: 0.12, band: 0.08, pairs: 5 },
+        }),
+        null,
+      ).grade,
+    ).toBe('cant_tell');
+    expect(gradePrediction(google, undefined, null).grade).toBe('cant_tell');
+  });
+
+  test('only the window that was said is graded, whatever the others show', () => {
+    const c = change({ before: totals({ google: 200 }), after: totals({ google: 400 }) }, 7);
+    expect(gradePrediction({ ...google, days: 7 }, c, null).grade).toBe('right');
+    expect(gradePrediction({ ...google, days: 28 }, c, null).grade).toBe('cant_tell');
+  });
+
+  test('visits to a page come from that page; sales need sales before to compare with', () => {
+    const c = change({});
+    const page = { ...google, measure: 'page_visits' as const };
+    expect(gradePrediction(page, c, { before: 40, after: 60 }).grade).toBe('right');
+    expect(gradePrediction(page, c, null).grade).toBe('cant_tell');
+    const sales = { ...google, measure: 'sales' as const };
+    expect(
+      gradePrediction(sales, change({ before: totals({ money: 0 }), after: totals({ money: 500 }) }), null),
+    ).toMatchObject({ grade: 'cant_tell', why: 'There were no sales before it to compare with.' });
+    expect(
+      gradePrediction(sales, change({ before: totals({ money: 1000 }), after: totals({ money: 1500 }) }), null).grade,
+    ).toBe('right');
+  });
+
+  test("an AI that never read the new page in those days can't have answered from it: can't tell, not wrong", () => {
+    const ai = { ...google, measure: 'ai' as const };
+    const flat = change({ before: totals({ ai: 100 }), after: totals({ ai: 101 }) });
+    expect(gradePrediction(ai, flat, null, null).grade).toBe('wrong');
+    expect(gradePrediction(ai, flat, null, { at: null })).toMatchObject({
+      grade: 'cant_tell',
+      why: 'No AI read the new /pricing in these days, so AI answers could not reflect it.',
+    });
+    expect(gradePrediction(ai, flat, null, { at: Date.parse('2026-12-31T08:00:00Z') }).grade).toBe('cant_tell');
+    expect(gradePrediction(ai, flat, null, { at: Date.parse('2026-12-04T08:00:00Z') }).grade).toBe('wrong');
+    expect(
+      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 300 }) }), null, {
+        at: null,
+      }),
+    ).toMatchObject({
+      grade: 'cant_tell',
+      why: 'Google did not read the new /pricing in these days, so search could not reflect it.',
+    });
+  });
+});

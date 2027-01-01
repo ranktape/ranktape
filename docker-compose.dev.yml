@@ -1,0 +1,41 @@
+name: ranktape-dev
+
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_DB: ranktape
+      CLICKHOUSE_USER: ranktape
+      CLICKHOUSE_PASSWORD: ranktape
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - clickhouse-backups:/backups
+      - ./deploy/clickhouse.xml:/etc/clickhouse-server/config.d/ranktape.xml:ro
+    ports:
+      - "127.0.0.1:8123:8123"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ranktape
+      POSTGRES_USER: ranktape
+      POSTGRES_PASSWORD: ranktape
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ranktape -d ranktape"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  clickhouse:
+  clickhouse-backups:
+  postgres:

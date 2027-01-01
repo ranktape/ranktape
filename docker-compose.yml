@@ -1,0 +1,80 @@
+name: ranktape
+
+services:
+  app:
+    build: .
+    image: ranktape:latest
+    restart: unless-stopped
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      TRUST_PROXY: ${TRUST_PROXY:-none}
+      DATABASE_URL: postgres://ranktape:${POSTGRES_PASSWORD}@postgres:5432/ranktape?sslmode=disable
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ranktape
+      CLICKHOUSE_USER: ranktape
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - app:/data
+    ports:
+      - "127.0.0.1:${PORT_ON_HOST:-3300}:3300"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ranktape
+      CLICKHOUSE_USER: ranktape
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - clickhouse-backups:/backups
+      - ./deploy/clickhouse.xml:/etc/clickhouse-server/config.d/ranktape.xml:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ranktape
+      POSTGRES_USER: ranktape
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ranktape -d ranktape"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: [https]
+    depends_on: [app]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+
+volumes:
+  app:
+  clickhouse:
+  clickhouse-backups:
+  postgres:
+  certificates:

@@ -1,0 +1,26 @@
+{
+  "name": "ranktape",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun scripts/dev.ts",
+    "build": "bun run --cwd packages/tracker build && bun run --cwd apps/dashboard build && bun scripts/pack-cli.ts",
+    "start": "bun apps/server/src/index.ts",
+    "test": "bun test",
+    "typecheck": "tsc -p apps/server --noEmit && tsc -p packages/shared --noEmit && tsc -p packages/tracker --noEmit && tsc -p apps/dashboard --noEmit && tsc -p packages/engine --noEmit && tsc -p packages/report --noEmit && tsc -p packages/cli --noEmit",
+    "format": "prettier --write \"{apps,packages,scripts}/**/*.{ts,tsx,css}\""
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "ajv": "8.20.0",
+    "fast-check": "^5.0.1",
+    "prettier": "3.6.2",
+    "typescript": "^5.9.3"
+  }
+}
