@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { at, boxFor, inverted, walkKeys } from './glide';
 
 /** Where a box ends up on screen when an element of size `size` is given `transform` with its origin at 0 0. */
@@ -42,6 +42,13 @@ describe('the mark that moves to the chosen tab', () => {
 });
 
 describe('arrow keys walk the row', () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  // A stand-in page left behind would make the files after this one think they run in a browser.
+  afterAll(() => {
+    if (real) Object.defineProperty(globalThis, 'document', real);
+    else delete (globalThis as { document?: unknown }).document;
+  });
+
   /** A row of buttons, as walkKeys sees it: offsetWidth > 0 means shown. */
   function row(n: number, focused: number, hidden: number[] = []) {
     const buttons: Array<{ i: number; offsetWidth: number; focus: () => void }> = Array.from({ length: n }, (_, i) => ({

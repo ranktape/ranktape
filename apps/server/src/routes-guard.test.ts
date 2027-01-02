@@ -69,6 +69,8 @@ const PUBLIC: Record<string, string> = {
     'a whole website on its way to another RankTape: the long random link its owner made is the key, it is good for a day and for that website alone, only its print is kept, and a wrong one gets a 404',
   'POST /api/report/:token/reply':
     "a client's answer on their report: the long secret in the link is the key, and a wrong one gets a 404",
+  'POST /api/auth/demo':
+    'opens the demo account, which can look and change nothing, and only on a server started with DEMO_LOGIN=1; any other server answers 404',
   'POST /api/cli/device': 'the CLI starts a sign-in the person approves in their browser',
   'POST /oauth/revoke': 'ending a token always answers OK (RFC 7009)',
   'GET /oauth/ranktape.json':
