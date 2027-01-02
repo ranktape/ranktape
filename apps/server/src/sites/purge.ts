@@ -203,7 +203,7 @@ export async function purgeAnalytics(siteId: string): Promise<void> {
 }
 
 /** Tables whose rows name a visitor. purge.test.ts reads the schema and fails on one that is missing here. */
-export const PERSON_TABLES = [EVENTS, SIGNALS, CLICKS, ARRIVALS, RECORDINGS, WAITING];
+export const PERSON_TABLES = [EVENTS, SIGNALS, CLICKS, ARRIVALS, RECORDINGS];
 
 /**
  * A privacy request: everything about one person, and how many visitor ids they had. `who` is a visitor's id,

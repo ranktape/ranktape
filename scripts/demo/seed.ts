@@ -49,6 +49,7 @@ import { createAlert, ensureDefaultAlerts } from '../../apps/server/src/alerts/a
 import { recordPayment } from '../../apps/server/src/revenue/attribution';
 import { markIntegration, saveIntegration, setIntegrationStatus } from '../../apps/server/src/revenue/integrations';
 import { setDemoDomain } from '../../apps/server/src/proxy/proxy';
+import { HOUSE_TABLES } from '../../apps/server/src/sites/purge';
 import { parseUA, type Engagement, type Signal, type TrackPayload } from '../../packages/shared/src/index';
 import { FOUND_EVENTS } from '../../packages/shared/src/found';
 import type { KeptDomain } from '../../packages/shared/src/domain';
@@ -619,28 +620,8 @@ site = await updateSite(site.id, {
 });
 
 console.log(`Seeding ${DAYS} days of demo data for ${site.name} (${site.id})…`);
-for (const table of [
-  'events',
-  'signals',
-  'bot_hits',
-  'link_clicks',
-  'gsc',
-  'gsc_ai',
-  'gsc_ai_places',
-  'gsc_reads',
-  'clicks',
-  'arrivals',
-  'ingest_ledger',
-  'hit_numbers',
-  'set_aside',
-  'waiting',
-  'outside',
-]) {
-  await ch.command({
-    query: `DELETE FROM ${config.clickhouseDb}.${table} WHERE site_id = {site:String}`,
-    query_params: { site: site.id },
-  });
-}
+for (const table of HOUSE_TABLES)
+  await ch.command({ query: `DELETE FROM ${table} WHERE site_id = {site:String}`, query_params: { site: site.id } });
 for (const id of (await db.all<{ id: string }>('SELECT id FROM links WHERE site_id = ?', site.id)).map((r) => r.id))
   await deleteLinkRow(id);
 for (const table of [
