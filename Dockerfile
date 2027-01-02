@@ -20,7 +20,6 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/server ./apps/server
 COPY --from=build /app/apps/dashboard/dist ./apps/dashboard/dist
-COPY --from=build /app/listings ./listings
 COPY --from=build /app/plugins ./plugins
 COPY --from=build /app/scripts ./scripts
 RUN mkdir -p /data && chown bun:bun /data

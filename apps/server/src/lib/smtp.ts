@@ -12,6 +12,7 @@ export interface Letter {
   attachments?: Array<{ filename: string; content: string }>;
 }
 
+/** One connection, kept open between letters, and made again when the address in the settings changes. */
 let transport: { url: string; mail: Transporter } | null = null;
 
 function open(url: string): Transporter {
@@ -30,6 +31,10 @@ function open(url: string): Transporter {
   return transport.mail;
 }
 
+/**
+ * True when the mail server took it. `key` becomes the letter's id, so one that is sent a second time after a crash is the
+ * same letter to the mailbox, not a second one.
+ */
 export async function sendBySmtp(letter: Letter, key?: string): Promise<boolean> {
   try {
     await open(config.email.smtpUrl).sendMail({

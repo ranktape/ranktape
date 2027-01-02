@@ -4,16 +4,28 @@ import { db, getSite } from '../db/app';
 import { randomId } from '../lib/crypto';
 import { LIMITS } from './limits';
 
+/**
+ * Search data costs money at whoever sells it, and a loop that goes wrong at night can buy a lot of it. So nothing is
+ * bought without going through here: `hold` writes the most it can cost into the book before the question is asked,
+ * and `settle` puts the real price in its place. Two things asked at once can't both spend the last dollar, because
+ * the book is read and written under one lock.
+ *
+ * An answer that was bought is kept and shared by every website on this server for as long as it is fresh.
+ */
 type Supplier = 'dataforseo';
 export type Stop = 'month' | 'day' | 'own' | 'balance';
 
 const SUPPLIER_NAME: Record<Supplier, string> = { dataforseo: 'DataForSEO' };
 const MICROS = 1_000_000;
+/** The most of a month's budget that may go in one day. */
 const DAY_SHARE = 1 / 4;
+/** The most that RankTape's own rounds may use (rankings, AI questions), so the rest is there when you press something. */
 const OWN_SHARE = 0.8;
 const OWN = 'own:';
+/** A purchase made this shortly before the balance was read may not be in that balance yet. */
 const IN_FLIGHT_MS = 150_000;
 const RETRY_MS = 3_600_000;
+/** Below this the account counts as empty: a question that costs more than what is left is refused there, and still charged. */
 export const BALANCE_FLOOR_USD = 0.02;
 
 const micros = (usd: number) => Math.round(usd * MICROS);
@@ -21,9 +33,11 @@ const usd = (n: number) => n / MICROS;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const monthOf = (ms: number) => new Date(ms).toISOString().slice(0, 7);
 
+/** Work nobody pressed a button for. What it buys is counted as RankTape's own, however deep inside it is bought. */
 const byItself = new AsyncLocalStorage<true>();
 export const onItsOwn = <T>(work: () => Promise<T>): Promise<T> => byItself.run(true, work);
 
+/** Nothing was bought, and this says which limit stopped it and when it opens again. */
 export class SpendCapped extends Error {
   constructor(
     readonly cap: Stop,
@@ -66,6 +80,7 @@ export function useBalance(supplier: Supplier, reader: BalanceReader | null): vo
   else readers.delete(supplier);
 }
 
+/** What was bought after a balance was read, so the two can be added up. */
 async function spentSince(supplier: Supplier, at: number): Promise<number> {
   const from = at - IN_FLIGHT_MS;
   const row = await db.get<{ n: number }>(
@@ -87,6 +102,7 @@ function balanceStop(supplier: Supplier, what: string, why: 'out' | 'unknown', n
   return stop;
 }
 
+/** `most`: what it can cost at the very most, in dollars. */
 interface Purchase {
   supplier: Supplier;
   site: string | null;
@@ -104,6 +120,7 @@ export async function budgetLeft(now = Date.now()): Promise<number> {
 }
 export const freeLeft = budgetLeft;
 
+/** Puts the most a purchase can cost into the book, or throws `SpendCapped`. */
 export async function hold(p: Purchase, now = Date.now()): Promise<string> {
   const most = micros(p.most);
   const own = byItself.getStore() === true;
@@ -111,6 +128,7 @@ export async function hold(p: Purchase, now = Date.now()): Promise<string> {
   const reading = reader ? await reader() : null;
   if (reader && !reading) throw balanceStop(p.supplier, p.what, 'unknown', now);
   return db.tx(async () => {
+    // One purchase at a time reads the book and writes into it.
     await db.get('SELECT pg_advisory_xact_lock(7212001)');
     const spent = await db.get<{ month: number; day: number; own: number }>(
       `SELECT COALESCE(sum(micros), 0)::bigint AS month,
@@ -151,6 +169,7 @@ export async function hold(p: Purchase, now = Date.now()): Promise<string> {
   });
 }
 
+/** The real price takes the place of the held one. Null: the price isn't known, so the held one stays. */
 async function settle(id: string, cost: number | null): Promise<void> {
   const row = await db.get<{ micros: number; supplier: string }>('SELECT micros, supplier FROM spend WHERE id = ?', id);
   if (!row) return;
@@ -219,6 +238,10 @@ export interface Bought<T> {
 
 const inFlight = new Map<string, Promise<unknown>>();
 
+/**
+ * The answer from the shelf when it is young enough, else bought. Whoever asks the same while it is being bought waits for
+ * that one answer. A question that failed is settled too: sellers charge for some of those.
+ */
 export async function buy<T>(opts: {
   supplier: Supplier;
   site: string | null;

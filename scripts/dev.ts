@@ -1,3 +1,4 @@
+/** `bun run dev`: both databases in Docker, the server and the dashboard, all started again when a file changes. */
 const root = new URL('..', import.meta.url).pathname;
 const run = (cmd: string[], cwd = root, env: Record<string, string> = {}) =>
   Bun.spawn(cmd, { cwd, env: { ...process.env, ...env }, stdio: ['inherit', 'inherit', 'inherit'] });

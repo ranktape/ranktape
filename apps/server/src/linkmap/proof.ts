@@ -1,4 +1,5 @@
 import type { Proof } from '@ranktape/shared/src/road';
+import { USER_AGENT } from '../growth/safe-fetch';
 import { mapName } from './open';
 
 /**
@@ -16,7 +17,7 @@ type Ask = (url: string) => Promise<unknown>;
 const ask: Ask = async (url) => {
   const res = await fetch(url, {
     signal: AbortSignal.timeout(WAIT),
-    headers: { 'user-agent': 'Mozilla/5.0 (compatible; site-study/1.0)', accept: 'application/json' },
+    headers: { 'user-agent': USER_AGENT, accept: 'application/json' },
   });
   if (!res.ok) throw new Error(`answered ${res.status}`);
   return res.json();

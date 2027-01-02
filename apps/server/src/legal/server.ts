@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { config } from '../config';
 
+/** The privacy page of a server of one's own: short, and true for every one of them. Write your own in its place if you like. */
 export const serverPage = new Hono();
 
 serverPage.get('/privacy', (c) =>

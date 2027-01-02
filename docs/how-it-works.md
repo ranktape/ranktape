@@ -59,4 +59,4 @@ The dashboard is in [`apps/dashboard/src`](../apps/dashboard/src): a page each i
 
 ## Trying things out
 
-`bun run dev` starts both databases in Docker, the server and the dashboard, and reloads when you save. `bun test` needs neither of them: Postgres runs in memory there, and ClickHouse is played by the tests. `bun run claims` tries the engines on made-up websites. `./demo.sh --build` shows your change on a made-up shop.
+`bun run dev` starts both databases in Docker, the server and the dashboard, and reloads when you save. `bun run test` needs neither of them: Postgres runs in memory there, and ClickHouse is played by the tests. `bun run claims` tries the engines on made-up websites. `./demo.sh --build` shows your change on a made-up shop.

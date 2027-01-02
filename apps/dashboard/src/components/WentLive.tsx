@@ -11,8 +11,8 @@ import { BrandIcon } from './logos';
 /**
  * The foot of the main chart: the last release, and people a day before it and after it. Pressed, both levels
  * are drawn on the chart and the verdict comes (grow/results.ts: judged on day 7, 14 and 28 against the
- * site's own ups and downs). Until there is one the sign stays quiet: the two happened together, which isn't
- * proof.
+ * site's own ups and downs). Until there is one the sign has no colour: the two happened together, which
+ * isn't proof.
  */
 const SAYS: Record<Verdict, { say: string; tone?: string }> = {
   helped: { say: 'Helped', tone: 'var(--up-good)' },
@@ -52,6 +52,7 @@ export function WentLive({
     : c?.so_far && (c.so_far.verdict === 'helped' || c.so_far.verdict === 'hurt')
       ? c.so_far.verdict
       : (newest?.verdict ?? 'too_early');
+  const judged = verdict === 'helped' || verdict === 'hurt';
   return (
     <div className="went-row">
       <button
@@ -78,7 +79,8 @@ export function WentLive({
               <Sign
                 now={split.after}
                 before={split.before}
-                sure={verdict === 'helped' || verdict === 'hurt'}
+                sure={judged}
+                tone={judged ? undefined : 'same'}
                 format={aDay}
               />
             </>

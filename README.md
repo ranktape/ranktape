@@ -92,7 +92,7 @@ packages/cli        the command line
 packages/shared     what they share
 ```
 
-`bun run dev` starts it all, `bun test` needs no database. [How it works](docs/how-it-works.md) is the map of the code, [troubleshooting](docs/troubleshooting.md) goes from what you see to what it is, and [CONTRIBUTING](CONTRIBUTING.md) says how to send a change.
+`bun run dev` starts it all, `bun run test` needs no database. [How it works](docs/how-it-works.md) is the map of the code, [troubleshooting](docs/troubleshooting.md) goes from what you see to what it is, and [CONTRIBUTING](CONTRIBUTING.md) says how to send a change.
 
 ## Privacy
 

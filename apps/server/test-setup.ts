@@ -3,13 +3,18 @@
  * that decides where tests may write: a fresh in-memory Postgres, a ClickHouse address where nothing listens
  * (tests never touch real analytics), and no real email.
  */
-import { mkdtempSync } from 'node:fs';
+import { afterAll } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 process.env.SIGNUP_OPEN ??= '1';
 process.env.NODE_ENV = 'test';
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-test-'));
+// Everything a test writes lies in one folder, and it goes when the last test is done.
+const room = mkdtempSync(join(tmpdir(), 'rt-test-'));
+process.env.TMPDIR = room;
+process.env.DATA_DIR = mkdtempSync(join(room, 'data-'));
+afterAll(() => rmSync(room, { recursive: true, force: true }));
 process.env.CLICKHOUSE_URL = 'http://127.0.0.1:9';
 process.env.DEMO_LOGIN = '1';
 process.env.APP_URL = 'http://localhost:3300';

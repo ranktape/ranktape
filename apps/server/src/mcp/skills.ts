@@ -4,9 +4,9 @@ import { memorySkillFiles, SkillsExtension } from '@modelcontextprotocol/server/
 
 /**
  * Skills: ways of working an AI app loads by itself when the person asks for that job (set up, one page, the
- * week). The same three files our plugins carry (listings/skills).
+ * week). The files are in apps/server/skills.
  */
-export const SKILLS_FOLDER = join(import.meta.dir, '../../../../listings/skills');
+export const SKILLS_FOLDER = join(import.meta.dir, '../../skills');
 
 async function load() {
   const names = readdirSync(SKILLS_FOLDER).filter((n) => !n.startsWith('.'));

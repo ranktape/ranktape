@@ -1,18 +1,32 @@
+/** A number from `.env`, or the usual one when it is empty or isn't a number. */
 const from = (name: string, usual: number): number => {
   const set = process.env[name];
   const n = Number(set);
   return set && Number.isFinite(n) && n >= 0 ? n : usual;
 };
 
+/**
+ * What one server does at most. They keep a small machine well and a bill small, and every one can be set in `.env`.
+ * They count a workspace, all its websites together, unless it says otherwise.
+ */
 export interface Limits {
+  /** dollars of search data a month, for the whole server */
   dataUsd: number;
+  /** searches whose place on Google is followed */
   searches: number;
+  /** rivals whose websites are read */
   rivals: number;
+  /** websites that RankTape's own weekly rounds go through: the ones with rivals first, then the oldest */
   readSites: number;
+  /** questions asked to the AIs again and again */
   questions: number;
+  /** keywords looked up in a month */
   keywords: number;
+  /** pages of Google looked at in a month, because somebody pressed for it */
   looks: number;
+  /** pages one site check opens */
   auditPages: number;
+  /** recordings in a month, and the room they may take */
   recordings: number;
   recordingGb: number;
 }

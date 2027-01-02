@@ -3,6 +3,12 @@ import { config } from '../config';
 import { db } from '../db/app';
 import { normalizeEmail, peekInvite } from './accounts';
 
+/**
+ * Who may open an account here: the first person, who then owns the server, and after that whoever holds an invite to
+ * their own email. `SIGNUP_OPEN=1` opens it to everybody.
+ */
+
+/** An owner never goes away again, so after the first yes the database isn't asked any more. */
 let started = false;
 
 export async function hasOwner(): Promise<boolean> {
@@ -12,6 +18,7 @@ export async function hasOwner(): Promise<boolean> {
 
 export const doorsOpen = async (): Promise<boolean> => config.signupOpen || !(await hasOwner());
 
+/** An invite opens the door only for the email it was sent to. */
 export async function mayJoin(asking: {
   email: string;
   proven: boolean;

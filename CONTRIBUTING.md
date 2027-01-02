@@ -12,7 +12,7 @@ Before you send a pull request:
 ```bash
 bun run format
 bun run typecheck
-bun test
+bun run test
 ```
 
 - A fix comes with a test that fails without it.
