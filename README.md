@@ -17,7 +17,7 @@ Articles do get into the news, so some of those yeses may be right. The last lin
 So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command measures it again, on these articles and on made-up websites where the truth is known, with the code that judges yours. Another asks that code about your own website, from an export of whatever counts it today:
 
 ```bash
-bun install
+git clone --depth 1 https://github.com/ranktape/ranktape.git && cd ranktape && bun install
 bun run claims              # 30 claims, half a minute
 bun run yours visits.csv    # on which days did something really change? Do you remember what it was?
 ```
@@ -29,8 +29,7 @@ Neither needs a database, and nothing leaves your computer.
 You need [Docker](https://docs.docker.com/engine/install/) and 2 GB of memory.
 
 ```bash
-git clone --depth 1 https://github.com/ranktape/ranktape.git
-cd ranktape
+git clone --depth 1 https://github.com/ranktape/ranktape.git && cd ranktape
 ./demo.sh                       # to look around: a made-up shop, on your own computer
 ./setup.sh stats.example.com    # for real: on a server, with its certificate
 ```
