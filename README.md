@@ -12,12 +12,15 @@ Here are 100 releases that changed nothing, and how often each way of looking ca
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/nothing-changed-dark.svg"><img src="docs/images/nothing-changed.svg" alt="This week beside last week: 55 wrong calls. A t-test looked at every day: 26. RankTape looked at every day: 1." width="760"></picture>
 
-So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command makes up websites where the truth is known, and has them judged by the same code that judges yours:
+So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command makes up websites where the truth is known, and has them judged by the same code that judges yours. Another asks that code about your own website, from an export of whatever counts it today:
 
 ```bash
 bun install
-bun run claims     # 27 claims, half a minute, no database, nothing leaves your computer
+bun run claims              # 27 claims, half a minute
+bun run yours visits.csv    # on which days did something really change? Do you remember what it was?
 ```
+
+Neither needs a database, and nothing leaves your computer.
 
 ## Run it
 

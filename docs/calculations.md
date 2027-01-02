@@ -53,6 +53,13 @@ The t-test promises 5%. It misses that because days aren't independent: a good w
 | half as many again | 60 to 69% |
 | a fifth more | 11 to 17% |
 
+**On your own website.** Made-up websites prove only so much, so ask it about yours. It takes an export of Plausible, Umami, Fathom, Matomo or Google Analytics, or any file with a date and a number on each line, and puts the question to every single day: had something gone live then, who would have said that it changed something? It names the days on which something did. You know whether it is right.
+
+```bash
+bun run yours visits.csv
+bun run yours visits.csv --released 2026-11-03,2026-12-01    # what came of these
+```
+
 **What it can't do.** Small changes on small websites stay invisible. It then says "too small to tell" and how big a change would have shown. The size on the day a release is noticed reads high: a true +50% shows as about +60% that day and +55% on day 28 (the winner's curse), so the size is worked out again every day and only the yes or no stays. And something else that happened on the very day of the release looks like the release.
 
 [`grow/proof.ts`](../apps/server/src/grow/proof.ts) · [test](../apps/server/src/grow/proof.test.ts) · [the made-up websites](../apps/server/src/grow/proof.sim.ts)

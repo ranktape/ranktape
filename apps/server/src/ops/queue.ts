@@ -438,7 +438,7 @@ export function queueStats(now = Date.now()): Promise<QueueStats> {
   return value;
 }
 
-/** Done jobs are kept a week, failed ones a month, for the runbook's questions. */
+/** Done jobs are kept a week, failed ones a month, to look back at. */
 export async function purgeJobs(now = Date.now()): Promise<void> {
   await db.run(
     "DELETE FROM jobs WHERE (state = 'done' AND updated_at < ?) OR (state = 'failed' AND updated_at < ?)",
