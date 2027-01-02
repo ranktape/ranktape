@@ -12,7 +12,7 @@ Here are 300 Wikipedia articles with their real daily readers, and one random da
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/wikipedia-dark.svg"><img src="docs/images/wikipedia.svg" alt="Out of 300, said that something changed: this week beside last week, 82. A t-test looked at every day, 196. RankTape looked at every day, 12. With the readers doubled from that day on, they noticed 300, 299 and 279." width="760"></picture>
 
-Articles do get into the news, so a few of those yeses are right. The last line is the other half of the test: with the readers doubled from that day on, who notices within four weeks?
+Articles do get into the news, so some of those yeses may be right. The last line is the other half of the test: with the readers doubled from that day on, who notices within four weeks?
 
 So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command measures it again, on these articles and on made-up websites where the truth is known, with the code that judges yours. Another asks that code about your own website, from an export of whatever counts it today:
 
