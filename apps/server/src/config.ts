@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { tell } from './lib/fellback';
 
 const root = resolve(import.meta.dir, '../../..');
 const env = process.env;
@@ -25,19 +24,8 @@ function appSecret(): string {
   return s;
 }
 
-function savedPublicUrl(): string {
-  if (isProd || env.NODE_ENV === 'test') return '';
-  try {
-    return readFileSync(resolve(dataDir, 'public-url'), 'utf8').trim();
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-      tell('[config] reading the saved public address', 'this computer', e);
-    return '';
-  }
-}
-
-const appUrl = (env.APP_URL || savedPublicUrl() || `http://localhost:${port}`).replace(/\/+$/, '');
-/** Base for short links: a dedicated domain (https://rt.link) or a path on the app (…/l). */
+const appUrl = (env.APP_URL || `http://localhost:${port}`).replace(/\/+$/, '');
+/** Base for short links: a dedicated domain (https://go.example.com) or a path on the app (…/l). */
 const shortUrl = (env.SHORT_URL || `${appUrl}/l`).replace(/\/+$/, '');
 const short = new URL(shortUrl);
 

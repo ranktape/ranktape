@@ -171,6 +171,8 @@ describe('API keys and share links', () => {
   test('read keys read, write keys write, revoked keys stop working', async () => {
     const read = await owner.req('POST', `/api/teams/${teamId}/keys`, { name: 'reporting', scope: 'read' });
     const write = await owner.req('POST', `/api/teams/${teamId}/keys`, { name: 'automation', scope: 'write' });
+    // The key itself, once. Its fingerprint is how we know it again, and nobody else's business.
+    expect(JSON.stringify(write.json)).not.toContain('key_hash');
     const r = new Client(read.json.key);
     const w = new Client(write.json.key);
     expect((await r.req('GET', `/api/sites/${siteId}`)).status).toBe(200);

@@ -823,7 +823,7 @@ addTools(({ tool, access, principal: p, cloud }) => {
           ? {}
           : {
               warning:
-                "This RankTape server only exists on the owner's own computer, so a real website cannot reach it. Tell the owner it needs a public https address first (bun run public).",
+                "This RankTape server only exists on the owner's own computer, so a real website cannot reach it. Tell the owner it needs a public https address first (on a server: ./setup.sh stats.example.com).",
             }),
       };
     },

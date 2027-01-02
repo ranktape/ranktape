@@ -566,7 +566,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     if (!c.res.headers.has('Referrer-Policy')) c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   });
 
-  // Short-link domain (e.g. rt.link/abc): every path is a code.
+  // Short-link domain (e.g. go.example.com/abc): every path is a code.
   if (config.shortHost) {
     app.use('*', async (c, next) => {
       if (c.req.header('host') !== config.shortHost) return next();
@@ -800,7 +800,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.get('/cli/:file', (c) => {
     if (!CLI_FILE.test(c.req.param('file'))) return c.json({ error: 'Not found' }, 404);
     if (!existsSync(config.cliTarball))
-      return c.json({ error: 'The CLI has not been packed on this server. Run: bun run pack:cli' }, 404);
+      return c.json({ error: 'The CLI has not been packed on this server. Run: bun run build' }, 404);
     return new Response(Bun.file(config.cliTarball), {
       headers: {
         'Content-Type': 'application/gzip',

@@ -56,7 +56,7 @@ Each has its formula, its limits, its code and its test on [one page](docs/calcu
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/a-release-dark.svg"><img src="docs/images/a-release.svg" alt="A release on day 0, a locked prediction, who read the pages again, and one look a day until the answer on day 16" width="760"></picture>
 
-Settings → Connect AI connects Claude Code, Codex, Cursor and others to [126 tools](docs/tools.md) over MCP. 80 can only read, and [security](docs/security.md) says what a key can never do. Beside your code, `npx ranktape gate` sends the agent back when a page would vanish without a redirect, or a `noindex` was left in. It needs no account and no network.
+Settings → Connect AI connects Claude Code, Codex, Cursor and others to [126 tools](docs/tools.md) over MCP. Agents pick badly from long lists, so yours sees 25 and looks up the rest. 80 can only read, and [security](docs/security.md) says what a key can never do. Beside your code, `npx ranktape gate` sends the agent back when a page would vanish without a redirect, or a `noindex` was left in. It needs no account and no network.
 
 ## The usual parts
 

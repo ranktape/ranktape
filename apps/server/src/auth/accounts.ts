@@ -727,6 +727,9 @@ export interface ApiKey {
   revoked_at: number | null;
 }
 
+/** What may be shown of a key: everything but its fingerprint. */
+const KEY_SHOWN = 'id, team_id, name, prefix, scope, site_id, created_by, created_at, last_used_at, revoked_at';
+
 /** Create an API key. The full key is returned once and never stored. */
 export async function createApiKey(
   teamId: string,
@@ -751,12 +754,12 @@ export async function createApiKey(
     createdBy,
     Date.now(),
   );
-  return { key, apiKey: (await db.get<ApiKey>('SELECT * FROM api_keys WHERE id = ?', id))! };
+  return { key, apiKey: (await db.get<ApiKey>(`SELECT ${KEY_SHOWN} FROM api_keys WHERE id = ?`, id))! };
 }
 
 export async function listApiKeys(teamId: string): Promise<ApiKey[]> {
   return await db.all<ApiKey>(
-    'SELECT id, team_id, name, prefix, scope, site_id, created_by, created_at, last_used_at, revoked_at FROM api_keys WHERE team_id = ? AND revoked_at IS NULL ORDER BY created_at DESC',
+    `SELECT ${KEY_SHOWN} FROM api_keys WHERE team_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`,
     teamId,
   );
 }

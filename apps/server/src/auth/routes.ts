@@ -529,7 +529,7 @@ export { DEMO_EMAIL };
 authRoutes.post('/demo', async (c) => {
   if (!config.demoLogin) throw new HttpError(404, 'Not found');
   const user = await findUserByEmail(DEMO_EMAIL);
-  if (!user) throw new HttpError(404, 'The demo is not set up. Run `bun run seed`.');
+  if (!user) throw new HttpError(404, 'The demo is not set up. Start it with ./demo.sh');
   return c.json(await login(c, user, 'demo'));
 });
 

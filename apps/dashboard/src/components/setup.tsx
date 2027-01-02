@@ -871,8 +871,8 @@ export function InstallStatus({
       )}
       {farSite && !receiving && test.state !== 'failed' && (
         <p className="mt-3 text-[16px] text-muted">
-          This copy of RankTape runs only on this computer, so a live website can't reach it yet. Run{' '}
-          <span className="font-mono text-[15px] text-ink">bun run public</span> to give it a public address.
+          This copy of RankTape runs only on this computer, so a live website can't reach it yet. On a server,{' '}
+          <span className="font-mono text-[15px] text-ink">./setup.sh stats.example.com</span> gives it an address.
         </p>
       )}
       <WhatsLeft todo={todo} />

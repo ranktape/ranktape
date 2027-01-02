@@ -428,7 +428,10 @@ export async function installCommand(a: Args): Promise<void> {
   const link = await linked(a);
   const s = await statusFrom(link, '/setup');
   if (!s.server_is_public)
-    warn('This RankTape server only exists on your computer', 'A real website cannot reach it. Run: bun run public');
+    warn(
+      'This RankTape server only exists on your computer',
+      'A real website cannot reach it until it has a public https address.',
+    );
   const plan = await runInstall(a, link, s);
   if (!has(a, 'dry-run') && !plan.manual && plan.changes.length) await askToDeploy(link, plan);
   if (has(a, 'json'))
