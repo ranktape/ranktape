@@ -2,11 +2,11 @@
 
 Each part says the rule, shows it at work, names the file and its test, and says what it can't do.
 
-The measurements come from one command. It makes up websites where the truth is known (whether a release changed anything, how many visits an AI sent, which visits were one robot), hands them to the same code that judges yours, and ends with 1 when something promised here doesn't hold:
+The measurements come from one command. It makes up websites where the truth is known (whether a release changed anything, how many visits an AI sent, which visits were one robot), takes the real daily readers of 300 Wikipedia articles, hands both to the same code that judges yours, and ends with 1 when something promised here doesn't hold:
 
 ```bash
 bun run claims             # half a minute, no database, nothing leaves your computer
-bun run claims --seed 7    # other made-up websites
+bun run claims --seed 7    # other made-up websites, other days
 ```
 
 Where a table gives two numbers, they are the lowest and the highest of twelve seeds. The figures are drawn by [`scripts/figures.ts`](../scripts/figures.ts) from that same code.
@@ -47,13 +47,32 @@ When the release says which pages it changed, `y` is `ln(those pages + ½) − l
 
 The t-test promises 5%. It misses that because days aren't independent: a good week stays good for a while.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/nothing-changed-dark.svg"><img src="images/nothing-changed.svg" alt="A hundred made-up releases that changed nothing. Called better or worse by this week beside last week: 55. By a t-test looked at every day: 26. By RankTape looked at every day: 1." width="760"></picture>
+
 | Releases that did something, noticed within 28 days | |
 | --- | --- |
 | twice the visits | 98 to 99% |
 | half as many again | 60 to 69% |
 | a fifth more | 11 to 17% |
 
-**On your own website.** Made-up websites prove only so much, so ask it about yours. It takes an export of Plausible, Umami, Fathom, Matomo or Google Analytics, or any file with a date and a number on each line, and puts the question to every single day: had something gone live then, who would have said that it changed something? It names the days on which something did. You know whether it is right.
+**On real days.** We made those websites up, so they could flatter us. Wikimedia publishes how often every article is read on every day, with robots left out. We took 300 titles at even steps through its alphabetical list of about 10,000 vital articles, two years of each, and asked about five random days an article, as if something had gone live. The line above had been set before we had these numbers, and it wasn't moved for them.
+
+| A random day, nothing released: said that something had changed | |
+| --- | --- |
+| this week beside last week, more than 10% apart | 29 to 32% |
+| a t-test, 28 days before and after, looked at once | 46 to 49% |
+| a t-test, looked at every day | 62 to 67% |
+| **RankTape, looked at every day** | **3 to 5%** |
+
+| With readers added from that day on: noticed by RankTape within 28 days | |
+| --- | --- |
+| twice the readers | 92 to 96% |
+| half as many again | 74 to 77% |
+| a fifth more | 21 to 26% |
+
+Something did happen to some of these articles, so not every yes in the first table is wrong, in any row. In the second one we multiplied the real numbers, which is a cleaner step than most releases make. The numbers are [in this repo](../scripts/fixtures/wikipedia/readers.tsv), and `bun scripts/wikipedia.ts` asks Wikimedia whether they are theirs.
+
+**On your own website.** An article isn't a shop, so ask it about yours. It takes an export of Plausible, Umami, Fathom, Matomo or Google Analytics, or any file with a date and a number on each line, and puts the question to every single day: had something gone live then, who would have said that it changed something? It names the days on which something did. You know whether it is right.
 
 ```bash
 bun run yours visits.csv

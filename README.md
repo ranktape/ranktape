@@ -8,15 +8,17 @@ Web analytics that shows its work, to you and to the coding agent that acts on i
 
 Coding agents can read your analytics now, and they believe what they read. Ask one whether Tuesday's release helped: it finds 412 visits this week and 371 the week before, says yes, and builds on that. But a website moves that much by itself.
 
-Here are 100 releases that changed nothing, and how often each way of looking called one better or worse:
+Here are 300 Wikipedia articles with their real daily readers, and one random day for each. Nothing was released on it. How often would you have heard that it changed something?
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/nothing-changed-dark.svg"><img src="docs/images/nothing-changed.svg" alt="This week beside last week: 55 wrong calls. A t-test looked at every day: 26. RankTape looked at every day: 1." width="760"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/wikipedia-dark.svg"><img src="docs/images/wikipedia.svg" alt="Out of 300, said that something changed: this week beside last week, 82. A t-test looked at every day, 196. RankTape looked at every day, 12. With the readers doubled from that day on, they noticed 300, 299 and 279." width="760"></picture>
 
-So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command makes up websites where the truth is known, and has them judged by the same code that judges yours. Another asks that code about your own website, from an export of whatever counts it today:
+Articles do get into the news, so a few of those yeses are right. The last line is the other half of the test: with the readers doubled from that day on, who notices within four weeks?
+
+So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command measures it again, on these articles and on made-up websites where the truth is known, with the code that judges yours. Another asks that code about your own website, from an export of whatever counts it today:
 
 ```bash
 bun install
-bun run claims              # 27 claims, half a minute
+bun run claims              # 30 claims, half a minute
 bun run yours visits.csv    # on which days did something really change? Do you remember what it was?
 ```
 

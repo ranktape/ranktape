@@ -2,9 +2,9 @@
 /**
  * Draws the figures in docs/, light and dark, for the two looks of GitHub.
  *
- * The first six show what the code in this folder worked out while the script ran, on made-up websites: seed
- * 1, or the first website after it that is big enough to draw. What came out is what is shown, also where it
- * is a near miss. The others are drawings of how things go.
+ * The first shows what the code in this folder worked out while the script ran on 300 Wikipedia articles, the
+ * next six on made-up websites: seed 1, or the first website after it that is big enough to draw. What came
+ * out is what is shown, also where it is a near miss. The others are drawings of how things go.
  *
  *   bun scripts/figures.ts [folder]      default: docs/images
  */
@@ -21,6 +21,7 @@ import { madeUpDays, rng } from '../packages/shared/src/forecast.sim';
 import { findHidden } from '../packages/shared/src/hidden';
 import { madeUp } from '../packages/shared/src/hidden-sim';
 import { differ, mean } from './lib/usual-ways';
+import { DAYS, wikipedia } from './lib/wikipedia';
 
 const OUT = process.argv[2] ?? 'docs/images';
 mkdirSync(OUT, { recursive: true });
@@ -91,6 +92,57 @@ function figure(name: string, wide: number, high: number, says: string, draw: (l
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${wide} ${high}" width="${wide}" height="${high}" font-family="${FONT}" role="img" aria-label="${esc(says)}">\n${draw(l)}\n</svg>\n`,
     );
   console.log(`${name}: ${says}`);
+}
+
+// three hundred real articles, and a day when nothing was released
+{
+  const r = rng(1);
+  const WAYS = [
+    ['This week beside last week', 'yes when 10% apart'],
+    ['A t-test', 'looked at every day'],
+    ['RankTape', 'looked at every day'],
+  ] as const;
+  const ask = (x: number[], day: number) => {
+    const sides = (days: number) => [x.slice(day - days, day), x.slice(day + 1, day + 1 + days)] as const;
+    const [before, after] = sides(7);
+    return [
+      Math.abs(mean(after) / mean(before) - 1) > 0.1,
+      Array.from({ length: 22 }, (_, d) => d + 7).some((days) => differ(...sides(days))),
+      proofEngine({ a: x }).prove(day).crossed?.dir ?? 0,
+    ];
+  };
+  const asked = (await wikipedia()).map(({ views }) => {
+    const day = 84 + Math.floor(r() * (DAYS - 28 - 84));
+    return {
+      asItWas: ask(views, day),
+      doubled: ask(
+        views.map((v, i) => (i > day ? v * 2 : v)),
+        day,
+      ),
+    };
+  });
+  const yes = WAYS.map((_, w) => asked.filter((a) => a.asItWas[w]).length);
+  const seen = WAYS.map((_, w) => asked.filter((a) => a.doubled[w] === true || a.doubled[w] === 1).length);
+  const names = WAYS.map(([w]) => w.replace('This', 'this').replace('A t', 'a t'));
+  figure(
+    'wikipedia',
+    760,
+    412,
+    `300 Wikipedia articles and a random day for each, on which nothing was released. Said that something had changed: ${names.map((n, w) => `${n}, ${yes[w]}`).join('; ')}. With the readers doubled from that day on: ${names.map((n, w) => `${n}, ${seen[w]}`).join('; ')}.`,
+    (l) =>
+      [
+        text(20, 26, '300 Wikipedia articles, a random day for each. Nothing was released.', l.soft, 17),
+        ...WAYS.map(([name, how], w) => {
+          const x = 20 + w * 252;
+          const dots = asked
+            .map((a, i) =>
+              dot(x + 5 + (i % 20) * 11.5, 192 + Math.floor(i / 20) * 11.5, 4.2, a.asItWas[w] ? l.wrong : l.rest),
+            )
+            .join('');
+          return `${text(x, 66, name, l.ink, 18, { bold: true })}${text(x, 89, how, l.soft, 16)}${text(x, 150, String(yes[w]), w === 2 ? l.ink : l.wrong, 52, { bold: true })}${text(x + 12 + String(yes[w]).length * 30, 150, 'said it changed', l.soft, 16)}${dots}${text(x, 396, `Readers doubled: ${seen[w]} noticed`, l.soft, 16)}`;
+        }),
+      ].join('\n'),
+  );
 }
 
 // a hundred releases that changed nothing

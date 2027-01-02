@@ -4,12 +4,13 @@
  *
  *   bun run claims                  all of it, side by side: about half a minute
  *   bun run claims --seed 7         other made-up websites. The claims have to hold there too
- *   bun run claims --part release   one part alone: release, prediction, alarms, forecast, hidden, clicks, dial, robots, badday
+ *   bun run claims --part release   one part alone: release, wikipedia, prediction, alarms, forecast, hidden, clicks, dial, robots, badday
  *   bun run claims --json
  *
  * The websites are made up, because there the truth is known: whether a release changed anything, how many
- * visits an AI sent, which visits were one robot. They are judged by the same code that judges real ones. No
- * database, no network, nothing is sent anywhere.
+ * visits an AI sent, which visits were one robot. One part takes real days instead, of 300 Wikipedia
+ * articles. All are judged by the same code that judges yours. No database, no network, nothing is sent
+ * anywhere.
  *
  * It ends with 1 when a claim doesn't hold.
  */
@@ -29,6 +30,7 @@ import { madeUp } from '../packages/shared/src/hidden-sim';
 import { dialScore } from '../packages/shared/src/whatif';
 import { madeUpSearches } from '../packages/shared/src/whatif.sim';
 import { differ, mean } from './lib/usual-ways';
+import { DAYS, wikipedia } from './lib/wikipedia';
 
 interface Row {
   what: string;
@@ -118,6 +120,61 @@ const PARTS: Record<string, Part> = {
           of: '%',
           note: 'mostly too small to tell, and that is what it says',
         },
+      ];
+    },
+  },
+  wikipedia: {
+    title:
+      'Real days: the readers of 300 Wikipedia articles in 2025 and 2026, as if something had gone live on a day picked at random. Called better or worse by:',
+    code: 'scripts/fixtures/wikipedia/readers.tsv',
+    run: async (seed) => {
+      const r = rng(seed * 15_485_863);
+      const articles = await wikipedia();
+      // Far enough in for every way to have the days it needs before, and four weeks left after.
+      const any = () => 84 + Math.floor(r() * (DAYS - 28 - 84));
+      const sides = (x: number[], day: number, days: number) =>
+        [x.slice(day - days, day), x.slice(day + 1, day + 1 + days)] as const;
+      const week = (x: number[], day: number) => {
+        const [before, after] = sides(x, day, 7);
+        return Math.abs(mean(after) / mean(before) - 1) > 0.1;
+      };
+      const daily = (x: number[], day: number) =>
+        Array.from({ length: 22 }, (_, i) => i + 7).some((days) => differ(...sides(x, day, days)));
+      const said = [0, 0, 0, 0];
+      let n = 0;
+      for (const { views } of articles) {
+        const engine = proofEngine({ a: views });
+        for (let i = 0; i < 5; i++, n++) {
+          const day = any();
+          [
+            week(views, day),
+            differ(...sides(views, day, 28)),
+            daily(views, day),
+            engine.prove(day).crossed !== null,
+          ].forEach((yes, way) => (said[way]! += Number(yes)));
+        }
+      }
+      const noticed = (lift: number) =>
+        articles.filter(({ views }) => {
+          const day = any();
+          return (
+            proofEngine({ a: views.map((v, i) => (i > day ? Math.round(v * (1 + lift)) : v)) }).prove(day).crossed
+              ?.dir === 1
+          );
+        }).length / articles.length;
+      return [
+        { what: 'this week beside last week, more than 10% apart', got: said[0]! / n, of: '%' },
+        { what: 'a t-test on the 28 days before and after, looked at once', got: said[1]! / n, of: '%' },
+        { what: 'a t-test on the days before and after, looked at every day', got: said[2]! / n, of: '%' },
+        { what: 'RankTape, looked at every day', got: said[3]! / n, of: '%', most: 0.07 },
+        {
+          what: 'And when we doubled the readers from that day on: noticed within 28 days',
+          got: noticed(1),
+          of: '%',
+          least: 0.85,
+        },
+        { what: 'when we added half as many again', got: noticed(0.5), of: '%', least: 0.6 },
+        { what: 'when we added a fifth', got: noticed(0.2), of: '%', note: 'mostly too small to tell' },
       ];
     },
   },
@@ -463,7 +520,7 @@ if (json) {
 const colour = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code: number, s: string) => (colour ? `\x1b[${code}m${s}\x1b[0m` : s);
 console.log(
-  `\nMade-up websites where the truth is known, judged by the code that judges real ones. Seed ${seed}; try another with --seed.\n`,
+  `\nMade-up websites where the truth is known, and real days of Wikipedia, judged by the code that judges yours. Seed ${seed}; try another with --seed.\n`,
 );
 let [kept, broken] = [0, 0];
 for (const id of ids) {
