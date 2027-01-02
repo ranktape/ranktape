@@ -4,7 +4,7 @@ Web analytics that shows its work, to you and to the coding agent that acts on i
 
 **[Live demo](https://ranktape.com/demo/)** · [Run it](#run-it) · [How the numbers are worked out](docs/calculations.md) · [Everything in it](docs/everything.md) · [Hosted for you](https://ranktape.com)
 
-![The home screen of a made-up shop: one sentence first, then visitors, money, and each release on the chart](docs/images/home.webp)
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/images/home.webp"><img src="docs/images/film.webp" alt="A made-up shop. Its newest release is too early to tell. An older one came with 35% more money, and the answer is still that it can't tell, because money from sales moves that much by itself. Then the people on the website right now, on a globe." width="100%"></picture>
 
 Coding agents can read your analytics now, and they believe what they read. Ask one whether Tuesday's release helped: it finds 412 visits this week and 371 the week before, says yes, and builds on that. But a website moves that much by itself.
 
