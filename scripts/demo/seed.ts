@@ -1,3 +1,24 @@
+/**
+ * Generates 90 days of realistic demo data for a fictional SaaS ("Acme Invoices"). Every hit goes through the
+ * real ingest code (processHit), every sale through the real payment pipeline (recordPayment: attribution,
+ * renewals, refunds), every link through the real link store, so the demo exercises exactly what customers
+ * get.
+ *
+ * Also creates: the demo workspace (owner + read-only "Try the demo" user), tracked links with clicks, bot
+ * previews, QR scans and lost clicks, goals, funnels, timeline notes, identified users, a connected Stripe
+ * and Search Console (demo data).
+ *
+ * Planted patterns the insights engine should find:
+ *  - AI search visitors convert much better than average
+ *  - Social traffic is big but converts poorly
+ *  - "Compare plans" image on /pricing gets dead clicks (looks clickable, isn't)
+ *  - "Pay now" on /checkout gets rage clicks + a JS error
+ *  - /blog/gst-invoice-format-india loads slowly (heavy image)
+ *  - Visitors hesitate on the Pro plan button and copy prices
+ *  - /templates/invoice-template still says 2025 in its title
+ *
+ * ./demo.sh runs it. By hand: bun scripts/demo/seed.ts
+ */
 import type { MapPage, Stage } from '../../apps/server/src/getfound/pages';
 import { gateOf, gateView, measure } from '../../apps/server/src/getfound/gate';
 import { STOPS } from '../../apps/server/src/getfound/life';
@@ -145,6 +166,13 @@ const organicLanding: Array<[string, number]> = [
   [COMPARE, 1],
   ['/pricing', 1],
 ];
+/**
+ * Two releases the truth is known of, so Before / after has both answers to show. Since the first, three
+ * times as many of the people Google sends land on the template; the second changed nothing for anybody.
+ */
+const TEMPLATE_AGO = 26;
+const BUTTON_AGO = 17;
+const organicSince = organicLanding.map(([page, w]): [string, number] => [page, page === BLOG[5] ? w * 3 : w]);
 const aiLanding: Array<[string, number]> = [
   [COMPARE, 4],
   ['/', 3],
@@ -864,7 +892,9 @@ for (let d = 0; d < DAYS; d++) {
   const ph = d === phDay ? 950 : d === phDay + 1 ? 320 : d === phDay + 2 ? 90 : 0;
   const hn = d === HN_DAY ? 260 : d === HN_DAY + 1 ? 80 : 0;
   // Link sources only exist from the day their link was created.
-  const today = SOURCES.filter((s) => !s.link || LINKS[s.link]!.day <= d);
+  const today = SOURCES.filter((s) => !s.link || LINKS[s.link]!.day <= d).map((s) =>
+    d >= DAYS - TEMPLATE_AGO && s.landing === organicLanding ? { ...s, landing: organicSince } : s,
+  );
   const launchBoost = (s: Source) => (s.link && d >= LINKS[s.link]!.day && d <= LINKS[s.link]!.day + 3 ? 6 : 1);
 
   for (let i = 0; i < count + ph + hn; i++) {
@@ -934,6 +964,26 @@ for (let d = 0; d < DAYS; d++) {
       });
     }
   }
+}
+
+// Google read the new template the morning after, and the two pages with one button some days later: it sends
+// nobody for words it hasn't read.
+for (const [path, d] of [
+  [BLOG[5]!, DAYS - TEMPLATE_AGO],
+  ['/pricing', DAYS - BUTTON_AGO + 3],
+  ['/features', DAYS - BUTTON_AGO + 5],
+] as Array<[string, number]>) {
+  bots.push({
+    site_id: site.id,
+    ts: chTime(dayStart(d) + 5.4 * 3_600_000),
+    bot: 'Googlebot',
+    org: 'Google',
+    category: 'search',
+    purpose: 'search',
+    path,
+    status: 200,
+    verified: 1,
+  });
 }
 
 // exact links: the posts, threads and apps that sent a burst of visitors Every kind of clue a visit can
@@ -1616,10 +1666,10 @@ await createAlert(
   owner.id,
 );
 
-// Grow: a real before and after ------------------------------------------------------------------- Both
-// reports are real runs of the RankTape test on the demo website: "before" on the site as it was, "after"
-// once an agent made the changes listed below. Only the dates are moved onto the demo timeline. The Search
-// Console answers in the sitemap check are demo data, like the rest of this demo's Search Console numbers.
+// Grow: a real before and after Both reports are real runs of the RankTape test on the demo website
+// (scripts/fixtures/grow): "before" on the site as it was, "after" once an agent made the changes listed
+// below. Only the dates are moved onto the demo timeline. The Search Console answers in the sitemap check are
+// demo data, like the rest of this demo's Search Console numbers.
 for (const table of [
   'grow_setup',
   'grow_tests',
@@ -2090,6 +2140,31 @@ await db.run('DELETE FROM campaigns WHERE site_id = ?', site.id);
     site.id,
     JSON.stringify({ ...doors, at: at(21, 10, 2) }),
     at(21, 10, 2),
+  );
+
+  const template = await recordDeploy(
+    site.id,
+    { source: 'github', sha: '5d0c7be', message: 'Fill in the invoice template on the page', pages: [BLOG[5]!] },
+    at(TEMPLATE_AGO, 9, 20),
+  );
+  await lockPrediction(
+    site.id,
+    template.id,
+    { measure: 'page_visits', direction: 'up', size: 50, page: BLOG[5]!, days: 14 },
+    'owner',
+    at(TEMPLATE_AGO, 9, 31),
+  );
+  const button = await recordDeploy(
+    site.id,
+    { source: 'github', sha: 'e27f143', message: 'One button instead of two', pages: ['/pricing', '/features'] },
+    at(BUTTON_AGO, 14, 5),
+  );
+  await lockPrediction(
+    site.id,
+    button.id,
+    { measure: 'sales', direction: 'up', size: 20, page: '/pricing', days: 14 },
+    'owner',
+    at(BUTTON_AGO, 14, 12),
   );
 
   // The agent's afternoon, nine days ago.

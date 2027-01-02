@@ -1,7 +1,10 @@
 import { normal } from './forecast.sim';
 import type { SearchStretch } from './whatif';
 
-/** Made-up searches to try the dial on. Never used on a real website's numbers. */
+/**
+ * Made-up searches to try the dial on (whatif.test.ts, scripts/claims.ts). Never used on a real website's
+ * numbers.
+ */
 
 function poisson(r: () => number, mean: number): number {
   if (mean > 50) return Math.max(0, Math.round(mean + Math.sqrt(mean) * normal(r)));

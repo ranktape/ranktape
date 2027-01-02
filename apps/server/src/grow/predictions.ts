@@ -4,7 +4,8 @@ import { EVENTS, chTime, query } from '../db/clickhouse';
 import { OPENED_PAGE } from '../analytics/counted';
 import { randomId, sha256Hex } from '../lib/crypto';
 import { pagePath } from './deploys';
-import type { ChangeResult, Checkpoint } from './results';
+import { QUIET_SPAN, type Swing } from './proof';
+import { swingOf, type ChangeResult, type Checkpoint } from './results';
 
 export const MEASURES = ['page_visits', 'google', 'ai', 'sales'] as const;
 export type Measure = (typeof MEASURES)[number];
@@ -19,6 +20,14 @@ const MEASURE_WORDS: Record<Measure, string> = {
   google: 'Visits from Google',
   ai: 'Visits from AI answers',
   sales: 'Money from sales',
+};
+
+/** Why a move as big as said isn't enough by itself. */
+const BY_ITSELF: Record<Measure, string> = {
+  page_visits: 'visits to this page can move that much by themselves',
+  google: 'visits from Google can move that much by themselves',
+  ai: 'visits from AI answers can move that much by themselves',
+  sales: 'money from sales can move that much by itself',
 };
 
 /** Visits each side of a window needs before a move means anything (the same bar results.ts uses for visits). */
@@ -222,10 +231,10 @@ function sides(
 }
 
 /**
- * Right: it moved the way that was said, by at least the size said, and further than the site's own visits
- * usually swing between two such windows (the checkpoint's normal: the same yardstick results.ts judges
- * visits by). Wrong: it moved less than said, or the other way. Can't tell yet: the days haven't passed,
- * there were too few visits to count, or it moved enough but no more than the site's normal ups and downs.
+ * Right: it moved the way that was said, by at least the size said, and further than this very number moves
+ * by itself around days when nothing went live (`swing`, proof.ts). Wrong: it moved less than said, or the
+ * other way. Can't tell yet: the days haven't passed, there were too few to count, too few quiet days to know
+ * how it swings, or it moved enough but no further than it does by itself.
  *
  * `read`: for a prediction about visits from AI answers or from Google, when that engine first read the page
  * after the release (the Seen-It Clock): { at: null } if it hasn't, null if RankTape can't see that engine's
@@ -236,6 +245,7 @@ export function gradePrediction(
   p: PredictionInput,
   change: ChangeResult | undefined,
   page: { before: number; after: number } | null,
+  swings: Swing | null,
   read: { at: number | null } | null = null,
 ): Graded {
   const none = { before: null, after: null, change: null };
@@ -257,10 +267,6 @@ export function gradePrediction(
       ...none,
       ready_on: ready,
     };
-  // The verdict's own sentence says which: too few visits, too little history, or a site that moves too much
-  // by itself.
-  if (cp.verdict === 'too_few')
-    return { grade: 'cant_tell', why: cp.said || 'Too few visits before and after to tell.', ...none, ready_on: ready };
   const s = sides(p, cp, page);
   if (!s) return { grade: 'cant_tell', why: 'RankTape could not count it for these days.', ...none, ready_on: ready };
   const counted = { before: s.before, after: s.after };
@@ -291,47 +297,58 @@ export function gradePrediction(
   const r = Math.round(ch * 1000) / 1000;
   const sign = p.direction === 'up' ? 1 : -1;
   const said = `you said ${p.direction} at least ${p.size}%`;
-  const enough = sign * ch >= p.size / 100;
-  const normal = cp.normal ?? { expected: 0, band: 0.25, pairs: 0 };
-  const beyond = sign * (ch - normal.expected) > normal.band;
-  if (enough && beyond)
-    return { grade: 'right', why: `It ${moved(ch)}; ${said}.`, ...counted, change: r, ready_on: ready };
-  if (enough)
+  if (sign * ch < p.size / 100)
+    return { grade: 'wrong', why: `It ${moved(ch)}; ${said}.`, ...counted, change: r, ready_on: ready };
+  if (!swings)
     return {
       grade: 'cant_tell',
-      why: `It ${moved(ch)}, as said, but this site's visits often move that much on their own.`,
+      why: `It ${moved(ch)}, as said. Whether that is more than it does by itself shows after about 9 weeks of visits before a release.`,
       ...counted,
       change: r,
       ready_on: ready,
     };
-  return { grade: 'wrong', why: `It ${moved(ch)}; ${said}.`, ...counted, change: r, ready_on: ready };
+  if (sign * swings.z <= swings.line)
+    return {
+      grade: 'cant_tell',
+      why: `It ${moved(ch)}, as said, but ${BY_ITSELF[p.measure]}.`,
+      ...counted,
+      change: r,
+      ready_on: ready,
+    };
+  return { grade: 'right', why: `It ${moved(ch)}; ${said}.`, ...counted, change: r, ready_on: ready };
 }
 
 /**
- * Visits that opened one page in a checkpoint's two windows, by the site's own dates (the windows results.ts
- * uses).
+ * Visits that opened one page in a checkpoint's two windows, by the site's own dates, and how far that page
+ * swings by itself.
  */
 export async function pageVisits(
   site: Site,
   page: string,
   day: string,
   days: number,
-): Promise<{ before: number; after: number }> {
+  releases: string[],
+): Promise<{ before: number; after: number; swings: Swing | null }> {
   const tz = site.timezone || 'UTC';
-  const b0 = addDays(day, -days);
-  const a0 = addDays(day, 1);
-  const a1 = addDays(a0, days);
-  // A day of room either side in UTC; the site's own date decides which window a visit is in.
-  const from = Date.parse(`${b0}T00:00:00Z`) - DAY;
-  const to = Date.parse(`${a1}T00:00:00Z`) + DAY;
-  const rows = await query<{ visits_before: number | string; visits_after: number | string }>(
-    `SELECT uniqIf(session_id, d >= toDate({b0:String}) AND d < toDate({day:String})) AS visits_before,
-            uniqIf(session_id, d >= toDate({a0:String}) AND d < toDate({a1:String})) AS visits_after
-     FROM (SELECT session_id, toDate(ts, {tz:String}) AS d FROM ${EVENTS}
-           WHERE site_id = {site:String} AND ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')} AND ${OPENED_PAGE} AND path = {page:String})`,
-    { site: site.id, tz, page, b0, day, a0, a1, from: chTime(from), to: chTime(to) },
+  const end = addDays(day, 1 + days);
+  // A day of room either side in UTC; the site's own date decides which day a visit is in.
+  const from = Date.parse(`${addDays(day, -(QUIET_SPAN + days))}T00:00:00Z`) - DAY;
+  const to = Date.parse(`${end}T00:00:00Z`) + DAY;
+  const rows = await query<{ d: string; visits: number | string }>(
+    `SELECT toString(toDate(ts, {tz:String})) AS d, uniqIf(session_id, ${OPENED_PAGE} AND path = {page:String}) AS visits
+     FROM ${EVENTS}
+     WHERE site_id = {site:String} AND ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')}
+     GROUP BY d HAVING uniqIf(session_id, ${OPENED_PAGE}) > 0`,
+    { site: site.id, tz, page, from: chTime(from), to: chTime(to) },
   );
-  return { before: Number(rows[0]?.visits_before ?? 0), after: Number(rows[0]?.visits_after ?? 0) };
+  const daily = new Map(rows.map((r) => [r.d, Number(r.visits)]));
+  const sum = (start: string) =>
+    Array.from({ length: days }, (_, i) => daily.get(addDays(start, i)) ?? 0).reduce((a, b) => a + b, 0);
+  return {
+    before: sum(addDays(day, -days)),
+    after: sum(addDays(day, 1)),
+    swings: swingOf(daily, day, days, releases, end),
+  };
 }
 
 /**

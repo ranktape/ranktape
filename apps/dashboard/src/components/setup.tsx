@@ -494,8 +494,8 @@ function FullChoice({ title, detail, logo, checked, onChange, disabled, tight }:
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /**
- * The choices, as switches. On the approval screen they describe what the computer found; in Settings they're
- * the standing rules for this site.
+ * The choices, as switches. On the approval screen they describe what the computer found ("55 pages", "Dodo
+ * Payments", "node scripts/deploy.js"); in Settings they're the standing rules for this site.
  */
 export function AiChoices({
   value,

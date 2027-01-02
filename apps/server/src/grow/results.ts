@@ -5,7 +5,17 @@ import { NET_REVENUE } from '../analytics/money';
 import { localDateKey } from '../api/period';
 import { googleUpdates, updatesBetween, type GoogleUpdate } from '../google/updates';
 import { listDeploys, type Deploy } from './deploys';
-import { BEFORE, LAST_LOOK, QUIET_SPAN, TOO_SMALL, proofEngine, type Control, type Proof } from './proof';
+import {
+  BEFORE,
+  LAST_LOOK,
+  QUIET_SPAN,
+  TOO_SMALL,
+  proofEngine,
+  swing,
+  type Control,
+  type Proof,
+  type Swing,
+} from './proof';
 
 /**
  * What each change did: for every version that went live, a verdict at 7, 14 and 28 full days after it.
@@ -366,7 +376,7 @@ async function pageDaily(
   );
 }
 
-const kept = new Map<string, { at: number; value: ChangeResult[] }>();
+const kept = new Map<string, { at: number; value: ChangeResult[]; daily: Map<string, Totals>; today: string }>();
 const FRESH_MS = 10 * 60_000;
 
 /**
@@ -424,6 +434,52 @@ export async function changeResults(site: Site, now = Date.now()): Promise<Chang
     value.push({ ...c, checkpoints: r.checkpoints, so_far: r.so_far });
   }
   if (kept.size > 5000) kept.clear();
-  kept.set(site.id, { at: now, value });
+  kept.set(site.id, { at: now, value, daily, today });
   return value;
+}
+
+/**
+ * One number of a website by day, held against itself around the day of a release (proof.ts). `releases`:
+ * every day something went live.
+ */
+export function swingOf(
+  x: ReadonlyMap<string, number>,
+  day: string,
+  days: number,
+  releases: string[],
+  today: string,
+): Swing | null {
+  const origin = [...x.keys()].sort()[0];
+  if (!origin || origin > day) return null;
+  const line = Array.from(
+    { length: Math.max(0, daysBetween(origin, today)) },
+    (_, i) => x.get(addDays(origin, i)) ?? 0,
+  );
+  const at = (key: string) => daysBetween(origin, key);
+  return swing(
+    line,
+    at(day),
+    days,
+    releases.map(at).filter((i) => i >= 0 && i < line.length),
+  );
+}
+
+/** The same for a number `changeResults` has read already. Null before it ran. */
+export function swingIn(siteId: string, key: keyof Totals, day: string, days: number): Swing | null {
+  const had = kept.get(siteId);
+  if (!had) return null;
+  // Its own days start where the number does: the weeks before the first visit from an AI say nothing about
+  // how those swing.
+  const first = [...had.daily]
+    .filter(([, t]) => t.visits > 0)
+    .map(([d]) => d)
+    .sort()[0];
+  const x = new Map([...had.daily].filter(([d]) => first && d >= first).map(([d, t]) => [d, t[key]] as const));
+  return swingOf(
+    x,
+    day,
+    days,
+    had.value.map((c) => c.day),
+    had.today,
+  );
 }

@@ -1,10 +1,24 @@
 #!/usr/bin/env bun
+/**
+ * What RankTape says about its own arithmetic, measured again on your computer.
+ *
+ *   bun run claims                  all of it, side by side: about half a minute
+ *   bun run claims --seed 7         other made-up websites. The claims have to hold there too
+ *   bun run claims --part release   one part alone: release, prediction, alarms, forecast, hidden, clicks, dial, robots, badday
+ *   bun run claims --json
+ *
+ * The websites are made up, because there the truth is known: whether a release changed anything, how many
+ * visits an AI sent, which visits were one robot. They are judged by the same code that judges real ones. No
+ * database, no network, nothing is sent anywhere.
+ *
+ * It ends with 1 when a claim doesn't hold.
+ */
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 import { receipt } from '../apps/server/src/gsc/why';
 import { dice as clickDice, world as clickWorld } from '../apps/server/src/gsc/why.sim';
-import { proofEngine } from '../apps/server/src/grow/proof';
-import { simulate } from '../apps/server/src/grow/proof.sim';
+import { proofEngine, swing } from '../apps/server/src/grow/proof';
+import { shopOf, simulate } from '../apps/server/src/grow/proof.sim';
 import { GROUPS, noChange, planted, world } from '../apps/server/src/notice/bench';
 import { swarmsIn } from '../apps/server/src/robots/swarm';
 import { DAY, dice, people, PLACES, START, visit } from '../apps/server/src/robots/swarm.sim';
@@ -103,6 +117,48 @@ const PARTS: Record<string, Part> = {
           got: caught(0.2).share,
           of: '%',
           note: 'mostly too small to tell, and that is what it says',
+        },
+      ];
+    },
+  },
+  prediction: {
+    title: '"Up by at least 10% in 14 days", said of a release in shops with 60 to 600 visits a day, and called right:',
+    code: 'apps/server/src/grow/predictions.ts',
+    run: (seed) => {
+      const right = (of: 'google' | 'ai' | 'money', lift: number, levels = [60, 200, 600]) => {
+        let [n, yes] = [0, 0];
+        for (const level of levels)
+          for (let s = 0; s < 300; s++, n++) {
+            const at = seed * 3_000_017 + level * 10_000 + lift * 1000 + s;
+            const { total, release } = simulate({ seed: at, level, history: 120, lift });
+            const x = shopOf(total, at)[of];
+            const sum = (from: number) => x.slice(from, from + 14).reduce((a, b) => a + b, 0);
+            const r = swing(x, release, 14);
+            if (r && sum(release + 1) >= 1.1 * sum(release - 14) && r.z > r.line) yes++;
+          }
+        return yes / n;
+      };
+      return [
+        { what: 'nothing had happened: visits from Google', got: right('google', 0), of: '%', most: 0.07 },
+        { what: 'nothing had happened: visits from AI answers', got: right('ai', 0), of: '%', most: 0.07 },
+        { what: 'nothing had happened: money from sales', got: right('money', 0), of: '%', most: 0.07 },
+        {
+          what: 'the release had doubled the visits: visits from Google',
+          got: right('google', 1),
+          of: '%',
+          least: 0.9,
+        },
+        {
+          what: 'the same seen in the money, with 600 visits a day',
+          got: right('money', 1, [600]),
+          of: '%',
+          least: 0.7,
+        },
+        {
+          what: 'the same with 60 visits a day',
+          got: right('money', 1, [60]),
+          of: '%',
+          note: 'about ten sales a fortnight swing that much by themselves: "can\'t tell"',
         },
       ];
     },

@@ -16,7 +16,9 @@ import {
   sitePredictions,
   type PredictionInput,
 } from './predictions';
-import type { ChangeResult, Checkpoint, Totals } from './results';
+import { swing, type Swing } from './proof';
+import { shopOf, simulate } from './proof.sim';
+import { judgeChange, swingOf, type ChangeResult, type Checkpoint, type Totals } from './results';
 
 const T = Date.parse('2026-12-01T10:00:00Z');
 const google: PredictionInput = { measure: 'google', direction: 'up', size: 10, page: '/pricing', days: 28 };
@@ -246,28 +248,35 @@ function change(cp: Partial<Checkpoint>, days: Checkpoint['days'] = 28): ChangeR
   };
 }
 
+/** How far the number moved, beside how far it moves by itself (proof.ts). */
+const far: Swing = { z: 3, line: 2, quiet: 100 };
+const fell: Swing = { ...far, z: -3 };
+const usual: Swing = { ...far, z: 1 };
+
 describe('grading the one prediction', () => {
-  test('right: it moved the way that was said, by at least as much, and past the usual swing', () => {
+  test('right: it moved the way that was said, by at least as much, and further than it does by itself', () => {
     const g = gradePrediction(
       google,
       change({ before: totals({ google: 200 }), after: totals({ google: 262 }) }),
       null,
+      far,
     );
     expect([g.grade, g.why, g.change]).toEqual(['right', 'It went up 31%; you said up at least 10%.', 0.31]);
   });
 
   test('wrong: it moved less than said, or the other way', () => {
     expect(
-      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 208 }) }), null),
+      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 208 }) }), null, usual),
     ).toMatchObject({ grade: 'wrong', why: 'It went up 4%; you said up at least 10%.' });
     expect(
-      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 150 }) }), null),
+      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 150 }) }), null, fell),
     ).toMatchObject({ grade: 'wrong', why: 'It went down 25%; you said up at least 10%.' });
     expect(
       gradePrediction(
         { ...google, direction: 'down', size: 20 },
         change({ before: totals({ google: 200 }), after: totals({ google: 150 }) }),
         null,
+        fell,
       ).grade,
     ).toBe('right');
   });
@@ -277,83 +286,134 @@ describe('grading the one prediction', () => {
       google,
       change({ verdict: 'too_early', ready_on: '2026-12-30', before: null, after: null }),
       null,
+      null,
     );
     expect([early.grade, early.why, early.ready_on]).toEqual([
       'cant_tell',
       'Graded on 30 Dec, when its 28 days have passed.',
       '2026-12-30',
     ]);
-    expect(gradePrediction(google, change({ verdict: 'too_few' }), null).grade).toBe('cant_tell');
     expect(
-      gradePrediction(google, change({ before: totals({ google: 12 }), after: totals({ google: 30 }) }), null),
+      gradePrediction(google, change({ before: totals({ google: 12 }), after: totals({ google: 30 }) }), null, far),
     ).toMatchObject({ grade: 'cant_tell', why: 'Too few to tell: 12 before, 30 after (each side needs 20).' });
-    // Up 15% as said (10%), but this site's visits usually swing 20% either way: it could be nothing.
-    const noisy = gradePrediction(
-      google,
-      change({
-        before: totals({ google: 200 }),
-        after: totals({ google: 230 }),
-        normal: { expected: 0, band: 0.2, pairs: 5 },
-      }),
-      null,
-    );
-    expect([noisy.grade, noisy.why]).toEqual([
-      'cant_tell',
-      "It went up 15%, as said, but this site's visits often move that much on their own.",
-    ]);
-    // A site that grows by itself 12% a window: up 15% is no more than usual.
+    // Up 15% as said (10%), but this number moves that far by itself: it could be nothing.
+    const moved = change({ before: totals({ google: 200 }), after: totals({ google: 230 }) });
+    expect(gradePrediction(google, moved, null, usual)).toMatchObject({
+      grade: 'cant_tell',
+      why: 'It went up 15%, as said, but visits from Google can move that much by themselves.',
+    });
+    // A young website: nobody knows yet how far it moves by itself.
+    expect(gradePrediction(google, moved, null, null)).toMatchObject({
+      grade: 'cant_tell',
+      why: 'It went up 15%, as said. Whether that is more than it does by itself shows after about 9 weeks of visits before a release.',
+    });
+    // All visits together jump about too much for a verdict on the release; those from Google alone needn't.
     expect(
       gradePrediction(
         google,
-        change({
-          before: totals({ google: 200 }),
-          after: totals({ google: 230 }),
-          normal: { expected: 0.12, band: 0.08, pairs: 5 },
-        }),
+        { ...moved, checkpoints: moved.checkpoints.map((c) => (c.days === 28 ? { ...c, verdict: 'too_few' } : c)) },
         null,
+        far,
       ).grade,
-    ).toBe('cant_tell');
-    expect(gradePrediction(google, undefined, null).grade).toBe('cant_tell');
+    ).toBe('right');
+    expect(gradePrediction(google, undefined, null, far).grade).toBe('cant_tell');
   });
 
   test('only the window that was said is graded, whatever the others show', () => {
     const c = change({ before: totals({ google: 200 }), after: totals({ google: 400 }) }, 7);
-    expect(gradePrediction({ ...google, days: 7 }, c, null).grade).toBe('right');
-    expect(gradePrediction({ ...google, days: 28 }, c, null).grade).toBe('cant_tell');
+    expect(gradePrediction({ ...google, days: 7 }, c, null, far).grade).toBe('right');
+    expect(gradePrediction({ ...google, days: 28 }, c, null, far).grade).toBe('cant_tell');
   });
 
   test('visits to a page come from that page; sales need sales before to compare with', () => {
     const c = change({});
     const page = { ...google, measure: 'page_visits' as const };
-    expect(gradePrediction(page, c, { before: 40, after: 60 }).grade).toBe('right');
-    expect(gradePrediction(page, c, null).grade).toBe('cant_tell');
+    expect(gradePrediction(page, c, { before: 40, after: 60 }, far).grade).toBe('right');
+    expect(gradePrediction(page, c, null, far).grade).toBe('cant_tell');
     const sales = { ...google, measure: 'sales' as const };
     expect(
-      gradePrediction(sales, change({ before: totals({ money: 0 }), after: totals({ money: 500 }) }), null),
+      gradePrediction(sales, change({ before: totals({ money: 0 }), after: totals({ money: 500 }) }), null, far),
     ).toMatchObject({ grade: 'cant_tell', why: 'There were no sales before it to compare with.' });
-    expect(
-      gradePrediction(sales, change({ before: totals({ money: 1000 }), after: totals({ money: 1500 }) }), null).grade,
-    ).toBe('right');
+    const more = change({ before: totals({ money: 1000 }), after: totals({ money: 1500 }) });
+    expect(gradePrediction(sales, more, null, far).grade).toBe('right');
+    expect(gradePrediction(sales, more, null, usual)).toMatchObject({
+      grade: 'cant_tell',
+      why: 'It went up 50%, as said, but money from sales can move that much by itself.',
+    });
   });
 
   test("an AI that never read the new page in those days can't have answered from it: can't tell, not wrong", () => {
     const ai = { ...google, measure: 'ai' as const };
     const flat = change({ before: totals({ ai: 100 }), after: totals({ ai: 101 }) });
-    expect(gradePrediction(ai, flat, null, null).grade).toBe('wrong');
-    expect(gradePrediction(ai, flat, null, { at: null })).toMatchObject({
+    expect(gradePrediction(ai, flat, null, far, null).grade).toBe('wrong');
+    expect(gradePrediction(ai, flat, null, far, { at: null })).toMatchObject({
       grade: 'cant_tell',
       why: 'No AI read the new /pricing in these days, so AI answers could not reflect it.',
     });
     // Read only after the 28 days ended: the same.
-    expect(gradePrediction(ai, flat, null, { at: Date.parse('2026-12-31T08:00:00Z') }).grade).toBe('cant_tell');
-    expect(gradePrediction(ai, flat, null, { at: Date.parse('2026-12-04T08:00:00Z') }).grade).toBe('wrong');
+    expect(gradePrediction(ai, flat, null, far, { at: Date.parse('2026-12-31T08:00:00Z') }).grade).toBe('cant_tell');
+    expect(gradePrediction(ai, flat, null, far, { at: Date.parse('2026-12-04T08:00:00Z') }).grade).toBe('wrong');
     expect(
-      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 300 }) }), null, {
+      gradePrediction(google, change({ before: totals({ google: 200 }), after: totals({ google: 300 }) }), null, far, {
         at: null,
       }),
     ).toMatchObject({
       grade: 'cant_tell',
       why: 'Google did not read the new /pricing in these days, so search could not reflect it.',
     });
+  });
+});
+
+describe('by itself, or not', () => {
+  const key = (i: number) => new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+  /**
+   * 250 shops with a release on day 120, and how many of them get "right" for "up by at least 10% in 14
+   * days".
+   */
+  const right = (of: 'google' | 'money', level: number, lift: number) => {
+    let yes = 0;
+    for (let s = 1; s <= 250; s++) {
+      const { total, release } = simulate({ seed: 70_000 + s, level, history: 120, lift });
+      const shop = shopOf(total, s);
+      const daily = new Map(
+        total.map((visits, i) => [key(i), { visits, google: shop.google[i]!, ai: shop.ai[i]!, money: shop.money[i]! }]),
+      );
+      const { checkpoints, so_far } = judgeChange(daily, key(release), key(release + 20), []);
+      const change: ChangeResult = { day: key(release), at: T, what: [], ids: [], pages: [], checkpoints, so_far };
+      const swings = swingOf(
+        new Map([...daily].map(([d, t]) => [d, t[of]])),
+        key(release),
+        14,
+        [key(release)],
+        key(release + 20),
+      );
+      if (
+        gradePrediction({ ...google, measure: of === 'money' ? 'sales' : 'google', days: 14 }, change, null, swings)
+          .grade === 'right'
+      )
+        yes++;
+    }
+    return yes / 250;
+  };
+
+  test('a release that changed nothing is seldom called right, in the money least of all', () => {
+    expect(right('money', 60, 0)).toBeLessThan(0.07);
+    expect(right('money', 600, 0)).toBeLessThan(0.07);
+    expect(right('google', 200, 0)).toBeLessThan(0.07);
+  });
+  test('one that doubled the visits is', () => {
+    expect(right('google', 200, 1)).toBeGreaterThan(0.9);
+    expect(right('money', 600, 1)).toBeGreaterThan(0.7);
+  });
+
+  test('other releases, the first weeks and a day that has not ended are no quiet days', () => {
+    const flat = Array.from({ length: 300 }, (_, i) => 50 + (i % 7));
+    // Something else doubled them for three weeks in the spring: with that day known, those weeks teach
+    // nothing.
+    const spring = flat.map((v, i) => (i > 40 && i < 62 ? v * 2 : v));
+    spring.fill(75, 281);
+    expect(swing(spring, 280, 14)!.z).toBeLessThan(swing(spring, 280, 14, [41, 61])!.z);
+    expect(swing(flat.slice(0, 50), 35, 14)).toBeNull();
+    expect(swing(flat, 290, 14)).toBeNull();
   });
 });

@@ -1,4 +1,14 @@
 #!/usr/bin/env bun
+/**
+ * The page that lists every tool an assistant can use over MCP (docs/tools.md), made from the server's own
+ * list.
+ *
+ *   bun scripts/tools.ts            writes the page
+ *   bun scripts/tools.ts --check    says whether the page still fits, and fails when it doesn't
+ *
+ * What each tool is for is written here by hand, in a line a person reads. That a tool exists, and whether it
+ * only reads, comes from the server. A tool without a line here, or a line without a tool, stops the script.
+ */
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

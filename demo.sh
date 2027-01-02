@@ -16,8 +16,8 @@ command -v docker >/dev/null || stop "Docker is missing. Install it first: https
 docker info >/dev/null 2>&1 || stop "Docker isn't running, or this user may not use it. Start it, or run this with sudo."
 
 if [ "${1:-}" = "off" ]; then
-  [ -f .env.demo ] || stop "There is no demo here."
-  compose down -v
+  [ -f .env.demo ] || echo "ENV_FILE=.env.demo" >.env.demo
+  compose down -v --remove-orphans 2>/dev/null
   rm .env.demo
   echo "The demo is gone."
   exit 0
@@ -33,6 +33,7 @@ ENV_FILE=.env.demo
 APP_URL=http://localhost:$port
 PORT_ON_HOST=$port
 DEMO_LOGIN=1
+TRUST_PROXY=cloudflare
 APP_SECRET=$(secret)
 POSTGRES_PASSWORD=$(secret)
 CLICKHOUSE_PASSWORD=$(secret)
@@ -49,6 +50,8 @@ if [ -n "${new:-}" ]; then
   compose run --rm app bun scripts/demo/seed.ts
 fi
 compose up -d --wait
+# People who don't exist, from all over the world, so the globe isn't empty. They say where they are the way Cloudflare does.
+compose exec -d app bun scripts/demo/visitors.ts
 
 echo
 echo "Look around: $(sed -n 's/^APP_URL=//p' .env.demo)/?demo"

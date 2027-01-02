@@ -123,3 +123,20 @@ export function simulate(o: SimOptions): SimSite {
   }
   return { total, touched, rest, release, shockDay };
 }
+
+/**
+ * What a shop sees in its visits: 3 in 10 come from Google, 6 in 100 from an AI, and 1.2 in 100 buy, for $9,
+ * $29 or $79. Nothing else moves these numbers than the visits and chance.
+ */
+export function shopOf(visits: number[], seed: number): { google: number[]; ai: number[]; money: number[] } {
+  const rand = seeded(seed * 7919);
+  const price = () => {
+    const r = rand();
+    return r < 0.35 ? 9 : r < 0.9 ? 29 : 79;
+  };
+  return {
+    google: visits.map((v) => poisson(rand, v * 0.3)),
+    ai: visits.map((v) => poisson(rand, v * 0.06)),
+    money: visits.map((v) => Array.from({ length: poisson(rand, v * 0.012) }, price).reduce((a, b) => a + b, 0)),
+  };
+}

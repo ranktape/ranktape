@@ -167,11 +167,11 @@ const DEMO_CLICKS: Record<string, DemoElement[]> = {
 };
 
 /** The planted problems: things that look clickable but aren't, and a button that gets angry clicks. */
-const DEAD_ON: Record<string, string> = {
+export const DEAD_ON: Record<string, string> = {
   '/': 'main > section.hero > div.hero-screenshot',
   '/pricing': 'main > div.plans:nth-of-type(2) > img.plan-compare',
 };
-const RAGE_ON: Record<string, string> = { '/checkout': 'button#pay-now' };
+export const RAGE_ON: Record<string, string> = { '/checkout': 'button#pay-now' };
 
 function spread(v: number, rand: () => number, by = 40): number {
   return Math.max(0, Math.min(1000, Math.round(v + (rand() - 0.5) * by)));

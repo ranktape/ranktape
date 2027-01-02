@@ -108,6 +108,11 @@ function packageManager(cwd: string): string {
   return 'npm run';
 }
 
+/**
+ * The way this project deploys, if it says so: a "deploy" script, a line in the docs its own AI follows
+ * ("deploy with `node scripts/deploy.js`"), or a deploy script in scripts/. Nothing is guessed beyond that,
+ * and the owner sees the exact command before anything may run it.
+ */
 export function findDeployCommand(cwd: string): string | undefined {
   const pkg = readText(join(cwd, 'package.json'));
   if (pkg) {

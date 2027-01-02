@@ -8,7 +8,7 @@ import {
   type Graded,
   type Prediction,
 } from './predictions';
-import { changeResults, type ChangeResult } from './results';
+import { changeResults, swingIn, type ChangeResult } from './results';
 import { blindSentence, pagesSeen, readsSince, type Mark, type PageSeen, type Pair } from './seen';
 
 /** Pages watched per release: the first ones it named. */
@@ -97,11 +97,23 @@ export async function releases(
       const p = predicted.get(id);
       if (!p) continue;
       const cp = c.checkpoints.find((x) => x.days === p.days);
-      const ready = cp && cp.verdict !== 'too_early' && cp.verdict !== 'too_few';
+      const ready = cp && cp.verdict !== 'too_early';
       const counted =
-        p.measure === 'page_visits' && ready && p.intact ? await pageVisits(site, p.page, c.day, p.days) : null;
+        p.measure === 'page_visits' && ready && p.intact
+          ? await pageVisits(
+              site,
+              p.page,
+              c.day,
+              p.days,
+              changes.map((x) => x.day),
+            )
+          : null;
+      const swings =
+        p.measure === 'page_visits'
+          ? (counted?.swings ?? null)
+          : swingIn(site.id, p.measure === 'sales' ? 'money' : p.measure, c.day, p.days);
       const g: Graded = p.intact
-        ? gradePrediction(p, c, counted, readFor(p.measure, pages.find((x) => x.page === p.page)?.marks))
+        ? gradePrediction(p, c, counted, swings, readFor(p.measure, pages.find((x) => x.page === p.page)?.marks))
         : {
             grade: 'cant_tell',
             why: 'This prediction no longer matches what was locked, so it is not graded.',

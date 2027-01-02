@@ -134,7 +134,10 @@ const npxRun = (url: string): string =>
   `npx --yes ${/\/ranktape-[a-f0-9]{6,40}\.tgz$/.test(url) ? '--prefer-offline ' : ''}${url}`;
 
 const OURS = 'https://app.ranktape.com';
-/** The build writes this into the copy that goes to npm, so it still knows when it runs from somewhere else. */
+/**
+ * The build writes this into the copy that goes to npm (scripts/build.ts), so it still knows when it runs
+ * from somewhere else.
+ */
 const fromNpm = (): boolean => process.env.RANKTAPE_FROM_NPM === '1';
 
 /**

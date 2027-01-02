@@ -1,4 +1,4 @@
-/** Made-up websites to try the forecast on. Never used on a real one. */
+/** Made-up websites to try the forecast on (forecast.test.ts, scripts/claims.ts). Never used on a real one. */
 
 /** A seeded random number, so the backtest is the same on every computer. */
 export function rng(seed: number) {

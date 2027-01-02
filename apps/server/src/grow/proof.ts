@@ -24,6 +24,51 @@ export const TOO_SMALL = 0.5;
  */
 export const line = (quiet: number) => 2.3 + 1.7 * Math.sqrt(56 / Math.max(quiet, 1));
 
+/**
+ * The line for one look in one direction at one number, which is what a locked prediction asks for. 1.65
+ * wobbles is crossed by chance 1 time in 20; who has fewer quiet days to learn from has to be surer. Tuned on
+ * made-up shops with 10 weeks, 17 weeks and a year of days (predictions.test.ts tries it on others).
+ */
+const lineOnce = (quiet: number) => 1.65 + 0.6 * Math.sqrt(56 / Math.max(quiet, 1));
+
+export interface Swing {
+  /** how far it moved, in wobbles of its own, with the sign of the move */
+  z: number;
+  line: number;
+  /** quiet windows its wobble was learnt from */
+  quiet: number;
+}
+
+/**
+ * How far one number moved around a release, beside how far that same number moves by itself: what it added
+ * up to in the `days` after, against the same number of days before, and the same taken around every earlier
+ * day when nothing went live. Money swings more than visits and visits from an AI more than all visits, so
+ * each is held against itself. Null: too few quiet windows to know.
+ */
+export function swing(x: ArrayLike<number>, release: number, days: number, others: number[] = []): Swing | null {
+  const until = new Float64Array(x.length + 1);
+  for (let i = 0; i < x.length; i++) until[i + 1] = until[i]! + x[i]!;
+  const sides = (p: number) => ({ before: until[p]! - until[p - days]!, after: until[p + days + 1]! - until[p + 1]! });
+  if (release < days || release + days >= x.length) return null;
+  const real = sides(release);
+  // Half a day's worth on both sides, so a fortnight with one sale isn't "infinitely" more than one with
+  // none.
+  const soft = Math.max(0.5, real.before / days / 2);
+  const by = (w: { before: number; after: number }) => Math.log((w.after + soft) / (w.before + soft));
+  const all: number[] = [];
+  const clean: number[] = [];
+  for (let p = Math.max(days, release - QUIET_SPAN); p < release - days; p++) {
+    const w = sides(p);
+    if (w.before <= 0) continue;
+    all.push(by(w));
+    if (!others.some((o) => o !== release && o >= p - days && o <= p + days)) clean.push(all.at(-1)!);
+  }
+  const quiet = clean.length >= MIN_QUIET ? clean : all;
+  if (quiet.length < MIN_QUIET) return null;
+  const wobble = Math.max(MIN_WOBBLE, Math.sqrt(quiet.reduce((s, e) => s + e * e, 0) / quiet.length));
+  return { z: by(real) / wobble, line: lineOnce(quiet.length), quiet: quiet.length };
+}
+
 export type Control = 'pages' | 'past';
 
 export interface Look {

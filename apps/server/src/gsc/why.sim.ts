@@ -1,6 +1,6 @@
 import { shareOut, type PartId, type SearchPair, type WhyIn } from './why';
 
-/** Made-up websites on Google whose truth is known. Never used on a real one. */
+/** Made-up websites on Google whose truth is known (why.test.ts, scripts/claims.ts). Never used on a real one. */
 
 /** The same numbers every run. */
 export function dice(seed: number) {

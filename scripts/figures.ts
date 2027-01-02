@@ -1,4 +1,13 @@
 #!/usr/bin/env bun
+/**
+ * Draws the figures in docs/, light and dark, for the two looks of GitHub.
+ *
+ * The first six show what the code in this folder worked out while the script ran, on made-up websites: seed
+ * 1, or the first website after it that is big enough to draw. What came out is what is shown, also where it
+ * is a near miss. The others are drawings of how things go.
+ *
+ *   bun scripts/figures.ts [folder]      default: docs/images
+ */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { receipt } from '../apps/server/src/gsc/why';
