@@ -55,7 +55,7 @@ The t-test promises 5%. It misses that because days aren't independent: a good w
 | half as many again | 60 to 69% |
 | a fifth more | 11 to 17% |
 
-**On real days.** We made those websites up, so they could flatter us. Wikimedia publishes how often every article is read on every day, with robots left out. We took 300 titles at even steps through its alphabetical list of about 10,000 vital articles, two years of each, and asked about five random days an article, as if something had gone live. The line above had been set before we had these numbers, and it wasn't moved for them.
+**On real days.** Websites we make up ourselves can flatter us. Wikimedia publishes how often every article is read on every day, with robots left out. We took 300 titles at even steps through its alphabetical list of about 10,000 vital articles, two years of each, picked five random days in every one, and asked as if something had gone live on them. The line above had been set before we had these numbers, and it wasn't moved for them.
 
 | A random day, nothing released: said that something had changed | |
 | --- | --- |
@@ -70,7 +70,7 @@ The t-test promises 5%. It misses that because days aren't independent: a good w
 | half as many again | 74 to 77% |
 | a fifth more | 21 to 26% |
 
-Something did happen to some of these articles, so not every yes in the first table is wrong, in any row. In the second one we multiplied the real numbers, which is a cleaner step than most releases make. The numbers are [in this repo](../scripts/fixtures/wikipedia/readers.tsv), and `bun scripts/wikipedia.ts` asks Wikimedia whether they are theirs.
+Things do happen to articles, so not every yes in the first table has to be wrong, in any row. In the second one we multiplied the real numbers, which is a cleaner step than most releases make. The numbers are [in this repo](../scripts/fixtures/wikipedia/readers.tsv), and `bun scripts/wikipedia.ts` asks Wikimedia whether they are theirs.
 
 **On your own website.** An article isn't a shop, so ask it about yours. It takes an export of Plausible, Umami, Fathom, Matomo or Google Analytics, or any file with a date and a number on each line, and puts the question to every single day: had something gone live then, who would have said that it changed something? It names the days on which something did. You know whether it is right.
 

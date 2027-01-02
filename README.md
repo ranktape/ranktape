@@ -8,7 +8,7 @@ Web analytics that shows its work, to you and to the coding agent that acts on i
 
 Coding agents can read your analytics now, and they believe what they read. Ask one whether Tuesday's release helped: it finds 412 visits this week and 371 the week before, says yes, and builds on that. But a website moves that much by itself.
 
-Here are 300 Wikipedia articles with their real daily readers, and one random day for each. Nothing was released on it. How often would you have heard that it changed something?
+Here are the real daily readers of 300 Wikipedia articles, and one random day for each, on which nothing was released. How often would you have been told that something had changed?
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/wikipedia-dark.svg"><img src="docs/images/wikipedia.svg" alt="Out of 300, said that something changed: this week beside last week, 82. A t-test looked at every day, 196. RankTape looked at every day, 12. With the readers doubled from that day on, they noticed 300, 299 and 279." width="760"></picture>
 
@@ -73,7 +73,7 @@ Live visitors, funnels, journeys, retention, campaigns, recordings locked in the
 
 ## Where it is weak
 
-- A release that brings a fifth more visits is noticed about one time in seven. The other six times it says that it can't tell.
+- A release that brings a fifth more visits is noticed about one time in four on those articles, and one in seven on made-up websites. The other times it says that it can't tell.
 - Without cookies, somebody who comes back tomorrow is a new visitor. Attribution mode, which you switch on, keeps an ID in the browser.
 - A robot that comes alone, from a home address, and behaves like a person is counted as a person.
 - Rankings, search volumes and asking the AIs need an account of yours at DataForSEO.
