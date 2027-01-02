@@ -4,6 +4,7 @@ import './styles.css';
 import { App } from './App';
 import { bootDone } from './motion';
 import { signedNow, warmFirst, type Me } from './api';
+import { askMe } from './askMe';
 import { AcceptInvite, FromMail, Login, NotMe, WriteTo } from './components/Login';
 import { ConnectCli } from './components/ConnectCli';
 import { Connecting, Guard, reloadOnce } from './components/Guard';
@@ -43,11 +44,7 @@ function AuthGate() {
   const [fails, setFails] = useState(0);
   const load = useCallback(
     () =>
-      fetch('/api/auth/me', { credentials: 'same-origin' })
-        .then((r) => {
-          if (r.status >= 500) throw new Error(String(r.status));
-          return r.json() as Promise<Me>;
-        })
+      askMe()
         .then((m) => {
           // Remembered for the next opening only: whether to start fetching the dashboard before this check
           // answers.
