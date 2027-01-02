@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout: Acme Invoices</title><meta name="robots" content="noindex"><link rel="canonical" href="http://localhost:3400/checkout"><link rel="stylesheet" href="/style.css"><script defer src="http://localhost:3300/js/rt.js" data-site="demo.ranktape.local" data-attribution="true"></script></head><body>
+<div class="demo-banner">🧪 Demo website for RankTape. Everything you do here (clicks, hovers, purchases) shows up in your dashboard at <a href="http://localhost:3300">localhost:3300</a>.</div> <nav><a class="brand" href="/">Acme Invoices</a><a href="/features">Features</a><a href="/pricing">Pricing</a><a href="/blog/gst-invoice-format-india">Blog</a><a class="btn" href="/signup" style="padding:8px 14px">Start free trial</a></nav>
+<main>
+  <h1>Checkout</h1>
+  <form id="pay" onsubmit="return false">
+    <p id="plan-line"></p>
+    <label>Email</label><input type="email" placeholder="you@example.com">
+    <label>Card number</label><input placeholder="4242 4242 4242 4242">
+    <p><button id="pay-now" class="btn" type="button">Pay now</button></p>
+    <p id="status" style="color:#555"></p>
+  </form>
+</main>
+<script>
+  const PLANS = { starter: 9, pro: 29, business: 79 };
+  const plan = new URLSearchParams(location.search).get('plan') || 'pro';
+  document.getElementById('plan-line').textContent = 'Plan: ' + plan + ', $' + PLANS[plan] + '/month';
+  let busy = false;
+  document.getElementById('pay-now').addEventListener('click', () => {
+    if (busy) return;           // planted problem: slow button with no spinner → rage clicks
+    busy = true;
+    setTimeout(() => {
+      window.rt && rt('Purchase', { revenue: { amount: PLANS[plan], currency: 'USD' }, props: { plan } });
+      document.getElementById('status').textContent = '✅ Paid! (demo: no real payment happened)';
+    }, 2500);
+  });
+</script>
+</body></html>

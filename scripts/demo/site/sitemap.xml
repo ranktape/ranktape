@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>http://localhost:3400/</loc></url>
+  <url><loc>http://localhost:3400/features</loc></url>
+  <url><loc>http://localhost:3400/pricing</loc></url>
+  <url><loc>http://localhost:3400/about</loc></url>
+  <url><loc>http://localhost:3400/docs/getting-started</loc></url>
+  <url><loc>http://localhost:3400/compare/acme-vs-spreadsheets</loc></url>
+  <url><loc>http://localhost:3400/templates/invoice-template</loc></url>
+  <url><loc>http://localhost:3400/blog/gst-invoice-format-india</loc></url>
+  <url><loc>http://localhost:3400/blog/how-to-write-an-invoice</loc></url>
+  <url><loc>http://localhost:3400/blog/best-invoice-apps-2026</loc></url>
+  <url><loc>http://localhost:3400/blog/late-payment-email-templates</loc></url>
+  <url><loc>http://localhost:3400/blog/freelance-rates-calculator</loc></url>
+</urlset>

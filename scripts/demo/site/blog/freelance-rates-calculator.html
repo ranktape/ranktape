@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Freelance rate calculator: find your hourly rate</title><meta name="description" content="Work out the hourly rate you need from your income goal, costs and billable hours."><link rel="canonical" href="http://localhost:3400/blog/freelance-rates-calculator"><link rel="stylesheet" href="/style.css"><script defer src="http://localhost:3300/js/rt.js" data-site="demo.ranktape.local" data-attribution="true"></script></head><body>
+<!-- Planted problem for the RankTape demo: this page has very little text, so the site check flags it as thin. -->
+<div class="demo-banner">🧪 Demo website for RankTape. Everything you do here (clicks, hovers, purchases) shows up in your dashboard at <a href="http://localhost:3300">localhost:3300</a>.</div> <nav><a class="brand" href="/">Acme Invoices</a><a href="/features">Features</a><a href="/pricing">Pricing</a><a href="/blog/gst-invoice-format-india">Blog</a><a class="btn" href="/signup" style="padding:8px 14px">Start free trial</a></nav>
+<main><article>
+  <h1>Freelance rate calculator</h1>
+  <p>Fill in three numbers to see the hourly rate you need.</p>
+  <form id="calc" class="box">
+    <label for="goal">Yearly income you want (₹)</label><input id="goal" type="number" value="1200000" min="0" step="10000">
+    <label for="costs">Yearly business costs (₹)</label><input id="costs" type="number" value="150000" min="0" step="5000">
+    <label for="hours">Billable hours a week</label><input id="hours" type="number" value="25" min="1" max="80">
+    <p class="rate">You need about <strong id="rate">₹1,000</strong> an hour</p>
+  </form>
+  <p>This assumes six weeks off a year for holidays and sick days. Send your first invoice at that rate with <a href="/templates/invoice-template">our free template</a>.</p>
+</article></main>
+<script>
+  const f = (id) => Number(document.getElementById(id).value) || 0;
+  function update() {
+    const hours = Math.max(1, f('hours')) * 46;
+    const rate = Math.ceil((f('goal') + f('costs')) / hours / 50) * 50;
+    document.getElementById('rate').textContent = '₹' + rate.toLocaleString('en-IN');
+  }
+  document.getElementById('calc').addEventListener('input', update);
+  update();
+</script>
+</body></html>

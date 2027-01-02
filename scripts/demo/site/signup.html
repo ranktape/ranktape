@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Create your account · Acme Invoices</title><meta name="description" content="Start your 14-day Acme Invoices trial. Pick a plan, create your account and send your first GST invoice today."><meta name="robots" content="noindex"><link rel="canonical" href="http://localhost:3400/signup"><link rel="stylesheet" href="/style.css"><script defer src="http://localhost:3300/js/rt.js" data-site="demo.ranktape.local" data-attribution="true"></script></head><body>
+<div class="demo-banner">🧪 Demo website for RankTape. Everything you do here (clicks, hovers, purchases) shows up in your dashboard at <a href="http://localhost:3300">localhost:3300</a>.</div> <nav><a class="brand" href="/">Acme Invoices</a><a href="/features">Features</a><a href="/pricing">Pricing</a><a href="/blog/gst-invoice-format-india">Blog</a><a class="btn" href="/signup" style="padding:8px 14px">Start free trial</a></nav>
+<main>
+  <h1>Create your account</h1>
+  <form id="signup" class="box">
+    <label for="name">Your name</label><input id="name" autocomplete="name" placeholder="Priya Sharma">
+    <label for="email">Work email</label><input id="email" type="email" autocomplete="email" placeholder="you@example.com">
+    <label for="plan">Plan</label>
+    <select id="plan"><option value="starter">Starter, $9/month</option><option value="pro" selected>Pro, $29/month</option><option value="business">Business, $79/month</option></select>
+    <p><button id="signup-submit" class="btn" type="submit">Create account</button></p>
+    <p class="fine">14-day free trial on every plan. Cancel anytime.</p>
+  </form>
+</main>
+<script>
+  const plan = document.getElementById('plan');
+  const asked = new URLSearchParams(location.search).get('plan');
+  if (['starter', 'pro', 'business'].includes(asked)) plan.value = asked;
+  document.getElementById('signup').addEventListener('submit', (e) => {
+    e.preventDefault();
+    window.rt && rt('Signup', { props: { plan: plan.value } });
+    setTimeout(() => { location.href = '/checkout?plan=' + plan.value; }, 300);
+  });
+</script>
+</body></html>

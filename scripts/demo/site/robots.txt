@@ -1,0 +1,13 @@
+# Planted problem for the RankTape demo: someone copied this from a 2024 blog post
+# to "stop AI stealing content". Blocking GPTBot only stops training (fine),
+# but blocking OAI-SearchBot also removes the site from ChatGPT search answers.
+User-agent: *
+Allow: /
+
+User-agent: GPTBot
+Disallow: /
+
+User-agent: OAI-SearchBot
+Disallow: /
+
+Sitemap: http://localhost:3400/sitemap.xml
