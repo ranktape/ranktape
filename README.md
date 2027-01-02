@@ -15,7 +15,7 @@ Visitors, sales, Google and AI answers in one dashboard, on your own server. No 
 
 ## Run it
 
-You need a computer or a small server with [Docker](https://docs.docker.com/engine/install/).
+You need a computer or a small server with [Docker](https://docs.docker.com/engine/install/): 2 GB of memory is enough.
 
 ```bash
 git clone --depth 1 https://github.com/ranktape/ranktape.git
@@ -33,7 +33,7 @@ Then add one line to your website:
 <script defer src="https://analytics.example.com/tape.js" data-site="example.com"></script>
 ```
 
-Or press **Install** and let Claude, Cursor or another assistant put it in for you.
+Or press **Install** and let Claude, Cursor or another assistant put it in for you. Your own events, sales and accounts: [what the script can do](docs/tracking.md).
 
 ## What you get
 
@@ -118,7 +118,7 @@ bun run dev         # databases in Docker, the app on http://localhost:3300
 bun test
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
+[How it works](docs/how-it-works.md) is the map of the code, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. Questions are welcome in the [discussions](https://github.com/ranktape/ranktape/discussions).
 
 ## Privacy
 

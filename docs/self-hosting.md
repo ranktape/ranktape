@@ -13,7 +13,7 @@ cd ranktape
 ./setup.sh stats.example.com
 ```
 
-That writes `.env` with fresh secrets, builds the app, starts it with ClickHouse and Postgres, and gets a certificate. Keep a copy of `.env`: a backup can't be read without its `APP_SECRET`.
+That writes `.env` with fresh secrets, fetches the app, starts it with ClickHouse and Postgres, and gets a certificate. Keep a copy of `.env`: a backup can't be read without its `APP_SECRET`.
 
 Open the address and make the first account. It owns the server, and sign-up closes behind it. To let others in, invite them under Settings → Team. Without mail set up, you get a link to hand over yourself.
 
@@ -111,7 +111,11 @@ Or give `.env` an S3 bucket (`BACKUP_S3_URL`, `BACKUP_S3_KEY`, `BACKUP_S3_SECRET
 ./update.sh
 ```
 
-It makes a backup, fetches the newest version and starts it. [Releases](https://github.com/ranktape/ranktape/releases) say what changed.
+It makes a backup, fetches the newest version and starts it. [Releases](https://github.com/ranktape/ranktape/releases) say what changed. To stay on one, put it in `.env`: `RANKTAPE_VERSION=0.7.0`.
+
+## Your own changes
+
+Change the code, put `BUILD=1` in `.env` and run `./deploy/image.sh && docker compose up -d`. From then on `./update.sh` builds from your folder too. A new install does it with `./setup.sh --build`.
 
 ## Moving between your server and RankTape Cloud
 
