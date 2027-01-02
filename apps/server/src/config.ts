@@ -62,7 +62,7 @@ export const config = {
    */
   webMaps: env.WEB_MAPS === '1',
   port,
-  version: '0.6.0',
+  version: (JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version: string }).version,
   /**
    * The commit this image was built from (deploy.yml passes it to deploy/Dockerfile); empty when run from the
    * code.
