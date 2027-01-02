@@ -77,7 +77,7 @@ appAuthRoutes.get('/github/make', async (c) => {
   c.header('Cache-Control', 'no-store');
   return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Make the GitHub app</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f6f4;color:#17181a;font:17px/1.5 system-ui,sans-serif}form{max-width:420px;padding:32px;background:#fff;border-radius:20px}h1{margin:0 0 8px;font-size:28px;line-height:1.15;letter-spacing:-.02em}p{margin:0 0 16px;color:#5c5f64}b{color:#17181a}button{margin-top:8px;height:48px;padding:0 24px;border:0;border-radius:12px;background:#17181a;color:#fff;font:600 17px system-ui,sans-serif;cursor:pointer}</style>
-<form method="post" action="${escape(makePage(company, state)!)}"><h1>Make the GitHub app</h1><p>GitHub opens with everything filled in. Press the green button there and you come straight back.</p><p>People will see <b>${escape(company)}</b> as its maker. If GitHub can't find the page, make that account there first.</p><input type="hidden" name="manifest" value="${escape(JSON.stringify(githubManifest()))}"><button>Open GitHub</button></form></html>`);
+<form method="post" action="${escape(makePage(company, state)!)}"><h1>Make the GitHub app</h1><p>GitHub opens with everything filled in. Press the green button there and you come straight back.</p>${company && `<p>People will see <b>${escape(company)}</b> as its maker. If GitHub can't find the page, make that account there first.</p>`}<input type="hidden" name="manifest" value="${escape(JSON.stringify(githubManifest()))}"><button>Open GitHub</button></form></html>`);
 });
 
 appAuthRoutes.get('/github/made', async (c) => {

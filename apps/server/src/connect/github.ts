@@ -287,13 +287,12 @@ export async function takeGithub(
 const ACCOUNT = /^(?=.{1,39}$)[a-z\d]+(?:-[a-z\d]+)*$/i;
 
 /**
- * GitHub's page that makes our app inside the company's own account there. GitHub shows an app's maker to
- * everyone who connects it, so there is no way here to make it under a person's name. Null: that can't be an
- * account's name.
+ * GitHub's page that makes the app: in your own account, or in an organisation of yours when you name one.
+ * Null: that can't be an account's name.
  */
 export const makePage = (company: string, state: string): string | null =>
-  ACCOUNT.test(company)
-    ? `https://github.com/organizations/${company}/settings/apps/new?state=${encodeURIComponent(state)}`
+  !company || ACCOUNT.test(company)
+    ? `https://github.com/${company && `organizations/${company}/`}settings/apps/new?state=${encodeURIComponent(state)}`
     : null;
 
 /**
@@ -301,7 +300,8 @@ export const makePage = (company: string, state: string): string | null =>
  * yes.
  */
 export const githubManifest = () => ({
-  name: 'RankTape',
+  // A name stands once on all of GitHub, and has room for 34 letters.
+  name: `RankTape ${new URL(config.appUrl).hostname}`.slice(0, 34),
   url: config.appUrl,
   description: 'Puts every release on your traffic chart. Sees deployments only: never your code.',
   hook_attributes: { url: `${config.appUrl}/api/github/webhook`, active: true },

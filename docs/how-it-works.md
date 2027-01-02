@@ -1,8 +1,10 @@
 # How it works
 
-For whoever wants to read or change the code.
+For whoever wants to read or change the code. How the numbers are worked out has [its own page](calculations.md).
 
 ## The way of one visit
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/a-visit-dark.svg"><img src="images/a-visit.svg" alt="Script, door, queue, ClickHouse, with the disk behind the queue, and the ledger" width="760"></picture>
 
 1. The script ([packages/tracker](../packages/tracker)) sends a small JSON to `POST /api/event`.
 2. [`ingest/collect.ts`](../apps/server/src/ingest/collect.ts) decides which website it belongs to, whether it is a robot ([`posing.ts`](../apps/server/src/ingest/posing.ts)), where it came from, and which visit it continues.
@@ -11,6 +13,21 @@ For whoever wants to read or change the code.
 5. The dashboard asks [`api/stats.ts`](../apps/server/src/api/stats.ts). The live view hears of it at once over an open connection.
 
 Visits live in ClickHouse. Accounts, websites, goals, funnels and everything else you set live in Postgres ([`db/schema.ts`](../apps/server/src/db/schema.ts) has each change in order; they run by themselves at the start).
+
+## The way of one release
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/from-vercel-dark.svg"><img src="images/from-vercel.svg" alt="A deployment becomes a release that is looked at once a day; a robot in the log becomes a reading" width="760"></picture>
+
+1. A release comes from Vercel's or GitHub's webhook, whose signature is checked before a word of it is read ([`vercel/vercel.ts`](../apps/server/src/vercel/vercel.ts), [`connect/github.ts`](../apps/server/src/connect/github.ts)), or from `npx ranktape deploy`.
+2. Whoever made it can lock what they expect first. Postgres itself refuses to change that row ([`grow/predictions.ts`](../apps/server/src/grow/predictions.ts)).
+3. Lines about AI robots in Vercel's log, or a few lines on your own server, say which AI has read the pages again. Each address is held against the list its company publishes ([`grow/seen.ts`](../apps/server/src/grow/seen.ts), [`vercel/drain.ts`](../apps/server/src/vercel/drain.ts)).
+4. From day 7 the verdict is asked for once a day: helped, hurt, no clear change, or too small to tell ([`grow/proof.ts`](../apps/server/src/grow/proof.ts)).
+
+## The way of one sentence
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/the-brain-dark.svg"><img src="images/the-brain.svg" alt="Six steps every night: guard, detect, diagnose, doubt, explain, verify. Most nights end at the second" width="760"></picture>
+
+Each step is a file in [`notice/`](../apps/server/src/notice): `detect.ts`, `diagnose.ts`, `doubt.ts`, `explain.ts` and `verify.ts`; `think.ts` calls them. Each number is scored first, because that is cheap, and only one that stands out pays for the other questions. They take numbers and give back facts, so each can be tried without a database. The last step gets the sentence and the facts, and throws the sentence away when a number or a name in it isn't among them.
 
 ## The server, folder by folder
 
@@ -42,4 +59,4 @@ The dashboard is in [`apps/dashboard/src`](../apps/dashboard/src): a page each i
 
 ## Trying things out
 
-`bun run dev` starts both databases in Docker, the server and the dashboard, and reloads when you save. `bun test` needs neither of them: Postgres runs in memory there, and ClickHouse is played by the tests.
+`bun run dev` starts both databases in Docker, the server and the dashboard, and reloads when you save. `bun test` needs neither of them: Postgres runs in memory there, and ClickHouse is played by the tests. `bun run claims` tries the engines on made-up websites. `./demo.sh --build` shows your change on a made-up shop.

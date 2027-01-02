@@ -759,14 +759,15 @@ describe('a button nobody has seen work is shown to nobody but the person who ru
     const was = config.ownerEmails;
     (config as { ownerEmails: string[] }).ownerEmails = [w.owner.email];
     try {
-      // GitHub shows everyone who made an app, so it is only ever made in the company's account there, never
-      // a person's.
-      for (const name of ['', 'two words', '-a', 'a-', 'a--b', 'a/b', '../settings', '"><b>', 'a'.repeat(40)]) {
+      for (const name of ['two words', '-a', 'a-', 'a--b', 'a/b', '../settings', '"><b>', 'a'.repeat(40)]) {
         expect(
           (await call(w.cookie, 'GET', `/api/auth/apps/github/make?company=${encodeURIComponent(name)}`)).status,
         ).toBe(400);
       }
-      expect((await call(w.cookie, 'GET', '/api/auth/apps/github/make')).status).toBe(400);
+      // Without a name it goes into the account somebody is signed in with at GitHub.
+      expect(await (await call(w.cookie, 'GET', '/api/auth/apps/github/make?company=')).text()).toContain(
+        'action="https://github.com/settings/apps/new?state=',
+      );
       const page = await call(w.cookie, 'GET', '/api/auth/apps/github/make?company=ranktape');
       const html = await page.text();
       expect(page.headers.get('content-security-policy')).toContain('form-action https://github.com');

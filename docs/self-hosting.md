@@ -1,5 +1,7 @@
 # Your own server
 
+Only looking? `./demo.sh` starts a made-up shop with 90 days of visits on your own computer, and `./demo.sh off` takes it away again.
+
 ## What you need
 
 - A server with [Docker](https://docs.docker.com/engine/install/), 2 GB of memory and 10 GB of disk. At rest the three programs use about 450 MB together.
@@ -90,6 +92,26 @@ For Search Console beside your visits, and "Continue with Google":
 3. Switch on the Search Console API for the same project.
 4. Put the two values into `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
 
+While Google hasn't checked your project it shows a warning first, and lets 100 people connect. If it has, say so with `GOOGLE_CHECKED=1`, and RankTape stops explaining the warning.
+
+## Releases by themselves
+
+RankTape can only say whether a release helped when it knows that there was one.
+
+- **From anywhere:** `npx ranktape setup --app https://stats.example.com` once in the folder of your website, then `npx ranktape deploy` after each release. In a pipeline, skip the setup and give it `RANKTAPE_URL`, `RANKTAPE_SITE` (your domain) and `RANKTAPE_TOKEN` (a key that may write, from Settings → Connect AI → Keys).
+- **GitHub:** under Grow → Set up → Connect, open **Switch on for everyone** and press **Make the GitHub app**. GitHub opens with everything filled in: an app of your own that may read deployments and nothing else, never your code. Then press Connect beside GitHub.
+- **Vercel** needs an integration of your own, because its webhooks are signed for one. In Vercel's Integration Console, create one that may read projects and deployments, and read and write log drains:
+
+  | | |
+  | --- | --- |
+  | Redirect URL | `https://stats.example.com/api/auth/vercel/callback` |
+  | Webhook URL | `https://stats.example.com/api/vercel/webhook` |
+  | Webhook events | deployment succeeded, deployment promoted, project removed, integration configuration removed |
+
+  Its id, secret and the last part of its address go into `.env` as `VERCEL_CLIENT_ID`, `VERCEL_CLIENT_SECRET` and `VERCEL_INTEGRATION_SLUG`. Then press Connect beside Vercel.
+
+**Which AI has read your pages** comes from Vercel's log too, on its Pro plan, or from a small file that `npx ranktape reads` adds for Vercel, Next.js, Netlify and Cloudflare Pages. It shows the file before it writes it with `--dry-run`.
+
 ## Backups
 
 ```bash
@@ -129,11 +151,4 @@ Hours that both servers counted stay as the new one has them, so nothing counts 
 
 ## When something is wrong
 
-| What you see | What it is |
-| --- | --- |
-| "This server is set to …" under the sign-in | The address in your browser isn't `APP_URL` in `.env`. Use that one, or change it and run `docker compose up -d` |
-| "This server already has its owner" | Someone made the first account. They can invite you. To open sign-up for all, set `SIGNUP_OPEN=1` |
-| No visitors | Settings → Install checks your page and says what is missing |
-| Many people count as one, or nobody has a country | `TRUST_PROXY` doesn't match what stands in front (see above) |
-| The live view stands still | Your proxy holds answers back: `proxy_buffering off` in nginx |
-| Anything else | `docker compose logs app`, and [open an issue](https://github.com/ranktape/ranktape/issues) with what it says |
+[Troubleshooting](troubleshooting.md) goes from what you see to what it is. What is stored, what leaves your server and what a key can do is under [security](security.md).

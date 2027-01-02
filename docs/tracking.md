@@ -22,6 +22,8 @@ An event becomes a goal under Goals, and a step in a funnel.
 
 ## Sales
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/a-sale-dark.svg"><img src="images/a-sale.svg" alt="How a payment finds its visit: a reference, a known customer, the page they came back to, an email, the shop, the only visit there was" width="760"></picture>
+
 Connect Stripe, Paddle, Lemon Squeezy, Polar or another one under **Payments**: refunds and renewals come along by themselves. Payment links on your page carry the visit with them. When your server starts the checkout, hand it `ranktape.ref()` and pass it on as metadata.
 
 No payment company in the list? Send the sale yourself:

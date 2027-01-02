@@ -12,7 +12,7 @@ Here are 100 releases that changed nothing, and how often each way of looking ca
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/nothing-changed-dark.svg"><img src="docs/images/nothing-changed.svg" alt="This week beside last week: 55 wrong calls. A t-test looked at every day: 26. RankTape looked at every day: 1." width="760"></picture>
 
-So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. One command makes up websites where the truth is known, and has them judged by the same code that judges yours:
+So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. With [Bun](https://bun.sh), one command makes up websites where the truth is known, and has them judged by the same code that judges yours:
 
 ```bash
 bun install
@@ -36,11 +36,11 @@ Then one line on your website:
 <script defer src="https://stats.example.com/tape.js" data-site="example.com"></script>
 ```
 
-The first account you make owns the server, and sign-up closes behind it. Mail, Google, your own proxy, backups and updates are in the [guide](docs/self-hosting.md).
+The first account you make owns the server, and sign-up closes behind it. Your own proxy, mail, Google, releases from Vercel and GitHub, backups and updates are in the [guide](docs/self-hosting.md).
 
 ## The unusual parts
 
-The formula, the limits, the code and the test of each are on [one page](docs/calculations.md).
+Each has its formula, its limits, its code and its test on [one page](docs/calculations.md).
 
 - **Did this release help?** The median of all weekday-to-weekday differences (Hodges and Lehmann, 1963), held against the same number on every quiet day of the past year. One line is set for all 22 daily looks together, so looking every day costs nothing.
 - **One prediction, locked.** Before the result is in, you or your agent say what should move, and by how much. Postgres refuses to change the row, and each carries the hash of the one before. Nothing else that went up counts later.
@@ -92,7 +92,7 @@ packages/cli        the command line
 packages/shared     what they share
 ```
 
-`bun run dev` starts it all, `bun test` needs no database. [How it works](docs/how-it-works.md) is the map of the code, and [CONTRIBUTING](CONTRIBUTING.md) says how to send a change.
+`bun run dev` starts it all, `bun test` needs no database. [How it works](docs/how-it-works.md) is the map of the code, [troubleshooting](docs/troubleshooting.md) goes from what you see to what it is, and [CONTRIBUTING](CONTRIBUTING.md) says how to send a change.
 
 ## Privacy
 

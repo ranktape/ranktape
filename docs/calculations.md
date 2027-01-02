@@ -215,7 +215,7 @@ How likely is this crowd if they are people, how likely if it is one robot? What
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/a-visit-dark.svg"><img src="images/a-visit.svg" alt="Script, door, queue, ClickHouse, with the disk behind the queue, and the ledger" width="760"></picture>
 
-**The ledger** works like a bank's. For every website and hour, what arrived has to equal what was kept out (by reason), repeated, pinged and counted, and what was counted has to equal what is saved, waiting and lost. *Waiting* is counted where the rows really are, never worked out from the rest. What is left over has to be 0. Anything else is an alarm: a visit went missing and nobody wrote it down. [`ingest/ledger.ts`](../apps/server/src/ingest/ledger.ts)
+**The ledger** works like a bank's. For every website and hour, what arrived has to equal what was kept out (by reason), repeated, pinged and counted, and what was counted has to equal what is saved, waiting and lost. *Waiting* is counted where the rows really are, never worked out from the rest. What is left over has to be 0. Anything else is an alarm, `unbalanced` in [`/api/health`](troubleshooting.md#visits-dont-add-up): a visit went missing and nobody wrote it down. [`ingest/ledger.ts`](../apps/server/src/ingest/ledger.ts)
 
 **The loss meter** counts what never reached the server. The script numbers the hits of a page load 1, 2, 3 …, so a gap is a hit that left the browser and didn't arrive. It is a floor: a load whose last hits were lost looks complete, and a blocked script says nothing at all. [`ingest/loss.ts`](../apps/server/src/ingest/loss.ts)
 

@@ -21,6 +21,8 @@ jobs:
       - run: bun run typecheck
       - run: bun run build
       - run: bun test
+      - run: bun run claims
+      - run: bun run tools --check
   install:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -30,3 +32,11 @@ jobs:
       - run: curl -fsS http://localhost:3300/api/health
       - run: ./backup.sh
       - run: echo yes | ./restore.sh "$(ls -d backups/* | tail -1)"
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./demo.sh --build
+      - run: curl -fsS http://localhost:3300/api/health
+      - run: ./demo.sh off

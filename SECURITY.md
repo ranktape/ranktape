@@ -4,6 +4,8 @@ Please don't open a public issue for a security hole. Write to support@ranktape.
 
 The newest release gets the fixes. `./update.sh` brings it.
 
+What a key and a tool can do, what is stored and how, and what leaves the server stands in [docs/security.md](docs/security.md).
+
 ## Running it safely
 
 - Keep `.env` to yourself. `APP_SECRET` locks the keys of everything you connect.

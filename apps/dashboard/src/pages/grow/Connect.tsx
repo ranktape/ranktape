@@ -665,30 +665,16 @@ function MakeOurApps({ onDone }: { onDone: () => void }) {
       {open && (
         <div className="fade-in mt-5 grid grid-cols-1 gap-8 lg:grid-cols-2">
           {!d.github && (
-            // A plain form, because it leaves for GitHub. The server refuses to make the app under a person's
-            // name.
+            // A plain form, because it leaves for GitHub.
             <form action="/api/auth/apps/github/make" method="get" className="space-y-2.5">
               <div className="flex items-center gap-3 text-[17px] font-semibold">
                 <Logo id="github" size={24} /> GitHub
               </div>
-              <p className="pb-1 text-[16px] leading-snug text-ink-2">
-                Everyone who connects sees who made the app, so it's made in the company's account. None yet?{' '}
-                <a
-                  href="https://github.com/account/organizations/new?plan=free"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium underline underline-offset-4"
-                >
-                  Make one, free
-                </a>
-                .
-              </p>
+              <p className="pb-1 text-[16px] leading-snug text-ink-2">It sees deployments only, never your code.</p>
               <label className="block space-y-1.5 text-[15px] text-muted">
-                <span className="block">Company account on GitHub</span>
+                <span className="block">An organisation of yours, or empty for your own account</span>
                 <input
                   name="company"
-                  defaultValue="ranktape"
-                  required
                   maxLength={39}
                   pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
                   title="Letters, numbers and single dashes"
