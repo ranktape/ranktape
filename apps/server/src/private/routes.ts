@@ -20,10 +20,16 @@ import {
   type PrivateCheck,
 } from './private';
 
+/**
+ * Private pages. Naming an address, and taking one off the list, is for a signed-in person only: the list
+ * decides which visits are left out of the website's numbers, and which doors are watched. A key or a
+ * connected AI can read the list and try any address from outside.
+ */
 export const privateRoutes = new Hono<AppEnv>();
 
 const DAY = 86_400_000;
 
+/** What the owner sees, and what an AI is told: never the marks people are told apart by. */
 async function privateView(site: Site, now = Date.now()) {
   const [people, checks, ideas] = await Promise.all([
     privatePeople(site.id, now),
@@ -35,7 +41,9 @@ async function privateView(site: Site, now = Date.now()) {
     const month = here.filter((p) => p.last_at > now - 30 * DAY);
     return {
       path,
+      /** different people in the last 30 days */
       people: month.length,
+      /** of those, how many got a page that opened */
       opened: month.filter((p) => p.opened > 0).length,
       lastAt: here[0]?.last_at ?? null,
       check: (checks[path] ?? null) as PrivateCheck | null,
@@ -53,6 +61,7 @@ async function privateView(site: Site, now = Date.now()) {
       visits: p.visits,
       opened: p.opened,
       page: p.last_path,
+      /** nobody from this place on this kind of device had been here before */
       isNew: p.fresh === 1 && p.first_at > now - 7 * DAY,
     })),
     ideas,
@@ -79,10 +88,12 @@ privateRoutes.post('/:site/private', async (c) => {
   const list = site.settings.privatePaths ?? [];
   if (privateArea(site, path)) throw new HttpError(400, 'That address is already inside a private area.');
   if (list.length >= MOST_AREAS) throw new HttpError(400, `Up to ${MOST_AREAS} private areas per website.`);
+  // An area that holds an older, narrower one takes its place.
   const lower = path.toLowerCase();
   const kept = list.filter((a) => !(a.toLowerCase() === lower || a.toLowerCase().startsWith(lower + '/')));
   const next = await updateSite(site.id, { settings: { ...site.settings, privatePaths: [...kept, path] } });
   await ensurePrivateAlert(next, user.email, user.id);
+  // What a stranger gets is looked at straight away, so the first thing the owner sees is an answer.
   if (limits.heavy.take('private:' + site.id))
     await checkPrivate(next, path).catch((e) => console.error('[private] check', site.domain, (e as Error).message));
   return c.json(await privateView(next));
@@ -101,12 +112,15 @@ privateRoutes.delete('/:site/private', async (c) => {
   return c.json(await privateView(next));
 });
 
+/** Try an address from outside, as a stranger. Any address on the website, watched or not. */
 privateRoutes.post('/:site/private/check', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   const path = pathFrom(await readJson<{ path?: unknown }>(c, 2000));
   if (!limits.heavy.take('private:' + site.id)) throw new HttpError(429, 'One moment. Try again in a few seconds.');
   return c.json({ check: await checkPrivate(site, path), watched: privateArea(site, path) !== null });
 });
+
+// AI tools
 
 const ownerLink = (site: Site, path?: string): string =>
   `${config.appUrl}/?site=${encodeURIComponent(site.domain)}&view=settings&tab=private${path ? `&add=${encodeURIComponent(path)}` : ''}`;

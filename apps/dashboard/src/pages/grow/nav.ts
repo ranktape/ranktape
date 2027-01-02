@@ -1,21 +1,34 @@
 import type { View } from '../../router';
 import type { GrowTab } from './types';
 
+/**
+ * Grow's places, in bunches an owner already has words for. The row at the top of every Grow screen shows the
+ * bunches and unfolds the one you're in. On phones it's one list, under the same names.
+ */
 export interface GrowPlace {
   id: GrowTab | 'audit' | 'seo';
   label: string;
+  /** what is there, in a few plain words */
   line: string;
   view: View;
+  /** an icon name, or a brand shown in its own colours */
   icon: string;
   brand?: 'Google' | 'ChatGPT';
 }
 
 interface GrowBunch {
+  /** a bunch with a name opens and closes; without one, its places are always there */
   title?: string;
   icon?: string;
   places: GrowPlace[];
 }
 
+/**
+ * Three parts, in the order a new owner goes through them, after one page that shows where each stands:
+ *   Set up    make the website right for Google and AI, and look once at the name and the idea
+ *   Research  what people search, what they are shown, rivals and AI answers
+ *   Track     what's happening, what to fix, what changed
+ */
 export const GROW_BUNCHES: GrowBunch[] = [
   {
     places: [
@@ -110,6 +123,7 @@ export const GROW_TABS: GrowTab[] = [
   'report',
 ];
 
+/** Places that are one part of the Traffic page. */
 export const TRAFFIC_PARTS: Partial<Record<GrowTab, 'week' | 'keywords' | 'searches' | 'outside' | 'ai'>> = {
   traffic: 'week',
   keywords: 'keywords',
@@ -118,6 +132,7 @@ export const TRAFFIC_PARTS: Partial<Record<GrowTab, 'week' | 'keywords' | 'searc
   answers: 'ai',
 };
 
+/** Old addresses said ?tab=traffic&part=keywords. They still go to the right place. */
 const OLD_PARTS: Record<string, GrowTab> = {
   keywords: 'keywords',
   searches: 'searches',
@@ -125,6 +140,7 @@ const OLD_PARTS: Record<string, GrowTab> = {
   ai: 'answers',
 };
 
+/** Which place is open, from the view and the page's ?tab=. */
 export function growPlace(
   view: View,
   tab: string | undefined,

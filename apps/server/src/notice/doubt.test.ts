@@ -16,6 +16,8 @@ import {
   type GuardFacts,
 } from './doubt';
 
+/** The seven doubts, each made to say yes, no, and (where it can't run) "couldn't check". */
+
 const H = 3_600_000;
 const flat = (n: number) => new Array<number>(24).fill(n);
 const guard = (over: Partial<GuardFacts> = {}): GuardFacts => ({
@@ -27,6 +29,7 @@ const guard = (over: Partial<GuardFacts> = {}): GuardFacts => ({
   bots: { now: 10, visits: 200, usualShare: 0.05 },
   ...over,
 });
+// A drop of 60 visits on a 200 day: 50 of them from Google, 10 from the rest; /pricing carries 54 of them.
 const DIAG = contributions(
   [
     { dim: 'all', value: '', now: 140, base: 5600 },
@@ -76,6 +79,7 @@ describe('2. tracking broke', () => {
 
 describe('3. a bot surge', () => {
   test('bot-like visits carry most of a rise: doubt', () => {
+    // 400 visits against 200 normally; 190 opened one page and stayed no time, against 5% (10) usually.
     expect(
       checkBots(guard({ bots: { now: 190, visits: 400, usualShare: 0.05 } }), 'visits', { now: 400, expected: 200 }),
     ).toMatchObject({ state: 'doubt', number: 190 });

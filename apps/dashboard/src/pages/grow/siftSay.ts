@@ -1,13 +1,19 @@
 import { isFormula, LENSES, partsOf, readWords, type LensId, type Sift } from '@ranktape/shared/src/sift';
 
+/** What typed words could mean, best first. The first one is what Enter does. */
 export interface Offer {
   key: string;
   sift: Sift;
+  /** as it will stand in the question, part by part */
   says: string[];
 }
 
 const same = (a: Sift, b: Sift) => JSON.stringify(partsOf(a)) === JSON.stringify(partsOf(b));
 
+/**
+ * One word is a word first ("cost" finds searches with cost in them), unless it begins the name of a button
+ * ("long", "slip"). A sentence is read as a sentence. A formula is a formula.
+ */
 export function offersFor(text: string, most = 4): Offer[] {
   const t = text.trim();
   if (!t) return [];
@@ -41,4 +47,5 @@ export function offersFor(text: string, most = 4): Offer[] {
   return out;
 }
 
+/** The buttons that stand there before anybody asks for more: one of each kind of wish. */
 export const FIRST: LensId[] = ['long', 'unseen', 'almost', 'buy', 'compare', 'new', 'down'];

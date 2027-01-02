@@ -16,6 +16,7 @@ interface Person {
   kind: 'user' | 'buyer';
   id: string;
   label: string;
+  /** a signed-in person: who they are, locked with the owner's key */
   box?: string;
   at: number;
   source: string;
@@ -26,6 +27,7 @@ interface Person {
   revenue: number;
 }
 
+/** A signed-in person's name, opened here with the owner's key; "User 3F9A2C" until it opens. */
 function PersonName({ site, id, box }: { site: string; id: string; box?: string }) {
   const who = useWho(site, id, box);
   return <>{who.state === 'open' ? who.name : `User ${shortKey(id)}`}</>;
@@ -40,6 +42,7 @@ interface Report {
   identified_ever: boolean;
 }
 
+/** Every new person, and the platform and post that brought them. */
 export default function Onboarded() {
   const { base, route, site } = useApp();
   const report = useData<Report>(`${base}/onboarded?${statsQuery(route)}`, 60_000);

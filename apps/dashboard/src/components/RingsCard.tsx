@@ -7,6 +7,7 @@ import { navigate } from '../router';
 import { RING_OPTS, dayAngle, polar, ringAt, ringLayout, saleDot, type RingGeo } from '../rings';
 import { ErrorNote, InfoTip, Spinner } from './ui';
 
+/** What GET /:site/rings answers (apps/server/src/journey/rings.ts). */
 type Group = 'search' | 'ai' | 'social' | 'direct' | 'other';
 interface Ring {
   month: string;
@@ -48,6 +49,13 @@ const monthName = (m: string, year = true) =>
 const nth = (d: number) =>
   `${d}${d % 10 === 1 && d !== 11 ? 'st' : d % 10 === 2 && d !== 12 ? 'nd' : d % 10 === 3 && d !== 13 ? 'rd' : 'th'}`;
 
+/**
+ * Growth rings: the site's months as a tree's rings, the oldest in the middle. A thicker ring had more
+ * people. Going clockwise from the top are the days of the month, so a release is a notch on its day and a
+ * sale a dot on its day. This month's ring is still growing and stops at today. Pressing a ring (or the arrow
+ * keys) shows that month beside it, and one press opens it on Home: the ring's numbers are Home's numbers for
+ * that month.
+ */
 export function RingsCard({ i = 8 }: { i?: number }) {
   const { base, site } = useApp();
   const near = useOnscreen<HTMLElement>('rings');
@@ -208,6 +216,10 @@ function Picture({ data }: { data: RingsData }) {
   );
 }
 
+/**
+ * One month's ring: a circle drawn as a thick stroke, from its first day to its last (or today), clockwise
+ * from the top.
+ */
 function Arc({ g, k, dim, now }: { g: RingGeo; k: number; dim: boolean; now: boolean }) {
   const circ = 2 * Math.PI * g.mid;
   const len = Math.max(0.0001, (g.a1 - g.a0) * circ);
@@ -222,6 +234,8 @@ function Arc({ g, k, dim, now }: { g: RingGeo; k: number; dim: boolean; now: boo
       strokeDasharray={`${len} ${circ}`}
       strokeDashoffset={-g.a0 * circ}
       transform={`rotate(-90 ${C} ${C})`}
+      // Wood grain: every other month a little lighter, so neighbours read as two rings. This month is still
+      // forming.
       opacity={(now ? 0.45 : k % 2 ? 0.78 : 1) * (dim ? 0.4 : 1)}
       className="ring-arc"
       style={{ '--i': k, '--len': len, '--circ': circ } as CSSProperties}
@@ -341,6 +355,11 @@ function Month({
   );
 }
 
+/**
+ * The rings as a square picture to share (1080 × 1080, the size social sites show whole): the site, its
+ * months, the same rings, releases and sales as the card, and the people they add up to. Drawn on a canvas in
+ * the page's own colours, light or dark, and saved as a PNG. Nothing leaves the browser.
+ */
 function savePicture(data: RingsData, domain: string) {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string, or: string) => css.getPropertyValue(name).trim() || or;
@@ -436,6 +455,10 @@ function savePicture(data: RingsData, domain: string) {
   }, 'image/png');
 }
 
+/**
+ * A release's verdict: its first sentence says what happened; the rest (the doubt, the updates rolling out,
+ * what else went live) waits behind "Why", so the card reads at a glance and the reasons are one press away.
+ */
 function Said({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const [first, ...rest] = text.split(/(?<=\.)\s+(?=[A-Z0-9])/);

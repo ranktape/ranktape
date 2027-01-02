@@ -9,6 +9,7 @@ import { compact, money } from '../../format';
 import { navigate } from '../../router';
 import { brickShade, trackScale } from '../../campaigns';
 
+/** What GET /:site/campaigns answers (apps/server/src/grow/campaigns.ts). */
 type Kind = 'channel' | 'source' | 'entry_path' | 'utm_campaign';
 interface Brick {
   kind: Kind;
@@ -58,6 +59,11 @@ const localDay = (offset = 0) => {
   return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 };
 
+/**
+ * Campaigns (Grow → Track): a goal, a few doors people come in by, and one result. Each campaign is a bar of
+ * blocks filling toward its target: a block's width is what it brought, so the result is visibly the sum of
+ * its blocks. Beside it, what the same doors brought in the same time before it started.
+ */
 export function CampaignsTab() {
   const { base, canEdit, isDemo, isShare } = useApp();
   const q = useData<{ campaigns: Listed[] }>(`${base}/campaigns`);
@@ -216,6 +222,8 @@ function CampaignCard({
   const was = c.before[key];
   const reached = so >= c.target;
   const fine = reached || (c.pace !== null && c.pace >= c.target);
+  // Where it stands, in one word: reached, on track, or behind; the sum it comes from is there for whoever
+  // points at it.
   const word =
     c.state === 'waiting'
       ? `Starts ${dayName(c.starts)}`
@@ -289,6 +297,7 @@ function CampaignCard({
   );
 }
 
+/** The bar: the target is the track, each block fills its share, the pale part is where this rate ends up. */
 function Track({ c, scale }: { c: Measured; scale: number }) {
   const key = c.measure === 'sales' ? 'sales' : 'people';
   const so = c.total[key];
@@ -370,7 +379,7 @@ function CampaignForm({ initial, onDone }: { initial?: Listed; onDone: () => voi
       setSaving(false);
     }
   };
-  const field = 'omh-field h-11 bg-hover px-4 text-[17px]';
+  const field = 'rt-field h-11 bg-hover px-4 text-[17px]';
   return (
     <section className="card p-5 sm:p-6" data-campaign-form>
       <h3 className="text-[19px] font-semibold tracking-[-0.01em]">

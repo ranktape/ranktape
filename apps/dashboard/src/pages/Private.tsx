@@ -6,6 +6,12 @@ import { AskAiButton } from '../components/setup';
 import { useCli } from './grow/shared';
 import { Button, Confirm, Empty, ErrorNote, Input, Spinner } from '../components/ui';
 
+/**
+ * Private pages: addresses only the owner should open (an admin area). The screen answers three questions in
+ * plain words: what does a stranger get there, does anything give the address away, and who has been in.
+ * Details wait behind a press.
+ */
+
 type Door = 'hidden' | 'locked' | 'sign-in' | 'open' | 'unknown';
 interface Finding {
   id: string;
@@ -51,6 +57,7 @@ const DOOR: Record<Door, string> = {
 };
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+/** What to say beside an area's name: the door first, then how many other things point to it. */
 function verdict(c: Check | null): { text: string; bad: boolean } {
   if (!c) return { text: 'Not checked yet', bad: false };
   const leaks = c.findings.filter((f) => f.state === 'bad' && f.id !== 'door').length;
@@ -58,6 +65,7 @@ function verdict(c: Check | null): { text: string; bad: boolean } {
   return { text, bad: c.door === 'open' || leaks > 0 };
 }
 
+/** The request handed to the owner's AI: every change, and how to prove it afterwards. */
 function request(domain: string, a: Area, cli: string): string {
   const todo = (a.check?.findings ?? []).filter((f) => f.fix && f.state !== 'good');
   const better = (a.check?.findings ?? []).filter((f) => f.fix && f.state === 'good');
@@ -71,6 +79,7 @@ function request(domain: string, a: Area, cli: string): string {
 }
 
 function Mark({ state }: { state: Finding['state'] }) {
+  // One width for all three, so every line of words starts at the same place.
   const at = 'w-4 shrink-0 text-center';
   if (state === 'good')
     return (

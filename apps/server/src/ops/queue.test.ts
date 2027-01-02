@@ -21,6 +21,7 @@ import {
 
 const NOW = Date.UTC(2026, 11, 22, 12);
 
+/** The kinds this file defines; other modules' kinds stay, as they would in the server. */
 const MINE = ['plain', 'fragile', 'work', 'boom', 'slow', 'long'];
 
 beforeEach(async () => {
@@ -39,6 +40,7 @@ describe('sending a job', () => {
     expect(Number((await db.get<{ n: number }>('SELECT count(*)::int AS n FROM jobs'))!.n)).toBe(1);
 
     const [job] = await claim('plain', 5, NOW, 'w1');
+    // Still running: asking again adds nothing.
     expect((await enqueue('plain', { id: 'test:s1' }, NOW)).added).toBe(false);
     await finish(job!, null, NOW + 10, 'w1');
     expect((await jobOf('test:s1'))!.state).toBe('done');
@@ -95,6 +97,7 @@ describe('failing and trying again', () => {
       const j = (await jobOf('f'))!;
       if (n < 3) {
         expect([state, j.runAt - t, j.error]).toEqual(['waiting', backoffMs(n), `broke ${n}`]);
+        // Not before its wait is over.
         expect(await claim('plain', 1, j.runAt - 1, 'w1')).toEqual([]);
         t = j.runAt;
       } else expect([state, j.state]).toEqual(['failed', 'failed']);
@@ -113,6 +116,7 @@ describe('failing and trying again', () => {
     expect(await sweepLeases(NOW + 1_001)).toBe(1);
     const j = (await jobOf('d'))!;
     expect([j.state, j.error]).toEqual(['waiting', 'The server stopped while it ran']);
+    // The dead worker's renewal fails once the job has moved on.
     const [again] = await claim('fragile', 1, NOW + 1_002, 'alive');
     expect(await renew('d', 1_000, null, NOW + 1_003, 'dead-1')).toBe(false);
     expect(await renew('d', 1_000, { step: 'x' }, NOW + 1_003, 'alive')).toBe(true);
@@ -155,10 +159,12 @@ describe('the worker', () => {
     });
     await enqueue('work', { id: 'w', siteId: 's' });
     expect(await tick()).toBe(1);
+    // A second look while it runs starts nothing new: one at a time for this kind.
     await enqueue('work', { id: 'w2' });
     expect(await tick()).toBe(0);
     await Bun.sleep(5);
     expect((await activeJob('w'))!.progress).toEqual({ step: 'Reading pages', done: 3, of: 30 });
+    // The renewal saves the progress for other servers too.
     await Bun.sleep(350);
     expect((await jobOf('w'))!.progress).toEqual({ step: 'Reading pages', done: 3, of: 30 });
     release();
@@ -234,6 +240,7 @@ describe('the worker', () => {
         expect((await jobOf('inside'))!.state).toBe('waiting');
       });
       expect(await finished('inside')).toBe('done');
+      // One that another server sends wakes nobody here: only the queue's own rounds find it.
       await db.run(
         "INSERT INTO jobs (id, kind, payload, state, run_at, tries, max_tries, error, created_at, updated_at) VALUES ('elsewhere', 'plain', '{}', 'waiting', 1, 0, 3, '', 1, 1)",
       );

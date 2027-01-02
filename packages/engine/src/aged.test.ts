@@ -76,9 +76,11 @@ describe('a page that still sells an old year as now', () => {
     expect(said({ title: 'Invoice apps we like', url: 'https://acme.example/blog/best-invoice-apps-2024' })).toEqual([
       'address: 2024',
     ]);
+    // The address kept its old year and the page was brought up to date: nothing to do.
     expect(said({ title: 'Best invoice apps 2026', url: 'https://acme.example/blog/best-invoice-apps-2024' })).toEqual(
       [],
     );
+    // Filed under a year.
     expect(said({ title: 'Best way to send an invoice', url: 'https://acme.example/blog/2024/03/best-way' })).toEqual(
       [],
     );

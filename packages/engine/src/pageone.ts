@@ -1,3 +1,11 @@
+/**
+ * What stands on Google's page one: a tool, a list, an article, people talking.
+ *
+ * Google answers a search with the kind of page people wanted from it, so the kinds that stand there say what
+ * to make, before anybody makes it. A result is read by its address and its title alone, by plain rules: no
+ * page is opened, and the same ten results always read the same.
+ */
+
 export type PageKind =
   | 'tool'
   | 'app'
@@ -27,6 +35,8 @@ export const PAGE_KINDS: Record<PageKind, { one: string; many: string }> = {
   page: { one: 'other page', many: 'other pages' },
 };
 
+// what a search's own words ask for
+
 export type Sign =
   | 'work-out'
   | 'calculator'
@@ -50,6 +60,7 @@ export type Sign =
   | 'plain';
 
 const FORMAT = 'pdf|jpe?g|png|word|docx?|excel|csv|mp3|mp4|webp|heic|svg|gif|mov|wav|text';
+/** One search, one sign: the first that fits. English words only: another language's searches read as plain. */
 const SIGNS: Array<[Sign, RegExp]> = [
   ['work-out', /^how (to|do (i|you|we)|can i) (calculate|work out|figure out|estimate|compute|convert)\b/],
   ['calculator', /\b(calculators?|calc|calculate|calculation|estimator|estimate)\b/],
@@ -78,37 +89,57 @@ export function signOf(search: string): Sign {
   return SIGNS.find(([, re]) => re.test(q))?.[0] ?? 'plain';
 }
 
+// what a result is
+
+/** Words that name a thing that works, wherever they end a name: "Rental Yield Calculator". */
 const WORKS =
   'calculator|calc|estimator|converter|generator|checker|validator|analy[sz]er|detector|simulator|compressor|resizer|translator|randomi[sz]er|extractor|decoder|encoder|formatter';
+/** Words that name one only with more to go by: a planner is also a person, a maker also makes coffee. */
 const MAY_WORK =
   'maker|builder|planner|editor|creator|finder|tracker|viewer|visuali[sz]er|timer|counter|picker|tester|quiz|scanner|player|lookup|remover|writer|filter|test';
 
 const SLUG_WORKS = new RegExp(`(?:${WORKS})s?$`);
 const SLUG_MAY = new RegExp(`(?:${MAY_WORK})$`);
 const HOST_WORKS = new RegExp(`(?:${WORKS}|${MAY_WORK})s?(?:hq|app|io|ai)?$`);
+/**
+ * The word ends the name it is in: what follows is a mark, the end, or a word that starts a new thought.
+ * "Calculator Fonts" is about fonts.
+ */
 const ENDS = String.raw`(?=\s*(?:$|[|:;,.?!()\[\]&+/\u2013\u2014·•]|-\s|\d{4}\b|(?:for|online|free|with|and|to|by|in|at|from|that|of|on|no|app|tool|tools|powered)\b))`;
 const NAME_WORKS = new RegExp(String.raw`\b(?:${WORKS})s?${ENDS}`, 'i');
 const NAME_MAY = new RegExp(String.raw`\b(?:${MAY_WORK})${ENDS}`, 'i');
 const TOOL_FOLDER =
   /\/(?:[a-z0-9]+-)*(?:tools?|calculators?|calcs?|generators?|converters?|checkers?|estimators?|utilities)(?:-[a-z0-9]+)?\//;
+/** One tool's own folder: /salary-calculator/22-an-hour. */
 const INSIDE_ONE = new RegExp(String.raw`/(?:[a-z0-9]+-)+(?:${WORKS})/[^/]`);
 const DOES = /^(?:calculate|convert|check your|work out your|find out your)\b/i;
+/**
+ * "Add Subtitles to Video Online for Free": with one of the words of AT_ONCE. "Make Money Online" is not
+ * among them.
+ */
 const DOES_AT_ONCE =
   /^(?:add|merge|combine|compress|crop|resize|rotate|trim|cut|split|unlock|remove|edit|sign|scan|translate|transcribe|generate|(?:create|make|build|design) (?:a|an|your))\b/i;
+/** "Font Finder By Image". */
 const BY_PICTURE = /\b(?:by|from) (?:an? )?(?:image|photo|picture)s?\b/i;
+/** "Rent vs Buy Calculator" is one tool. "Grammarly vs QuillBot AI Detector" is a comparison of two. */
 const WEIGHS = /\b(?:calculator|calc|converter|estimator|simulator)$/i;
 const AT_ONCE = /\b(?:free|online|ai|instant|instantly|automatic|interactive|in (?:minutes|seconds))\b/i;
+/** A test at home, a player of music: these need the address to say it too. */
 const ALONE_TOO_LITTLE = new RegExp(String.raw`\b(?:test|player|quiz|scanner|counter)${ENDS}`, 'i');
+/** The same words about people at work and machines for rent. */
 const NOT_IT = new RegExp(
   String.raw`\b(?:jobs|careers?|hiring|salaries)\b|\b(?:${WORKS}|${MAY_WORK})s?\s(?:jobs?|rentals?|hire|for sale|salary|near me)\b|\brole and skills\b`,
   'i',
 );
 const APP = /\bapps?\b/i;
+/** A planner with a PDF is paper. */
 const PAPER = (title: string) =>
   /\b(?:planner|tracker|calendar|journal)\b/i.test(title) && /\b(?:pdf|printables?|templates?)\b/i.test(title);
+/** A calculator made of cells is something to take away and fill in. */
 const SHEET = /\b(?:excel|google sheets|spreadsheets?|notion)\b/i;
 
 const QUESTION = /^(?:how|what|why|when|where|who|which|can|is|are|do|does|did|should|will|could|would|using)\b/i;
+/** What a calculator answers: "How Much House Can I Afford? | Affordability Calculator". */
 const MY_NUMBER = /^how (?:much|many|long|far|old|big|fast)\b.*\bi\b/i;
 const EXPLAINS =
   /\b(?:how to|guide|tutorial|explained|explanation|tips|steps?|101|beginner'?s?|meaning|definition|understanding|introduction to|basics|learn|lessons?|course|everything you need)\b/i;
@@ -121,16 +152,20 @@ const NUMBERED = /^(?:the |our |my )?(?:top |best )?\d{1,3}\+?\s+(?!steps?\b|(?:
 const LISTED =
   /\b(?:top|best)\s+\d{1,3}\b|\b\d{1,3}\+?\s+(?:\S+\s+){0,3}(?:ideas|examples|ways|things|tools|apps|recipes|reasons|names|alternatives|picks|options|topics)\b|^(?:the )?(?:very )?best\b|\b(?:ideas|examples|alternatives)\b/i;
 const FILL_IN = /\b(?:templates?|printables?|worksheets?|checklists?|swipe file)\b/i;
+/** "Sample Meeting Agenda" is there to be copied, "Sample Essays" to be read. */
 const SAMPLE = /^samples?\b/i;
 const TO_READ = /\b(?:essays?|papers?|speech(?:es)?|toasts?|questions?|answers?)\b/i;
+/** Templates that programmers write, and lessons about templates. */
 const LESSON =
   /^(?:introduction|intro|understanding|learn)\b|\bc\+\+|\btemplate (?:literals?|engines?|methods?|class(?:es)?|functions?|metaprogramming|strings?)\b/i;
 
 const is = (host: string, ...names: string[]) => names.some((n) => host === n || host.endsWith(`.${n}`));
 const EXPLAINING_HOST = /^(?:blog|help|support|learn|docs?|kb|guides?|developer|developers)\./;
+/** amazon.com, amazon.co.uk, ebay.de: the shop itself in any country, not its help or its forum. */
 const SHOPS =
   /^(?:m\.)?(?:amazon|ebay|walmart|etsy|target|homedepot|lowes|aliexpress|alibaba|bestbuy|wayfair|temu|zazzle|tradeindia)\.(?:[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})$/;
 
+/** What kind of page a search result is. */
 export function kindOf(result: { url: string; title?: string | null }): PageKind {
   let host = '';
   let path = '/';
@@ -143,6 +178,7 @@ export function kindOf(result: { url: string; title?: string | null }): PageKind
   const title = (result.title ?? '').replace(/\s+/g, ' ').trim();
   const folder = path.endsWith('/') ? path : `${path}/`;
 
+  // Places known by name come first: a video is a video, whatever it is called.
   if (is(host, 'youtu.be', 'vimeo.com', 'dailymotion.com', 'tiktok.com')) return 'video';
   if (is(host, 'youtube.com') && /^\/(?:watch|shorts|playlist|channel|user|live|embed|c|@)/.test(path)) return 'video';
   if (is(host, 'facebook.com', 'instagram.com') && /\/(?:videos?|reels?|watch)\//.test(folder)) return 'video';
@@ -212,10 +248,12 @@ export function kindOf(result: { url: string; title?: string | null }): PageKind
   const goods =
     /\/(?:products?|collections?|shop|store|stores|categor(?:y|ies)|cart|dp|itm|listing|market|b|cp|browse)\//;
   const shop = SHOPS.test(host) || goods.test(folder);
+  // A checker of categories may well live at /category: only what lies under such a folder is on a shelf.
   const shelf = goods.test(path.replace(/\/+$/, ''));
   const asks = QUESTION.test(title);
   const article = ARTICLE_FOLDER.test(folder) || DATED.test(folder);
 
+  // A thing that works on the page. The address says it best: people name such a page after what it does.
   const worksName = names.some((n) => !QUESTION.test(n) && NAME_WORKS.test(n));
   const mayName = names.some((n) => !QUESTION.test(n) && NAME_MAY.test(n));
   const weighs = VERSUS.test(first) && WEIGHS.test(first);
@@ -230,6 +268,7 @@ export function kindOf(result: { url: string; title?: string | null }): PageKind
     (FILL_IN.test(first) && !NAME_WORKS.test(first)) ||
     NOT_IT.test(title) ||
     SHEET.test(title);
+  // An app to install, named on its own front page or by the phones it is for.
   if (
     APP.test(title) &&
     !worksName &&
@@ -285,19 +324,29 @@ export function kindOf(result: { url: string; title?: string | null }): PageKind
   return 'page';
 }
 
+// counting
+
+/** Page one is the first ten. */
 export const PAGE_ONE = 10;
+/** This many of the first ten: a kind Google clearly gives people for the search, not one stray page. */
 export const A_FEW = 3;
 
+/** What stood on page one, over many searches with the same sign. */
 export interface PageOneCount {
+  /** page ones looked at */
   searches: number;
+  /** of them, how many showed at least three tools */
   tools3: number;
+  /** and at least three templates */
   templates3: number;
+  /** results of each kind, over all of them */
   kinds: Partial<Record<PageKind, number>>;
 }
 
 export const kindsOf = (results: Array<{ url: string; title?: string | null }>): PageKind[] =>
   results.slice(0, PAGE_ONE).map(kindOf);
 
+/** One page one, counted. */
 export function countPageOne(kinds: PageKind[]): PageOneCount {
   const by: PageOneCount['kinds'] = {};
   for (const k of kinds) by[k] = (by[k] ?? 0) + 1;

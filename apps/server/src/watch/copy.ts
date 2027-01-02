@@ -5,10 +5,20 @@ import { siteBase } from '../links/routes';
 import { orElse } from '../lib/fellback';
 import { cleanPath } from './watch';
 
+/**
+ * Showing the customer's real page inside the dashboard.
+ *
+ * Best case the real page opens in a frame, and our script (already on their site) draws the clicks. Some
+ * sites forbid frames, so we fall back to a copy of the public page with everything that could run taken out.
+ * It is served inside a sandbox, under a policy that allows only our drawing script.
+ */
+
 interface PageProbe {
   url: string;
   status: number;
+  /** the site allows being shown in a frame */
   frameable: boolean;
+  /** words of readable text without running any script (few words = the page is built in the browser) */
   words: number;
   error?: string;
 }
@@ -22,12 +32,18 @@ function allowsFraming(headers: Headers): boolean {
   return true;
 }
 
+/**
+ * The address of a path on the customer's site. Only their own site, whatever is asked: browsers read "\" as
+ * "/" and drop tabs and line breaks, so "/\x.com" passes the "//" check yet names another website. Then it's
+ * the home page.
+ */
 export function pageUrl(site: Site, path: string): string {
   const base = new URL(siteBase(site));
   const u = new URL(cleanPath(path), base);
   return (u.origin === base.origin ? u : base).toString();
 }
 
+/** Going back and forth between pages shouldn't hit the customer's site each time. */
 const FETCHED_MS = 60_000;
 const fetched = new Map<string, { at: number; res: ReturnType<typeof safeFetch> }>();
 
@@ -89,6 +105,10 @@ interface PageCopy {
   csp: string;
 }
 
+/**
+ * Public script hosts a page may load from when it runs in the sandbox. Everything else (analytics, ads,
+ * chat) stays out.
+ */
 const SCRIPT_CDNS = [
   'https://cdn.jsdelivr.net',
   'https://cdnjs.cloudflare.com',
@@ -100,6 +120,7 @@ const SCRIPT_CDNS = [
   'https://esm.sh',
 ];
 
+/** What a page needs to run in a sandbox, where it has no storage, no cookies and no address of its own. */
 const liveShim = (path: string) => `(function(){
 function mem(){var d={};return{getItem:function(k){return k in d?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}
 ['localStorage','sessionStorage'].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:mem(),configurable:true})}catch(x){}}});
@@ -110,10 +131,18 @@ try{navigator.sendBeacon=function(){return true}}catch(e){}
 })();`;
 
 function scriptAllowed(src: URL, site: Site): boolean {
-  if (/\/js\/omh\.js$|\/(?:tape|s)\.js$/.test(src.pathname)) return false;
+  if (/\/js\/rt\.js$|\/(?:tape|s)\.js$/.test(src.pathname)) return false;
   return hostAllowed(site, src.hostname) || SCRIPT_CDNS.includes(src.origin);
 }
 
+/**
+ * Turns the customer's page into something safe to show under our address. live: the page runs its own
+ * scripts inside a sandbox, so images, animations and menus work like the real thing.
+ *        Scripts come only from the site itself and a few public libraries, so analytics and ads never fire.
+ * copy: nothing runs except our drawing script (the fallback when a page doesn't work in the sandbox). Either
+ * way the response itself says "sandbox", so the page has no origin of its own: no access to our cookies or
+ * API, no storage, no popups, no forms, no leaving the frame.
+ */
 export async function rewritePage(
   input: string,
   finalUrl: string,
@@ -153,6 +182,7 @@ export async function rewritePage(
       })
       .on('*', {
         element: (e) => {
+          // The address changed, so these checks would fail on files that are fine.
           e.removeAttribute('integrity');
           e.removeAttribute('crossorigin');
         },
@@ -175,6 +205,7 @@ export async function rewritePage(
       },
     });
   }
+  // Browsers won't use an icon file from another address, so the icons travel inside the page.
   rewriter.on('use', {
     element: (e) => {
       const attr = e.getAttribute('href') !== null ? 'href' : 'xlink:href';
@@ -226,6 +257,7 @@ export async function rewritePage(
   return { html: baseAdded ? html : `<head>${head}</head>${html}`, nonce, csp };
 }
 
+/** The icon files the page points at (<use href="/icons.svg#x">), from the site itself and of a sensible size. */
 async function iconFiles(html: string, finalUrl: string, site: Site): Promise<Map<string, string>> {
   const wanted = new Set<string>();
   for (const m of html.matchAll(/<use\b[^>]*?href=["']([^"'#]+)#[^"']+["']/gi)) {
@@ -247,6 +279,7 @@ async function iconFiles(html: string, finalUrl: string, site: Site): Promise<Ma
   return out;
 }
 
+/** The customer's public page, ready to show. */
 export async function pageCopy(
   site: Site,
   path: string,
@@ -257,6 +290,7 @@ export async function pageCopy(
   const url = pageUrl(site, path);
   const res = await fetchPage(url);
   const finalHost = new URL(res.url).hostname;
+  // A redirect to some other website is not this customer's page.
   if (!hostAllowed(site, finalHost) && !site.domain.endsWith('.local'))
     throw new Error('This page redirects to another website.');
   if (res.status >= 400) throw new Error(`The page answered with an error (${res.status}).`);

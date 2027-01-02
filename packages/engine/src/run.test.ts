@@ -75,6 +75,7 @@ describe('what one run looks up', () => {
       names: ['ClipFen'],
       google: false,
     });
+    // The owner's own one-word search stays. The site's name and a single word are never added by the engine.
     expect(jobs.searches).toEqual(['clipboard manager', 'copy paste history mac', 'copyq alternative', 'pdf tools']);
   });
 
@@ -252,6 +253,7 @@ describe('where a run stands: only what arrived counts', () => {
       T0 + MIN,
     );
     expect(p.parts[0]).toMatchObject({ state: 'done', line: '39 opened 4 minutes before this run' });
+    // Counted from the run's start, so the words stay true however long the card stays open.
     expect(
       runProgress(run({ research: 'recent' }), facts({ researchedAt: T0 - 4 * MIN, competitors: null }), T0 + 25 * MIN)
         .parts[0]!.line,
@@ -287,6 +289,7 @@ describe('where a run stands: only what arrived counts', () => {
     const came = runProgress(run(), { ...all, googleAt: T0 + 6 * MIN }, T0 + 7 * MIN);
     expect(came.finished).toBe(true);
     expect(came.came.at(-1)).toBe("Google's numbers came in.");
+    // An AI that never says whether it can is not waited for for ever.
     const late = runProgress(run(), all, T0 + 12 * MIN);
     expect(late.finished).toBe(true);
     expect(late.parts.find((x) => x.id === 'google')).toMatchObject({
@@ -336,6 +339,7 @@ describe('where a run stands: only what arrived counts', () => {
     expect(runProgress(run(), some, T0 + 3 * MIN + RUN_QUIET_MS + 1).gaveUp).toBe(true);
     expect(runProgress(run(), facts(), T0 + RUN_QUIET_MS + MIN).gaveUp).toBe(false);
     expect(runProgress(run(), facts(), T0 + RUN_WAIT_MS + MIN).gaveUp).toBe(true);
+    // Asking for the jobs is a start, too.
     expect(runProgress(run({ aiAt: T0 + MIN }), facts(), T0 + 2 * MIN).aiStarted).toBe(true);
   });
 

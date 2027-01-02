@@ -22,6 +22,7 @@ describe('what a search or a button is about', () => {
     expect(intentOf('Clip Fen app', clip)).toBe('brand');
     expect(intentOf('clipfen download', clip)).toBe('start');
     expect(intentOf('clipboard manager', clip)).toBeNull();
+    // A name too short to tell apart from other words is never taken as the name.
     expect(brandWords({ name: 'X', domain: 'x.ai' })).toEqual([]);
   });
 
@@ -42,6 +43,7 @@ describe('weighing it into one answer', () => {
     ];
     const got = weighIntent(e, clip)!;
     expect(got.kind).toBe('price');
+    // 55 of the 70 we can read; the 400 presses on words that say nothing are left out, not counted against.
     expect(got.share).toBe(0.79);
     expect(got.people).toBe(70);
     expect(got.sure).toBe('clear');
@@ -63,6 +65,8 @@ describe('weighing it into one answer', () => {
 
 describe('the moment that brings people back', () => {
   test('a first-day action people who return did far more often is found, with its numbers in the sentence', () => {
+    // 1,000 new people, 200 came back. 120 opened /download on day one and 72 of them came back (60%),
+    // against 128 of the other 880 (15%): 4 times as often, far past luck.
     const got = pickMoments([{ act: 'page:/download', did: 120, didBack: 72 }], 1000, 200);
     expect(got).toHaveLength(1);
     expect(got[0]).toMatchObject({ kind: 'page', name: '/download', rest: 880, restBack: 128, times: 4.1 });
@@ -76,11 +80,15 @@ describe('the moment that brings people back', () => {
   });
 
   test('a difference that luck could make, a small one, or one with too few people is not a moment', () => {
+    // 36 of 120 against 164 of 880: 1.6 times as often, but z is about 2.9, under the bar for 200 tries.
     expect(zScore(36, 120, 164, 880)).toBeGreaterThan(2.5);
     expect(zScore(36, 120, 164, 880)).toBeLessThan(3.5);
     expect(pickMoments([{ act: 'page:/pricing', did: 120, didBack: 36 }], 1000, 200)).toEqual([]);
+    // Sure, but small: 1.35 times as often.
     expect(pickMoments([{ act: 'page:/blog', did: 500, didBack: 115 }], 1000, 200)).toEqual([]);
+    // Too few people did it.
     expect(pickMoments([{ act: 'page:/x', did: 20, didBack: 20 }], 1000, 200)).toEqual([]);
+    // Everybody did it: nobody left to compare with.
     expect(pickMoments([{ act: 'page:/', did: 990, didBack: 200 }], 1000, 200)).toEqual([]);
   });
 

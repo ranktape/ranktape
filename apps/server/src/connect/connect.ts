@@ -32,15 +32,29 @@ import { removeDrain } from '../vercel/drain';
 import { OWN, isProved, removeOwn } from './own';
 import { readSupabaseDue } from './supabase';
 
+/**
+ * Other platforms, connected in a few clicks: the customer signs in on the platform's own page, we find the
+ * right property by the site's domain, read the history once, and then read the newest days every day. Each
+ * one is a row in integrations (via: composio), so it's encrypted, listed and removed with everything else.
+ */
 export interface Platform {
   id: string;
+  /** Composio's name for it */
   toolkit: string;
   name: string;
   recommended?: boolean;
+  /**
+   * we read its data. The others show as coming, because a button that connects and then shows nothing would
+   * be a lie.
+   */
   ready: boolean;
   own?: boolean;
 }
 
+/**
+ * Payment companies are not here: they write to us about each sale (revenue/providers.ts), and nine of them
+ * work today.
+ */
 export const PLATFORMS: Platform[] = [
   { id: 'gsc', toolkit: 'google_search_console', name: 'Search Console', recommended: true, ready: true },
   { id: 'ga4', toolkit: 'google_analytics', name: 'Google Analytics', recommended: true, ready: true },
@@ -73,20 +87,40 @@ export interface Connection {
   ready: boolean;
   own: boolean;
   state: ConnectState;
+  /** the property it reads */
   property: string | null;
+  /** the ones to pick from: one of them, or (PostHog's events) some */
   choices: Array<{ id: string; name: string; on?: boolean }>;
   pick: 'one' | 'some';
+  /** only the person who runs this server sees it: no real sign-in has worked with it yet (own.ts) */
   testing: boolean;
   lastReadAt: number | null;
   error: string | null;
+  /** how far the first read has got */
   months: number;
+  /**
+   * what's here so far; visits and rows are null when the visits database couldn't be asked just now (never a
+   * 0 nobody counted)
+   */
   from: string | null;
   to: string | null;
+  /**
+   * visits, clicks, releases, new accounts or events; null when they couldn't be counted just now (shown as
+   * "–")
+   */
   visits: number | null;
   rows: number | null;
+  /**
+   * one plain line about what else it brings, said once on the tile (Vercel: AI reads from its logs, or that
+   * Pro would)
+   */
   note: string | null;
 }
 
+/**
+ * What Vercel's logs add, in one line: sent already, or what Vercel Pro would send. Nothing while it's being
+ * asked.
+ */
 function noteOf(p: Platform, i: Integration | undefined): string | null {
   if (p.id !== 'vercel' || !i?.config.property) return null;
   const drain = i.config.drain as { state?: string } | undefined;
@@ -95,6 +129,10 @@ function noteOf(p: Platform, i: Integration | undefined): string | null {
   return null;
 }
 
+/**
+ * Where each read has got to, in one query per place for the whole screen. A place whose query failed is
+ * missing from `counted`: its numbers are unknown, not 0.
+ */
 async function totals(
   siteId: string,
   withPosthog: boolean,
@@ -144,6 +182,7 @@ async function totals(
       (id) => !RELEASES.includes(id) && (id === 'gsc' ? google : id === 'posthog' ? posthog : outside) !== null,
     ),
   );
+  // Vercel and GitHub bring releases, kept with the others in Postgres.
   const releases = await db
     .all<{
       source: string;
@@ -166,6 +205,7 @@ async function totals(
   return { seen, counted };
 }
 
+/** the platforms whose number is releases */
 const RELEASES = ['vercel', 'github'];
 
 const months = (from: string | null, to: string | null): number => {
@@ -182,10 +222,13 @@ export function stateOf(
   i: Integration | undefined,
   on = p.own ? OWN[p.id]!.on() : composioOn() || byOurGoogle(p),
 ): ConnectState {
+  // Search Console connected another way is connected all the same, Composio or not: a Connect button next to
+  // it would start over.
   const ours =
     i !== undefined &&
     i.config.via !== 'composio' &&
     i.has_secret &&
+    // Analytics came for a pick: it was pressed, and no property names this site (takeAnalytics).
     ((p.id === 'gsc' && Boolean(i.config.property)) || (p.id === 'ga4' && i.config.via === 'google'));
   if (!p.ready || (!on && !ours)) return 'off';
   if (!i) return 'ready';
@@ -202,6 +245,10 @@ export function stateOf(
   return i.config.initialSyncDone ? 'live' : 'reading';
 }
 
+/**
+ * `runsServer`: the person looking runs this server, so they also see the ones no real sign-in has worked
+ * with yet.
+ */
 export async function connections(
   site: Site,
   runsServer = false,
@@ -228,6 +275,7 @@ export async function connections(
         recommended: Boolean(p.recommended),
         ready: p.ready,
         own: Boolean(p.own),
+        // Nobody is shown a button that has never been seen to work.
         state: testing && !runsServer && state === 'ready' ? 'off' : state,
         property: (i?.config.propertyName as string | undefined) ?? property,
         choices,
@@ -252,6 +300,7 @@ export const connectBack = (appUrl: string, domain: string, id: string): string 
 const say = (siteId: string, id: string, extra: Record<string, unknown> = {}) =>
   publish(siteId, 'grow', { type: 'connect', id, ...extra });
 
+/** A read is running for this site and platform. One at a time, however many times someone presses. */
 const reading = new Set<string>();
 
 const chosen = async (site: Site, id: string) => (await integrationFor(site.id, id))?.config.property;
@@ -271,6 +320,7 @@ async function readNow(site: Site, id: string): Promise<void> {
     reading.delete(name);
     say(site.id, id);
   }
+  // Another one was picked in the middle of this read, and had to wait for it.
   const now = await chosen(site, id).catch(orElse(property, '[connect] the property after a read', site.domain));
   if (now && now !== property) await readNow(site, id);
 }
@@ -296,6 +346,7 @@ async function readGa4(site: Site): Promise<void> {
       },
       pause: 300,
     });
+    // Whose clock Google's days follow, said on the chart when it isn't the site's (old.ts).
     await keep({
       backTo: r.backTo,
       initialSyncDone: r.backfillDone,
@@ -310,6 +361,7 @@ async function readGa4(site: Site): Promise<void> {
       await forgetOutside(site.id, 'ga4').catch(
         orElse(undefined, '[connect] days of the property before', site.domain),
       );
+    // Anything that passes, Google's daily limit too: the next round carries on from where this stopped.
     else
       await afterFailure(
         i,
@@ -324,12 +376,14 @@ async function readGa4(site: Site): Promise<void> {
   }
 }
 
+/** Gone when this returns: Home's chart is asked again straight after (old.ts). */
 const forgetOutside = (siteId: string, provider: string) =>
   command(`DELETE FROM ${OUTSIDE} WHERE site_id = {site:String} AND provider = {provider:String}`, {
     site: siteId,
     provider,
   });
 
+/** The customer is back from signing in, or the screen is checking whether they've finished. */
 export async function finishLink(site: Site, p: Platform): Promise<boolean> {
   if (p.own) {
     const i = await integrationFor(site.id, p.id);
@@ -364,6 +418,7 @@ export async function finishLink(site: Site, p: Platform): Promise<boolean> {
   return true;
 }
 
+/** What one yes at Google brought for Analytics. */
 type AnalyticsSaid = 'reading' | 'choose' | 'unticked' | 'none';
 
 export async function takeAnalytics(
@@ -380,6 +435,7 @@ export async function takeAnalytics(
   const named = props.filter((x) => x.host === domain);
   const match = kept ?? (opts.pressed ? matchGa4(site.domain, props) : named.length === 1 ? named[0]! : null);
   if (!match && (!opts.pressed || !props.length)) return 'none';
+  // Composio held it before: its copy of the login goes, or two would be kept.
   const old = before?.config.via === 'composio' ? before.config.accountId : null;
   if (typeof old === 'string')
     await removeAccount(old).catch(orElse(undefined, '[connect] the older Analytics login at Composio', site.domain));
@@ -394,6 +450,7 @@ export async function takeAnalytics(
       propertyName: match?.name ?? null,
       choices: choicesOf(props).slice(0, 100),
       properties: props.map((x) => x.id).slice(0, 100),
+      // The same property as before goes on from where it had read to.
       ...(kept ? {} : { initialSyncDone: false, lastSyncAt: 0, backTo: null }),
     },
   });
@@ -404,6 +461,10 @@ export async function takeAnalytics(
   return match ? 'reading' : 'choose';
 }
 
+/**
+ * Analytics for sites that just got Search Console with the same yes, one after another. Never stops what it
+ * came with.
+ */
 export async function analyticsToo(
   sites: Site[],
   tokens: GoogleTokens,
@@ -414,6 +475,7 @@ export async function analyticsToo(
     const props = await ga4Properties(patient(askWith(tokens.access_token)));
     for (const site of sites) await takeAnalytics(site, tokens, who, { pressed: false, props });
   } catch (e) {
+    // Most often: this Google account has never used Analytics.
     console.error('[connect] Analytics beside Search Console', sites[0]!.domain, (e as Error).message);
   }
 }
@@ -430,6 +492,7 @@ async function save(
   choices: Array<{ id: string; name: string }>,
 ): Promise<void> {
   const i = await saveIntegration(site.id, p.id, {
+    // Nothing secret is kept here: Composio holds the login. This only marks the connection as made.
     secret: 'composio',
     config: {
       via: 'composio',
@@ -478,9 +541,11 @@ export async function readAgain(site: Site, p: Platform): Promise<void> {
   void readNow(site, p.id);
 }
 
+/** Cut the login at Composio, and remove what it brought here. */
 export async function disconnect(site: Site, p: Platform): Promise<void> {
   if (p.own) {
     await OWN[p.id]!.remove(site);
+    // New accounts are a copy of the owner's own table: they go with the connection.
     if (p.id === 'supabase') await forgetOutside(site.id, p.id);
     return say(site.id, p.id);
   }
@@ -494,6 +559,10 @@ export async function disconnect(site: Site, p: Platform): Promise<void> {
   say(site.id, p.id);
 }
 
+/**
+ * A deleted site takes its logins with it, and its Vercel drain stops sending (and costing the owner) at
+ * Vercel.
+ */
 export async function removeSiteConnections(siteId: string): Promise<void> {
   await removeDrain(siteId).catch((e) => console.error('[connect] vercel drain', siteId, (e as Error).message));
   await removeOwn(siteId);
@@ -505,6 +574,7 @@ export async function removeSiteConnections(siteId: string): Promise<void> {
 
 let looping = false;
 
+/** The daily read of everything connected (checked hourly). Search Console has its own loop. */
 export async function readAllDue(now = Date.now()): Promise<number> {
   if (looping) return 0;
   looping = true;
@@ -522,6 +592,7 @@ export async function readAllDue(now = Date.now()): Promise<number> {
         restingAfterNo(i, now)
       )
         return;
+      // A read that was cut short carries on soon. A finished one waits for tomorrow.
       if (i.config.initialSyncDone && now - Number(i.config.lastSyncAt ?? 0) < 20 * 3_600_000) return;
       await readNow(site, 'ga4');
       n++;

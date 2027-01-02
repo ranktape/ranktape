@@ -27,6 +27,7 @@ function allowedOf(f: Facts): Allowed {
     weekdays: new Set([weekdayName(f.day)]),
   };
   a.counts.add(dom(f.day));
+  // The metric's own name and the template's fixed phrases are words, not claims about a segment.
   a.names.push(NAMES[f.metric].name, 'Google update', 'Search Console');
   if (f.kind === 'change') {
     for (const x of [f.value, f.expected, f.low, f.high, f.rare.count, f.rare.of]) a.counts.add(Math.round(x));
@@ -63,8 +64,10 @@ const DOWN = /\b(fell|dropped|declined|missing)\b/i;
 export function verify(sentences: string[], f: Facts): Verdict {
   const problems: string[] = [];
   const a = allowedOf(f);
+  // One kind of apostrophe, so a writer using the other is held to the same phrases.
   let text = sentences.join(' \n ').replace(/'/g, '’');
 
+  // Causal words and confidence first, on the words as written.
   if (CAUSAL.test(text) && f.level !== 'cause')
     problems.push(`says "${text.match(CAUSAL)![0]}", but the evidence hasn't earned a cause`);
   const want = f.level === 'likely' ? PHRASES.think : f.level === 'unsure' ? PHRASES.unsure : PHRASES.sure;
@@ -80,8 +83,11 @@ export function verify(sentences: string[], f: Facts): Verdict {
     if (f.dir === 'up' && DOWN.test(text)) problems.push(`says "${text.match(DOWN)![0]}" about a rise`);
   }
 
+  // Names the facts single out are taken out first (longest first), so their own digits and slashes don't
+  // count.
   for (const name of [...new Set(a.names)].filter(Boolean).sort((x, y) => y.length - x.length))
     text = text.replace(words(name), '$1§');
+  // Then any other segment the split saw must not be named.
   for (const label of f.labels) {
     if (label.length < 2 || a.names.includes(label)) continue;
     if (words(label).test(text)) problems.push(`names "${label}", which the facts don't single out`);
@@ -90,10 +96,12 @@ export function verify(sentences: string[], f: Facts): Verdict {
     problems.push(`names the page "${m[2]}", which isn't in the facts`);
   for (const d of WEEKDAYS)
     if (words(d).test(text) && !a.weekdays.has(d)) problems.push(`says ${d}, but the day was a ${weekdayName(f.day)}`);
+  // Dates: "22 Dec" must be the day's (or the release's) date.
   for (const m of text.matchAll(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g)) {
     const ok = m[0] === dateText(f.day) || (f.kind === 'change' && f.release && m[0] === dateText(f.release.day));
     if (!ok) problems.push(`says ${m[0]}, which isn't the day's date`);
   }
+  // Clock times, then every number left.
   text = text.replace(/\b(\d{2}):00\b/g, (_, h: string) => {
     if (!a.hours.has(Number(h))) problems.push(`says ${h}:00, which isn't in the facts`);
     return '§';

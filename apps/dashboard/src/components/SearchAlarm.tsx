@@ -6,6 +6,13 @@ import { AskAiButton } from './setup';
 import { Button, Drawer } from './ui';
 import { pageName } from '../pages/grow/pageName';
 
+/**
+ * The site's main pages (the ones people visit, and the first ones in its sitemap) that are dropping out of
+ * Google: gone, sent to the home page, or newly hidden. RankTape opens them by itself after every new version
+ * of the site and once a week (grow/guard.ts on the server). One red line on the first screen; pressing it
+ * shows the pages, why it matters and the one change that fixes it.
+ */
+
 interface RiskGroup {
   kind: string;
   title: string;
@@ -24,6 +31,7 @@ interface Risks {
 
 const people = (n: number) => `${compact(n)} ${n === 1 ? 'person' : 'people'}`;
 
+/** The job, written for the owner's AI: every kind of trouble, its fix, and the pages by name. */
 function request(domain: string, r: Risks): string {
   const lines = [`On ${domain}, pages that real visitors open are dropping out of Google. Please fix them:`, ''];
   r.groups.forEach((g, i) => {
@@ -80,6 +88,7 @@ function Group({ g, domain }: { g: RiskGroup; domain: string }) {
   );
 }
 
+/** Two presses, so a slip of the thumb can't quieten a real alarm. */
 function OnPurpose({ n, onYes }: { n: number; onYes: () => void }) {
   const [sure, setSure] = useState(false);
   if (!sure)
@@ -111,6 +120,7 @@ export function SearchAlarm() {
   const q = useData<Risks>(`${base}/grow/risks`, fast ? 4000 : 300_000);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The answer to "Look again" or "on purpose" is shown at once; the next regular read takes over from it.
   const [answer, setAnswer] = useState<Risks | null>(null);
   useEffect(() => setAnswer(null), [q.data]);
   const d = answer ?? q.data;

@@ -6,6 +6,7 @@ import { CopyPrompt } from './shared';
 import { BTN, BTN_SOFT } from './trafficKit';
 import type { TrafficView } from './trafficTypes';
 
+/** A page of Google's numbers without them: it says so once, and hands over the way to get them. */
 export function NoGoogle({ v, canEdit }: { v: TrafficView; canEdit: boolean }) {
   const { me, isAdmin } = useApp();
   const own = useOwnGoogle();

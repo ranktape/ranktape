@@ -3,24 +3,40 @@ import { saysIt, wordsOf, type SearchRow } from './traffic';
 import type { Engine } from './types';
 import { orElse } from './fellback';
 
+/**
+ * The keyword lab: one idea in, every way people really type it out, sorted into groups.
+ *
+ * It asks search boxes, the same way a browser does, what people type around an idea. That gives real phrases
+ * but not monthly numbers. So "how often offered" is exactly what it says, and never passed off as search
+ * volume. Real numbers appear next to a phrase only when they exist: what Google showed you (Search Console),
+ * what your AI's keyword data tool reports, or Google Ads' own numbers bought for you. Each says where it
+ * came from. Nothing is estimated to fill the gap.
+ */
+
 export type LabIntent = 'buy' | 'compare' | 'problem' | 'learn' | 'other';
 
 export interface LabKeyword {
   text: string;
   engines: Engine[];
+  /** how often and how early search boxes offered it, 0-100, compared with the others here. Not search volume. */
   offered: number;
   words: number;
   intent: LabIntent;
   question: boolean;
+  /** your page that already says this, if any */
   page: string | null;
+  // Real numbers, only when we have them:
   position?: number;
   impressions?: number;
   clicks?: number;
   volume?: number;
   difficulty?: number;
   cpc?: number;
+  /** where the monthly number came from, like "Google Ads, via DataForSEO" or "your AI's keyword tool" */
   volumeSource?: string;
+  /** the newest month that number covers, YYYY-MM, when the source says */
   volumeMonth?: string;
+  /** Google Ads' competition for ads on this search (LOW, MEDIUM, HIGH): about ads, not how hard it is to rank */
   adsCompetition?: string;
   serp?: 'open' | 'contested' | 'closed';
 }
@@ -35,7 +51,9 @@ export interface LabResult {
   at: number;
   keywords: LabKeyword[];
   groups: LabGroup[];
+  /** how many questions we asked the search boxes */
   asked: number;
+  /** nothing answered at all, so this is not "no one searches this" */
   failed: boolean;
 }
 
@@ -44,9 +62,13 @@ export interface KeywordMetric {
   volume?: number;
   difficulty?: number;
   cpc?: number;
+  /** Google Ads' competition for ads (LOW, MEDIUM, HIGH) */
   competition?: string;
+  /** where the numbers came from */
   source?: string;
+  /** the newest month the volume covers, YYYY-MM */
   month?: string;
+  /** when they were bought or sent (ms) */
   at?: number;
 }
 
@@ -83,9 +105,17 @@ const AFTER = [
   'price',
   'near me',
 ];
+/**
+ * People who want a thing that does it for them end with these (tools.ts turns what comes back into something
+ * to build).
+ */
 const DOES_IT = ['calculator', 'generator', 'checker', 'converter', 'template'];
 const WEIGHT_PER_SPOT = 0.1;
 
+/**
+ * Everything we ask for one idea: what follows it, each next letter, what goes in front of it, and a thing
+ * that does it.
+ */
 export function labQueries(seed: string): { everywhere: string[]; googleOnly: string[] } {
   const s = seed.trim().toLowerCase();
   const everywhere = [s, ...AFTER.map((a) => `${s} ${a}`), ...BEFORE.slice(0, 3).map((b) => `${b} ${s}`)];
@@ -119,6 +149,7 @@ export async function runKeywordLab(input: {
   let done = 0;
   let answered = 0;
   const want = wordsOf(seed);
+  // suggester queues itself, one at a time.
   await Promise.all(
     jobs.map(async (job) => {
       const list = await suggester(job.query, job.engine).catch(
@@ -132,6 +163,7 @@ export async function runKeywordLab(input: {
         const text = raw.trim().toLowerCase().replace(/\s+/g, ' ');
         if (!text || text.length > 90) return;
         const have = new Set(wordsOf(text));
+        // It has to be about the idea: most of the idea's words have to be there.
         const shared = want.filter((w) => have.has(w)).length;
         if (shared < Math.ceil(want.length * 0.6)) return;
         const hit = found.get(text) ?? { engines: new Set<Engine>(), score: 0 };
@@ -166,6 +198,7 @@ export function buildLab(input: {
   }
   const metric = new Map(metrics.map((m) => [m.keyword.toLowerCase(), m]));
   const serp = new Map(serps.map((s) => [s.query.toLowerCase(), s.verdict]));
+  // Anything Google already shows you for around this idea counts, even if search boxes didn't offer it.
   const want = wordsOf(seed);
   const all = new Map(found);
   for (const q of queries) {
@@ -212,6 +245,8 @@ export function buildLab(input: {
   const groups = new Map<string, number>();
   for (const k of keywords)
     for (const w of wordsOf(k.text)) if (!skip.has(w) && w.length > 1) groups.set(w, (groups.get(w) ?? 0) + 1);
+  // Words are matched without their ending, but a group is named the way people really type it: "windows",
+  // not "window".
   const typed = new Map<string, Map<string, number>>();
   for (const k of keywords) {
     for (const raw of k.text.split(/\s+/)) {
@@ -238,14 +273,21 @@ export function buildLab(input: {
   };
 }
 
+// keywords you chose to follow
+
 export interface TrackedKeyword {
   keyword: string;
   addedAt: number;
+  /** one reading per day per source, newest last */
   history: Array<{ date: string; position: number | null; source: string; page?: string }>;
 }
 
 export const MAX_TRACKED = 200;
 
+/**
+ * Add one reading. Reading twice on one day from one source replaces, so running it again never makes a false
+ * move.
+ */
 export function addReading(t: TrackedKeyword, r: TrackedKeyword['history'][number]): TrackedKeyword {
   const history = t.history.filter((h) => !(h.date === r.date && h.source === r.source));
   history.push(r);
@@ -253,6 +295,7 @@ export function addReading(t: TrackedKeyword, r: TrackedKeyword['history'][numbe
   return { ...t, history: history.slice(-180) };
 }
 
+/** Where a tracked keyword stands, and how far it moved since the first reading from the same source. */
 export function trackedSummary(t: TrackedKeyword): {
   keyword: string;
   position: number | null;

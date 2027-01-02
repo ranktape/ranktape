@@ -6,6 +6,11 @@ import { Face } from './face';
 import { Icon } from './icons';
 import { Flag } from './logos';
 
+/**
+ * One robot, many names (apps/server/src/robots/keepout.ts). The people it pretended to be stand around it
+ * with the faces they had on the live map; then the strings appear, the faces turn grey, and the robot that
+ * held them is there. The picture that is left says it without a word: one robot, all these names.
+ */
 interface Disguise {
   id: string;
   name: string;
@@ -30,6 +35,7 @@ export interface Robot {
 
 const W = 340;
 const H = 168;
+/** Where the faces stand around the robot, in the order the places fill: any number of them looks even. */
 const SPOTS: Array<[number, number]> = [
   [114, 24],
   [226, 144],
@@ -47,6 +53,7 @@ const SPOTS: Array<[number, number]> = [
   [256, 84],
 ];
 
+/** "37 seconds", "19 days": how long it took, in one word people know. */
 export function took(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
   const say = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -106,10 +113,12 @@ function Stage({ robot }: { robot: Robot }) {
   );
 }
 
+/** Opened from the receipt's line about them (Receipt.tsx), and `onBack` leads there again. */
 export function Robots({ robots, onBack }: { robots: Robot[]; onBack: () => void }) {
   const { base, canEdit } = useApp();
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false);
+  // All at once from many countries tells it best, so those come first.
   const all = [...robots].sort((a, b) => Number(b.shape === 'burst') - Number(a.shape === 'burst'));
   const robot = all[Math.min(at, all.length - 1)];
   if (!robot) return null;

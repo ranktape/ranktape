@@ -49,23 +49,35 @@ import { useOnscreen, type Onscreen } from '../onscreen';
 
 const FirstStep = page(() => import('../components/FirstStep'));
 
+/**
+ * The dashboard: one page, read in seconds and without words. The top (components/Hero.tsx) is five numbers
+ * with their signs and one picture. Under it what matters now: what we noticed, the climb on Google, who AI
+ * sends, where people come from, what they look at, who they are, and the Earth. Everything else waits behind
+ * one round key, and stays open for whoever opened it. Every card works the same way: tabs that open at once,
+ * rows over slim bars with a sign, "See all" for the whole list. Pressing a row, a country on the Earth or a
+ * face shows the people behind it at the side, each visit in one sentence (people.tsx); from there one press
+ * narrows the whole page to it.
+ */
 export default function Home() {
   return useApp().pro ? <Everything /> : <Simple />;
 }
 
-const MORE_KEY = 'omh_dash_more';
+const MORE_KEY = 'rt_dash_more';
 
+/** Pro: every card we have. */
 function Everything() {
   const { isShare, canEdit, base, qs, site } = useApp();
   const phone = usePhone();
   const first = useData<OverviewData>(`${base}/overview?${qs}`);
   const dayOne = first.data?.first_visit_at === null;
+  // Until we know which it is, the cards wait: they never flash up and vanish.
   const known = first.data !== null || Boolean(first.error);
   const [more, setMore] = useState(() => localStorage.getItem(MORE_KEY) === '1');
   const key = useRef<HTMLButtonElement>(null);
   const flip = () => {
     localStorage.setItem(MORE_KEY, more ? '0' : '1');
     setMore(!more);
+    // Folding up from far down the page: the key stays where the thumb is.
     if (more) requestAnimationFrame(() => key.current?.scrollIntoView({ block: 'center' }));
   };
   const full = known && !dayOne;
@@ -139,6 +151,10 @@ function Everything() {
     </div>
   );
 
+  /**
+   * A phone: under the numbers stands only what belongs to the one that is pressed, so the page is never
+   * long.
+   */
   const under = (at: HeroTile) => {
     if (!full) return null;
     if (at === 'google') return <ClimbCard key="road" part="road" />;
@@ -217,6 +233,13 @@ function Everything() {
   );
 }
 
+// day one: nobody has come yet
+
+/**
+ * Instead of ten empty cards, what we already know: what Google and ChatGPT see on the site
+ * (components/FirstLook.tsx), the one line that starts the counting, and the one thing to fix first. It all
+ * gives way the second the first visit lands.
+ */
 export function DayOne() {
   const { base, site, canEdit, isOwner } = useApp();
   const { look, now, reload } = useLook(base);
@@ -270,6 +293,7 @@ export function DayOne() {
       {isOwner && <NewDoor />}
     </div>
   );
+  // A phone: three short screens beside each other. The one thing to do is the first.
   if (phone)
     return (
       <Panes
@@ -340,6 +364,8 @@ function FirstVisit() {
 
 const NOTHING_YET = [false, false, false, false];
 
+// setup progress (compact; disappears when done)
+
 const STEPS: Array<{ key: keyof Checklist; label: string; view: View; params?: Record<string, string> }> = [
   { key: 'tracking', label: 'Install the script', view: 'settings', params: { tab: 'install' } },
   { key: 'payments', label: 'Connect payments', view: 'revenue', params: { tab: 'connect' } },
@@ -350,6 +376,7 @@ const STEPS: Array<{ key: keyof Checklist; label: string; view: View; params?: R
 ];
 STEPS.filter((s) => s.key !== 'links');
 
+/** What is left of setting up: how far it is, and the next step with the way there. null: all of it is done. */
 export function nextStep(c: Checklist, basic: boolean): { label: string; ring: ReactNode; go: () => void } | null {
   const steps = STEPS;
   const next = steps.find((s) => !c[s.key]);
@@ -361,6 +388,11 @@ export function nextStep(c: Checklist, basic: boolean): { label: string; ring: R
   };
 }
 
+/**
+ * Tracking that worked and then broke (the tag left the site, or its security header now shuts RankTape out):
+ * said first, in red, with who fixes it. A connected AI already has the job on its list; otherwise one tap
+ * hands it over.
+ */
 export function TrackingAlarm() {
   const { base, site } = useApp();
   const q = useData<SetupStatus>(`${base}/setup`, 60_000);
@@ -385,14 +417,17 @@ export function TrackingAlarm() {
 function SetupStrip() {
   const { base, site } = useApp();
   const steps = STEPS;
-  const key = `omh_setup_hidden_${site.id}`;
+  const key = `rt_setup_hidden_${site.id}`;
   const [hidden, setHidden] = useState(() => localStorage.getItem(key) === '1');
   const list = useData<Checklist>(hidden ? null : `${base}/checklist`);
+  // The first sign-up, the first checkout: their goal has just made itself, and the stop on the way fills.
   useLiveEvent<{ type: string }>(hidden ? null : base, 'setup', (m) => m.type === 'found' && list.reload());
   const c = list.data;
   const done = c ? steps.filter((s) => c[s.key]).length : 0;
+  // Until the first visit, the big card below already says this.
   const stands = c ? done < steps.length && c.tracking : null;
-  const stood = `omh_setup_stood_${site.id}`;
+  // Whether it stood here last time is kept, so its room is there before it is and nothing under it jumps.
+  const stood = `rt_setup_stood_${site.id}`;
   useEffect(() => {
     if (stands !== null) localStorage.setItem(stood, stands ? '1' : '0');
   }, [stood, stands]);
@@ -439,7 +474,10 @@ function SetupStrip() {
   );
 }
 
+// 2. What's happening
+
 export function SubjectIcon({ subject, size = 34 }: { subject?: Insight['subject']; size?: number }) {
+  // Never an empty place: a finding about the whole site, or about one page, has a picture too.
   const inner = !subject ? (
     <Icon name="bolt" size={17} />
   ) : subject.dim === 'page' ? (
@@ -455,6 +493,7 @@ export function SubjectIcon({ subject, size = 34 }: { subject?: Insight['subject
 }
 
 export function pickTiles(items: Insight[]): Insight[] {
+  // Problems first (biggest money at stake), but always celebrate one win if there is one.
   const problems = items.filter((i) => i.kind !== 'win');
   const wins = items.filter((i) => i.kind === 'win');
   const out = [...problems.slice(0, wins.length ? 3 : 4), ...wins.slice(0, 1)];
@@ -462,6 +501,10 @@ export function pickTiles(items: Insight[]): Insight[] {
   return out;
 }
 
+/**
+ * What we noticed, four at a time: whose, what, and the number that proves it. Pressed, one says why and what
+ * to do.
+ */
 function Story() {
   const { base, qs, site } = useApp();
   const insights = useData<Insight[]>(`${base}/insights?${qs}`);
@@ -513,6 +556,7 @@ function Story() {
   );
 }
 
+/** Red: something to fix. Green: going well. Blue: an idea. The sign on its picture says it too. */
 const KIND = { warning: ['!', 'Fix'], win: ['✓', 'Going well'], opportunity: ['+', 'Idea'] } as const;
 
 function Found({ it, onOpen }: { it: Insight; onOpen: () => void }) {
@@ -612,6 +656,8 @@ export function InsightDrawer({
   );
 }
 
+// 3. Cards
+
 function useLinkLabels(enabled: boolean) {
   const { base } = useApp();
   const links = useData<Array<{ id: string; label: string }>>(enabled ? `${base}/links?period=90d` : null);
@@ -620,6 +666,7 @@ function useLinkLabels(enabled: boolean) {
 
 function useRows(dim: string | null, near?: Onscreen) {
   const { base, route } = useApp();
+  // Every country fits in 250, and the Earth beside it asks exactly that: one trip for both.
   const q = dim ? statsQuery(route, { dim, limit: dim === 'country' ? '250' : '100', compare: '1' }) : null;
   const data = useData<Row[]>(q ? `${base}/breakdown?${q}` : null, undefined, near);
   const linkLabels = useLinkLabels(dim === 'link_id');
@@ -653,6 +700,10 @@ function useRows(dim: string | null, near?: Onscreen) {
   return { rows, loading: data.loading, ready: data.data !== null };
 }
 
+/**
+ * Press a row (a source, a page, a country…): the people behind it open at the side. A share link can't see
+ * people, so there it narrows the whole dashboard to that row instead.
+ */
 function useFocus() {
   const { route, isShare } = useApp();
   return (dim: string, value: string) =>
@@ -662,11 +713,17 @@ function useFocus() {
 interface CardTab {
   key: string;
   label: string;
+  /** a ranked list of this dimension… */
   dim?: string;
+  /** …or a picture of its own (kept alive once opened, so the Earth doesn't start over) */
   render?: () => ReactNode;
   empty?: ReactNode;
 }
 
+/**
+ * Every card on the page works the same way: a few tabs, each ready the moment it's pressed, rows over soft
+ * bars (press one to see only that), and "See all" for the whole list with more numbers.
+ */
 function ListCard({ tabs, i, wide = false, right }: { tabs: CardTab[]; i: number; wide?: boolean; right?: ReactNode }) {
   const { site, isShare, canEdit } = useApp();
   const focus = useFocus();
@@ -675,6 +732,8 @@ function ListCard({ tabs, i, wide = false, right }: { tabs: CardTab[]; i: number
   const [opened, setOpened] = useState(() => new Set([tabs[0]!.key]));
   const [sort, setSort] = useState<SortBy>('visitors');
   const [all, setAll] = useState(false);
+  // A tab nobody has looked at costs nothing. Its list starts loading when the pointer or a finger reaches
+  // the tabs, a moment before the press, so switching still doesn't wait.
   const [aiming, setAiming] = useState(false);
   const dims = tabs.flatMap((t) => (t.dim ? [t.dim] : []));
   const wanted = (dim: string | undefined) => {
@@ -688,6 +747,8 @@ function ListCard({ tabs, i, wide = false, right }: { tabs: CardTab[]; i: number
   const list = t.dim ? [l0, l1, l2][dims.indexOf(t.dim)] : undefined;
   const limit = 6;
   const hasMoney = (list?.rows ?? []).some((r) => (r.revenue ?? 0) > 0);
+  // A row with money but no visits in these dates (a payment we couldn't tie to a visit, or one whose visit
+  // came earlier) opens those payments: the people behind it would be an empty list.
   const press = (v: string) => {
     const r = list?.rows.find((x) => x.key === v);
     if (!isShare && canEdit && r && !r.visitors && r.revenue && PAYMENT_DIMS.has(t.dim!)) openPayments(t.dim, v);
@@ -751,6 +812,7 @@ function ListCard({ tabs, i, wide = false, right }: { tabs: CardTab[]; i: number
               currency={site.currency}
               onSelect={(v) => {
                 press(v);
+                // A share link narrows the page instead of opening people: nothing to come back to.
                 if (isShare) setAll(false);
               }}
             />
@@ -760,9 +822,16 @@ function ListCard({ tabs, i, wide = false, right }: { tabs: CardTab[]; i: number
   );
 }
 
+// people: the last few visitors, each visit in one sentence
+
+/**
+ * Who came and what they did, and who paid and where from: press one to see their whole story right here.
+ * `only`: one of the two, alone.
+ */
 function PeopleCard({ only }: { only?: 'people' | 'paid' }) {
   const { base, route, site, qs, canEdit } = useApp();
   const [tab, setTab] = useState<'people' | 'paid'>(only ?? 'people');
+  // Only when there was money in these dates, and only for the team's members (single payments are theirs).
   const money_ = useData<OverviewData>(canEdit ? `${base}/overview?${qs}` : null).data?.current.revenue;
   const paidToo = canEdit && Boolean(money_) && only !== 'people';
   const showing = only ?? (paidToo ? tab : 'people');
@@ -834,6 +903,12 @@ function PeopleCard({ only }: { only?: 'people' | 'paid' }) {
   );
 }
 
+// AI companies: who reads the site, and how often
+
+/**
+ * Which AI companies read the site, most first. The people AI sends are above, in the platforms
+ * (components/standing.tsx).
+ */
 function AiReadersCard({ wide = false }: { wide?: boolean }) {
   const { base, qs } = useApp();
   const near = useOnscreen<HTMLElement>('readers');
@@ -879,10 +954,14 @@ function AiReadersCard({ wide = false }: { wide?: boolean }) {
   );
 }
 
+// devices: phone or computer as one strip; then the systems and browsers, by their logos
+
 function DevicesCard({ wide }: { wide: boolean }) {
   return (
     <ListCard
       i={5}
+      // Forecast and the AI readers pair up above, so devices take a row; without the forecast they stand
+      // beside the readers.
       wide={wide}
       tabs={[
         { key: 'device', label: 'Devices', render: () => <DeviceTab /> },
@@ -896,6 +975,7 @@ function DevicesCard({ wide }: { wide: boolean }) {
 function DeviceTab() {
   const focus = useFocus();
   const dev = useRows('device');
+  // Shares of visitors: money with no visit behind it has no device, and would only read "0% Unknown".
   const rows = dev.rows.filter((r) => r.visitors > 0);
   if (!dev.ready) return <Loading />;
   if (!rows.length) return <Calm text="No visits in these dates." />;
@@ -908,6 +988,7 @@ function DeviceTab() {
 
 const DEVICE_SHADES = ['var(--q7)', 'var(--q5)', 'var(--q3)', 'var(--q2)'];
 
+/** Phones, computers and tablets: one strip for how many, and under it what each is worth to you. */
 function DeviceSplit({ rows, onSelect }: { rows: RankRow[]; onSelect: (key: string) => void }) {
   const total = rows.reduce((n, r) => n + r.visitors, 0) || 1;
   const top = rows.slice(0, 4);
@@ -921,7 +1002,7 @@ function DeviceSplit({ rows, onSelect }: { rows: RankRow[]; onSelect: (key: stri
             type="button"
             title={`${r.key}: ${Math.round((r.visitors / total) * 100)}%`}
             onClick={() => onSelect(r.key)}
-            className="omh-part h-full min-w-[6px] rounded-[4px] hover:opacity-85"
+            className="rt-part h-full min-w-[6px] rounded-[4px] hover:opacity-85"
             style={{ flexGrow: r.visitors, flexBasis: 0, background: DEVICE_SHADES[i] }}
           />
         ))}
@@ -962,6 +1043,8 @@ function DeviceSplit({ rows, onSelect }: { rows: RankRow[]; onSelect: (key: stri
     </div>
   );
 }
+
+// 4. Goals and events
 
 interface GoalStat {
   id: string;
@@ -1048,6 +1131,7 @@ interface GoalIdea {
   kind?: 'event' | 'page';
 }
 
+/** No goal yet: the question a goal answers, and what people already do here that could be one. */
 function FirstGoal({ ideas }: { ideas: GoalIdea[] }) {
   const seen = ideas.filter((s) => !/^(pageview|Outbound)/i.test(s.name)).slice(0, 2);
   const go = () => navigate({ view: 'goals' });
@@ -1086,6 +1170,8 @@ function Loading() {
   );
 }
 
+// 5. Money
+
 interface RevenueData {
   currency: string;
   net: number;
@@ -1105,6 +1191,8 @@ interface RevenueData {
   }>;
   connected: Array<{ provider: string }>;
 }
+
+// 6. Friction (behavior)
 
 interface BehaviorData {
   scores: {
@@ -1135,6 +1223,8 @@ function Calm({ text }: { text: string }) {
   return <div className="grid flex-1 place-items-center text-sm text-muted">{text}</div>;
 }
 
+// 8. Google Search and the site check
+
 interface GscSummary {
   connected: boolean;
   available: boolean;
@@ -1163,8 +1253,17 @@ interface AuditSummary {
   issues: Array<{ type: string; severity: 'error' | 'warning' | 'notice'; title: string; count: number }>;
 }
 
+// 5. Everything else, one press away
+
+/**
+ * One row instead of four more cards: what sells, how many got stuck, Google and the errors on your pages,
+ * each one big number. Pressing one opens its own page, where the whole story is. What has no number yet is
+ * not here: the page has asked for it further up, and once is enough.
+ */
 function Shortcuts() {
   const { site, base, qs } = useApp();
+  // The last row of the page: four reports (behaviour alone is many questions), asked only when it comes
+  // near.
   const near = useOnscreen<HTMLDivElement>();
   const rev = useData<RevenueData>(`${base}/revenue?${qs}`, undefined, near.where);
   const beh = useData<BehaviorData>(`${base}/behavior?${qs}`, undefined, near.where);
@@ -1231,8 +1330,10 @@ function Shortcuts() {
         ]
       : []),
   ];
+  // One alone would be a wide box with little in it.
   if (asked && tiles.length < 2) return <div ref={near.ref} className="hidden" />;
   return (
+    // Up to four across, and two on a phone: an odd one out takes the whole row, so no gap is left beside it.
     <div
       ref={near.ref}
       className={`grid min-h-[136px] grid-cols-2 gap-4 lg:col-span-2 max-xl:[&>*:last-child:nth-child(odd)]:col-span-2 ${tiles.length > 3 ? 'xl:grid-cols-4' : tiles.length === 3 ? 'xl:grid-cols-3' : ''}`}

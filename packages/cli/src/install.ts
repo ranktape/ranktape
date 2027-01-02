@@ -2,9 +2,15 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tell } from '@ranktape/engine';
 
+/**
+ * Puts the tracking tag into a project's code. Reads the project, finds the one place every page shares, and
+ * changes as little as possible. It never touches generated folders, and running it twice changes nothing.
+ */
+
 export interface TagInfo {
   src: string;
   site: string;
+  /** the address visits are sent to, when it isn't the same place the script came from */
   api?: string;
   attribution?: boolean;
 }
@@ -17,21 +23,35 @@ export interface Change {
 }
 
 export interface InstallPlan {
+  /** what the project is built with, in words */
   framework: string;
+  /** the folder we worked in, relative to where the command ran */
   dir: string;
   changes: Change[];
+  /** already installed, nothing to do */
   already: string[];
+  /** a person or agent has to do this part */
   manual?: string;
   warnings: string[];
+  /** pages left alone on purpose: their security header lets nothing load from the internet */
   left_out?: string[];
+  /**
+   * pages left alone because the site keeps them free of trackers (a QR code page, say), or the owner listed
+   * them
+   */
   kept_clean?: string[];
 }
 
+/**
+ * Any analytics or tag on a page, ours included. A site that tracks most pages left the others clean for a
+ * reason.
+ */
 const TRACKED =
-  /googletagmanager\.com|google-analytics\.com|gtag\(|plausible\.io|simplytics|umami|fathom|posthog|clarity\.ms|hotjar|segment\.(com|io)|mixpanel|\/omh\.js|\/s\.js/i;
+  /googletagmanager\.com|google-analytics\.com|gtag\(|plausible\.io|simplytics|umami|fathom|posthog|clarity\.ms|hotjar|segment\.(com|io)|mixpanel|\/rt\.js|\/s\.js/i;
 const WRITES_PAGES =
   /(writeFile|writeFileSync|Bun\.write|\.write\()[\s\S]{0,4000}\.html\b|\.html\b[\s\S]{0,4000}(writeFile|writeFileSync|Bun\.write|\.write\()/;
 
+/** A script that writes the pages: the next build throws away whatever was added to them by hand. */
 export function pageWriters(dir: string): string[] {
   return walk(dir, (n) => /\.(m?[jt]s|cjs|py|rb|sh)$/.test(n) && !/\.(test|spec|min)\./.test(n), 400, 3)
     .filter((f) => !/(^|[\\/])(dist|build|out|coverage|vendor|tests?|__tests__)[\\/]/.test(relative(dir, f)))
@@ -41,7 +61,7 @@ export function pageWriters(dir: string): string[] {
         text.length < 400_000 &&
         WRITES_PAGES.test(text) &&
         /<\/head\s*>|<head\b/i.test(text) &&
-        !/omh\.js|data-site=/.test(text)
+        !/rt\.js|data-site=/.test(text)
       );
     })
     .map((f) => relative(dir, f));
@@ -144,6 +164,7 @@ export function readDeps(dir: string): Record<string, string> | null {
 const has = (deps: Record<string, string> | null, re: RegExp) =>
   Boolean(deps && Object.keys(deps).some((k) => re.test(k)));
 
+/** The first of these that exists. */
 function first(dir: string, names: string[]): string | null {
   for (const n of names) {
     const p = join(dir, n);
@@ -152,8 +173,11 @@ function first(dir: string, names: string[]): string | null {
   return null;
 }
 
-const OUR_SRC = /(["'`])[^"'`\s]*\/(?:tape|js\/omh)\.js\1/;
+// changing one file
 
+const OUR_SRC = /(["'`])[^"'`\s]*\/(?:tape|js\/rt)\.js\1/;
+
+/** The tag is here already. If it points at an old address (like localhost), update it. */
 function updateExisting(text: string, t: TagInfo): string | null {
   if (!OUR_SRC.test(text)) return null;
   let next = text.replace(OUR_SRC, `"${t.src}"`);
@@ -165,6 +189,7 @@ function indentOf(line: string): string {
   return line.match(/^\s*/)?.[0] ?? '';
 }
 
+/** Right before </head>, at the same depth as what's above it. */
 export function beforeHeadEnd(text: string, tag: string): string | null {
   const at = text.search(/<\/head\s*>/i);
   if (at < 0) return null;
@@ -177,6 +202,7 @@ export function beforeHeadEnd(text: string, tag: string): string | null {
   return `${text.slice(0, lineStart)}${indent}${tag}\n${text.slice(lineStart)}`;
 }
 
+/** Inside a <head> in JSX (a layout), or a new one right after <html>. */
 export function intoJsxHead(text: string, tag: string): string | null {
   const open = text.match(/^([ \t]*)<(head|Head)(\s[^>]*)?>[ \t]*$/m);
   if (open && open.index !== undefined) {
@@ -197,6 +223,13 @@ export function intoJsxHead(text: string, tag: string): string | null {
   return null;
 }
 
+// security headers
+
+/**
+ * A policy that lets the page load and send nothing beyond itself: default-src 'none', with no address for
+ * scripts or for sending data. Pages like that (an app's built-in panel, a printable view) are sealed on
+ * purpose, so they get no tag and their policy stays as it is.
+ */
 export function sealedPolicy(policy: string): boolean {
   const parts = policy
     .split(';')
@@ -213,6 +246,7 @@ export function sealedPolicy(policy: string): boolean {
   return !reaches(values('connect-src')) && !reaches(values('script-src')) && !reaches(values('script-src-elem'));
 }
 
+/** A page's own policy, from <meta http-equiv="Content-Security-Policy" content="…"> in either order. */
 function metaPolicy(html: string): string | undefined {
   return (
     html.match(/<meta[^>]+http-equiv=["']Content-Security-Policy["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
@@ -246,6 +280,10 @@ function sealedRoutes(root: string): RegExp[] {
   }
 }
 
+/**
+ * Lets one more address through a Content-Security-Policy, for scripts and for sending data. Returns the same
+ * text if nothing is needed.
+ */
 export function allowInPolicy(policy: string, origin: string): string {
   if (sealedPolicy(policy)) return policy;
   const parts = policy
@@ -271,7 +309,9 @@ export function allowInPolicy(policy: string, origin: string): string {
   return next === parts.join('; ') ? policy : `${next}${had ? ';' : ''}`;
 }
 
+/** Finds the policies in one file's text and lets the address through. */
 export function patchPolicies(text: string, origin: string): string {
+  // "default-src 'self'; script-src …" inside quotes
   let next = text.replace(
     /"((?:[^"\\\n]|\\.)*\b(?:script-src|default-src)\b(?:[^"\\\n]|\\.)*)"/g,
     (whole, policy: string) => `"${allowInPolicy(policy, origin)}"`,
@@ -280,6 +320,7 @@ export function patchPolicies(text: string, origin: string): string {
     /`([^`\n]*\b(?:script-src|default-src)\b[^`\n]*)`/g,
     (whole, policy: string) => `\`${allowInPolicy(policy, origin)}\``,
   );
+  // Content-Security-Policy: … on its own line (_headers, nginx-style)
   next = next.replace(
     /^(\s*Content-Security-Policy:[ \t]*)([^\n"'`]*(?:'[^'\n]*'[^\n"'`]*)*)$/gim,
     (whole, head: string, policy: string) =>
@@ -333,15 +374,19 @@ function planPolicies(
       warnings.push(`${rel} uses 'strict-dynamic', so the tag also needs your nonce.`);
     seen.add(rel);
   }
+  // A policy written into the page itself travels with the tag's own change.
   for (const c of already) {
     if (/http-equiv=["']Content-Security-Policy/i.test(c.after)) c.after = patchPolicies(c.after, origin);
   }
   return { changes, warnings };
 }
 
+// working out where it goes
+
 interface Found {
   framework: string;
   dir: string;
+  /** more than one folder could be the website, so nothing should be changed until someone says which */
   several?: string[];
 }
 
@@ -363,6 +408,7 @@ function detectIn(dir: string): string | null {
   return null;
 }
 
+/** Files that say "this folder gets deployed as a website". */
 const HOSTING = [
   'vercel.json',
   'netlify.toml',
@@ -375,6 +421,7 @@ const HOSTING = [
   '.htaccess',
 ];
 const SITE_NAME = /(^|[-_.])(web|www|site|website|landing|marketing|frontend|homepage|public)($|[-_.])/i;
+/** Never the website, whatever is in them: someone else's pages, samples, and a project's own tools. */
 const NOT_THE_SITE =
   /^(design-refs?|designs?|references?|refs?|examples?|samples?|demos?|tests?|__tests__|e2e|spec|specs|fixtures?|mocks?|vendor|third[-_]?party|scripts?|tools?|docs?|storybook|backups?|old|archive|tmp|temp|packaging|snapshots?|coverage)$/i;
 
@@ -386,6 +433,7 @@ interface Candidate {
 
 const TEMPLATE = /\.(html?|njk|liquid|hbs|handlebars|ejs|erb|twig|php|astro|mustache)$/i;
 
+/** How much a folder looks like the website, from what's actually in it. Zero means it can't be one. */
 function judge(dir: string): Candidate {
   const framework = detectIn(dir);
   const index = read(join(dir, 'index.html'));
@@ -399,6 +447,10 @@ function judge(dir: string): Candidate {
   return { dir, framework, score };
 }
 
+/**
+ * This folder, or the website inside a bigger project (apps/web, frontend, site…). Picking wrong would put a
+ * tracking tag in pages that aren't the website, so when nothing clearly wins we don't guess.
+ */
 export function findProject(cwd: string): Found {
   const here = detectIn(cwd);
   if (here) return { framework: here, dir: cwd };
@@ -422,6 +474,7 @@ export function findProject(cwd: string): Found {
   }
 
   const inside = folders.map(judge).filter((c) => c.score > 0);
+  // A page right here beats a plain subfolder like about/, but not one that's clearly the deployed website.
   const root = judge(cwd);
   if (root.score > 0) root.score += 1;
   const all = root.score > 0 ? [root, ...inside] : inside;
@@ -431,6 +484,8 @@ export function findProject(cwd: string): Found {
   if (winners.length > 1)
     return { framework: 'HTML', dir: cwd, several: winners.map((c) => relative(cwd, c.dir) || '.') };
 
+  // No index page anywhere. Loose pages in this folder are fine; pages scattered through subfolders are a
+  // guess.
   const pages = walk(cwd, (n) => TEMPLATE.test(n)).filter(
     (f) => !blocked(f, cwd) && /<\/head\s*>/i.test(read(f) ?? ''),
   );
@@ -443,6 +498,7 @@ export function findProject(cwd: string): Found {
   return { framework: 'HTML', dir: cwd };
 }
 
+/** Is this file inside a folder that's never the website? */
 function blocked(file: string, base: string): boolean {
   return relative(base, file)
     .split('/')
@@ -468,6 +524,7 @@ function planOne(
   return after === null ? { failed: true } : { change: { file: rel, what: 'Added the tag', before, after } };
 }
 
+/** Which files to change, without changing anything. */
 export function planInstall(
   cwd: string,
   t: TagInfo,
@@ -589,6 +646,7 @@ export function planInstall(
       plan.manual = `Install the RankTape WordPress plugin, or paste this into any "header scripts" plugin:\n${tag}`;
       break;
     default: {
+      // Plain files, or a template-based generator: every file with its own </head>.
       const pagesFound = walk(dir, (n) => TEMPLATE.test(n)).filter(
         (f) => !blocked(f, dir) && /<\/head\s*>/i.test(read(f) ?? ''),
       );

@@ -5,15 +5,22 @@ import { cacheAccessToken } from '../gsc/gsc';
 import { WAITS } from '../gsc/patience';
 import { chooseProperty, PLATFORMS, readAllDue } from './connect';
 
+/**
+ * The same promise as gsc/hiccup.test.ts, for Google Analytics: what passes never ends a connection, and no
+ * day is skipped.
+ */
 const HOUR = 3_600_000;
 const real = globalThis.fetch;
+// Asked again just as often, without the wait.
 const waits = [...WAITS];
 beforeAll(() => void WAITS.fill(0));
 afterAll(() => void WAITS.splice(0, WAITS.length, ...waits));
+// A round reads every website there is: the ones other test files left are not part of this.
 beforeAll(async () => void (await db.run("DELETE FROM integrations WHERE provider = 'ga4'")));
 afterEach(() => void (globalThis.fetch = real));
 
 const empty = () => Response.json({ reports: [] });
+/** Google Analytics' answers for one property, and the days it was asked for. */
 function analytics(id: string, answer: (from: string, n: number) => Response | Promise<Response>) {
   const asked: Array<{ from: string; to: string }> = [];
   const before = globalThis.fetch;
@@ -82,6 +89,7 @@ describe('Google Analytics keeps its connection through a bad moment', () => {
     await readAllDue();
     expect(asked[0]!.from <= dayOf(Date.now() - 51 * 24 * HOUR)).toBe(true);
     expect(asked.at(-1)!.to).toBe(dayOf(Date.now()));
+    // No day falls between two questions.
     for (let i = 1; i < asked.length; i++)
       expect(Date.parse(asked[i]!.from) - Date.parse(asked[i - 1]!.to)).toBe(24 * HOUR);
   });
@@ -97,6 +105,7 @@ describe('Google Analytics keeps its connection through a bad moment', () => {
     full = false;
     asked.length = 0;
     await readAllDue();
+    // The newest days, then the months before this one: this month was already read.
     expect(asked.slice(1).some((a) => a.from === `${month}-01`)).toBe(false);
     expect((await now(site)).config.initialSyncDone).toBe(true);
   }, 40_000);
@@ -117,6 +126,8 @@ describe('Google Analytics keeps its connection through a bad moment', () => {
     const next = analytics('906', empty);
     const reading = readAllDue();
     while (old.length < 2) await Bun.sleep(5);
+    // The rows of the old one can't be removed here (no ClickHouse behind these tests), so only the choice is
+    // made.
     await chooseProperty(site, PLATFORMS.find((p) => p.id === 'ga4')!, '906').catch(() =>
       saveIntegration(site.id, 'ga4', {
         config: { property: '906', initialSyncDone: false, lastSyncAt: 0, backTo: null },

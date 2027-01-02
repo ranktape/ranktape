@@ -8,6 +8,12 @@ import { SiteIcon } from '../../components/logos';
 import { Spark } from '../../components/spark';
 import { Button, Delta, LiveDot, Spinner, useCopy } from '../../components/ui';
 
+/**
+ * Many websites on one page, for whoever looks after them: the ones that need somebody come first, each with
+ * the one line that says why, and that line opens the place where it is dealt with. The rest are below,
+ * busiest first.
+ */
+
 const WHERE: Record<NeedKind, { view: View; tab?: string }> = {
   quiet: { view: 'settings', tab: 'install' },
   no_tag: { view: 'settings', tab: 'install' },
@@ -27,6 +33,7 @@ const open = (site: Site, to: { view: View; tab?: string } = { view: 'overview' 
     filters: {},
   });
 
+/** Why a site is up here. Pressing it goes to where it is dealt with. */
 export function NeedLine({ site, need, more, reportId }: { site: Site; need: Need; more: number; reportId?: string }) {
   const client = FROM_CLIENT.includes(need.kind);
   return (
@@ -192,8 +199,10 @@ export function Board({
         .filter((s) => !needs(s).length)
         .sort((a, b) => Number(a.paused ?? false) - Number(b.paused ?? false) || busiest(a, b)),
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sites, byId, q]);
   const can = (s: Site) => !isDemo && s.role !== 'viewer';
+  // A month with nothing in it makes an empty page, so those are not offered.
   const due = sites.filter((s) => {
     const g = byId.get(s.id);
     return g && can(s) && !g.month_made && (g.google || g.visitors_before + g.visitors > 0);
@@ -202,6 +211,7 @@ export function Board({
   const make = async (list: Site[]) => {
     if (making) return;
     const bad: string[] = [];
+    // One after another: each reads a whole month, and the others on the server should not feel it.
     for (const [i, s] of list.entries()) {
       setMaking({ at: s.id, done: i, of: list.length });
       await send('POST', `/api/sites/${s.id}/client-reports`, { period: byId.get(s.id)!.month }).catch((e) =>
@@ -252,7 +262,7 @@ export function Board({
               type="search"
               aria-label="Find a website"
               placeholder="Find"
-              className="omh-field h-11 min-w-0 flex-1 bg-surface px-4 text-[16px] sm:w-[150px] sm:flex-none"
+              className="rt-field h-11 min-w-0 flex-1 bg-surface px-4 text-[16px] sm:w-[150px] sm:flex-none"
             />
           )}
           {month && (due.length > 1 || making) && (

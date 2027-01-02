@@ -53,7 +53,7 @@ self.addEventListener('notificationclick', (e) => {
         if (!('focus' in c)) continue;
         try {
           // A dashboard that is already open goes there itself, without loading again.
-          c.postMessage({ omhOpen: url });
+          c.postMessage({ rtOpen: url });
           await c.focus();
           return;
         } catch (_) {

@@ -6,6 +6,7 @@ export interface Note {
   site_id: string;
   ts: number;
   text: string;
+  /** note (by a person) · link (a tracked link was created) · auto (detected by RankTape) */
   kind: 'note' | 'link' | 'auto';
   ref: string | null;
   created_by: string | null;

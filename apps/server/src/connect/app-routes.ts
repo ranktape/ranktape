@@ -4,7 +4,7 @@ import type { AppEnv } from '../auth/middleware';
 import { config } from '../config';
 import { getSite } from '../db/app';
 import { HttpError, readJson } from '../lib/http';
-import { needsOwner } from '../ops/keys-routes';
+import { needsOwner, ownerOnly } from '../ops/keys-routes';
 import { isOwner, setServerKey } from '../ops/keys';
 import { GITHUB_APP, githubManifest, installPage, keepGithubApp, makePage, takeGithub } from './github';
 import { OWN, markProved } from './own';
@@ -12,9 +12,11 @@ import { POSTHOG_APP, POSTHOG_SCOPES, clientPageUrl } from './posthog';
 import { backUrl, signInUrl, startState, swapCode, type Started } from './signin';
 import { SUPABASE_APP } from './supabase';
 
+/** Where the owner lands after signing in somewhere: Grow > Connect, where the tile says what happened. */
 const back = (domain: string, extra: string) =>
   `${config.appUrl}/?site=${encodeURIComponent(domain)}&view=grow&tab=connect&${extra}`;
 
+/** Under /api/auth, so the person who comes back is known by their own sign-in here. */
 export const appAuthRoutes = new Hono<AppEnv>();
 
 appAuthRoutes.get('/:app/back', async (c) => {
@@ -22,6 +24,7 @@ appAuthRoutes.get('/:app/back', async (c) => {
   const own = Object.hasOwn(OWN, id) ? OWN[id]! : undefined;
   if (!own?.app || !own.finish) throw new HttpError(404, 'Not found.');
   const st = await consumeToken<Partial<Started>>('oauth_state', c.req.query('state') || '');
+  // Made by another flow, or for another company, or used before: connects nothing.
   if (!st?.data || st.data.mode !== 'app' || st.data.app !== id)
     return c.redirect(`${config.appUrl}/?view=grow&tab=connect&connect=app-start`);
   const site = getSite(String(st.data.siteId ?? ''));
@@ -31,6 +34,8 @@ appAuthRoutes.get('/:app/back', async (c) => {
   const role = user ? await roleIn(site.team_id, user.id) : null;
   if (!user || !role || ROLE_RANK[role] < ROLE_RANK.admin)
     return c.redirect(back(site.domain, 'connect=app-forbidden'));
+  // GitHub, after the owner picked the repositories: ask who they are again, which GitHub answers by itself
+  // this time.
   if (id === 'github' && c.req.query('setup_action')) return c.redirect(await signInUrl(GITHUB_APP, site.id, user.id));
   const code = c.req.query('code');
   if (!code) return c.redirect(back(site.domain, 'connect=app-cancelled'));
@@ -51,14 +56,20 @@ appAuthRoutes.get('/:app/back', async (c) => {
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
+/**
+ * The person who runs this server makes its GitHub app, in the company's account there: GitHub shows every
+ * line of it, and they press once.
+ */
 appAuthRoutes.get('/github/make', async (c) => {
-  needsOwner(c);
+  await needsOwner(c);
   const p = c.get('principal');
   if (p?.kind !== 'user') throw new HttpError(404, 'Not found.');
   const company = (c.req.query('company') ?? '').trim();
   if (!makePage(company, ''))
     throw new HttpError(400, "Type the company's name on GitHub: letters, numbers and single dashes.");
   const state = await createToken('oauth_state', 30 * 60_000, { data: { mode: 'github-app', userId: p.user.id } });
+  // GitHub takes the description as a form, so a page with one button sends it. The only thing it may post to
+  // is GitHub.
   c.header(
     'Content-Security-Policy',
     "default-src 'none'; style-src 'unsafe-inline'; form-action https://github.com; frame-ancestors 'none'; base-uri 'none'",
@@ -70,7 +81,8 @@ appAuthRoutes.get('/github/make', async (c) => {
 });
 
 appAuthRoutes.get('/github/made', async (c) => {
-  needsOwner(c);
+  // The way back from GitHub. The state was made for this person, and works once.
+  ownerOnly(c);
   const p = c.get('principal');
   const st = await consumeToken<{ mode?: string; userId?: string }>('oauth_state', c.req.query('state') || '');
   if (p?.kind !== 'user' || st?.data?.mode !== 'github-app' || st.data.userId !== p.user.id)
@@ -86,9 +98,10 @@ appAuthRoutes.get('/github/made', async (c) => {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Our app at Supabase: its two values, pasted once by the person who runs this server. Never shown again. */
 export const appOwnerRoutes = new Hono<AppEnv>();
-appOwnerRoutes.get('/apps', (c) => {
-  needsOwner(c);
+appOwnerRoutes.get('/apps', async (c) => {
+  await needsOwner(c);
   return c.json({
     github: GITHUB_APP.client() !== null,
     supabase: SUPABASE_APP.client() !== null,
@@ -96,7 +109,7 @@ appOwnerRoutes.get('/apps', (c) => {
   });
 });
 appOwnerRoutes.put('/apps/supabase', async (c) => {
-  needsOwner(c);
+  await needsOwner(c);
   const body = await readJson<{ id?: unknown; secret?: unknown }>(c);
   const id = String(body?.id ?? '').trim();
   const secret = String(body?.secret ?? '').trim();
@@ -111,7 +124,7 @@ appOwnerRoutes.put('/apps/supabase', async (c) => {
 const clientPage = () => ({
   client_id: clientPageUrl(),
   client_name: 'RankTape',
-  client_uri: 'https://ranktape.com',
+  client_uri: config.appUrl,
   logo_uri: `${config.appUrl}/assets/app-512.v2.png`,
   policy_uri: `${config.appUrl}/privacy`,
   tos_uri: `${config.appUrl}/terms`,
@@ -131,6 +144,10 @@ clientPageRoute.get('/ranktape.json', (c) => {
 
 const MAX_BYTES = 1_000_000;
 
+/**
+ * GitHub's messages. Nothing is read before the signature, made with a secret only GitHub and this server
+ * have, is checked.
+ */
 export const githubHookRoutes = new Hono();
 githubHookRoutes.post('/webhook', async (c) => {
   if (Number(c.req.header('content-length') || 0) > MAX_BYTES) return c.json({ error: 'Too large' }, 413);

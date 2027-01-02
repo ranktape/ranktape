@@ -47,6 +47,10 @@ const INLINE = new Set([
 ]);
 const HIDDEN = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head']);
 
+/**
+ * Readable text, with words kept apart. Plain `.text` glues "<div>Mac</div><div>Windows</div>" into
+ * "MacWindows", which breaks every phrase after it. `skip` leaves a part out with everything in it.
+ */
 export function textOf(
   el: HTMLElement,
   skip?: (part: HTMLElement, tag: string) => boolean,
@@ -70,7 +74,12 @@ export function textOf(
     const tag = (n as HTMLElement).rawTagName?.toLowerCase() ?? '';
     if (HIDDEN.has(tag) || skip?.(n as HTMLElement, tag)) return;
     const inline = INLINE.has(tag);
+    // A span styled as its own line: "Download for<span>Mac</span>". Only the end of what is written so far
+    // is looked at: a long article has thousands of links, and reading it all again at each one took five
+    // seconds.
     const parted = inline && /\p{Ll}$/u.test(out.slice(-2)) && /\p{Lu}/u.test(firstChar(n));
+    // The page itself wrote no space here ("Pocket<span>Base</span>"): whoever compares spellings has to
+    // know.
     if (parted && apart && apart.size < 200)
       apart.add(`${/\S{1,40}$/.exec(out.slice(-40))?.[0] ?? ''} ${/^\s*(\S{1,40})/.exec(n.text)?.[1] ?? ''}`);
     if (!inline || parted) out += ' ';
@@ -83,6 +92,7 @@ export function textOf(
 
 const onlyForShow = (part: HTMLElement, tag: string): boolean =>
   NOT_SAID.has(tag) || part.getAttribute('aria-hidden')?.toLowerCase() === 'true';
+/** A heading as the page means it (headline.ts). */
 const headingOf = (h: HTMLElement): string =>
   asMeant(clean(h.getAttribute('aria-label')), textOf(h, onlyForShow), textOf(h));
 
@@ -99,6 +109,11 @@ function flattenLd(node: unknown, out: JsonLdItem[]): void {
   else if (Array.isArray(t)) for (const x of t) if (typeof x === 'string') out.push({ type: x, data: o });
 }
 
+/**
+ * Every tag that passes, in the page's own order. The library's own search copies everything it has found at
+ * each step, so a page of three million letters full of links took it twenty seconds; this walks the page
+ * once.
+ */
 export function every(from: HTMLElement, passes: (el: HTMLElement, tag: string) => boolean): HTMLElement[] {
   const out: HTMLElement[] = [];
   const left: Node[] = [...from.childNodes].reverse();
@@ -113,12 +128,17 @@ export function every(from: HTMLElement, passes: (el: HTMLElement, tag: string) 
 }
 const tags = (from: HTMLElement, ...names: string[]): HTMLElement[] => every(from, (_, tag) => names.includes(tag));
 
+/** Takes these out of the page, a whole parent at a time. */
 function takeOut(gone: HTMLElement[]): void {
   const out = new Set<Node>(gone);
   for (const parent of new Set(gone.map((el) => el.parentNode as HTMLElement | null)))
     if (parent) parent.childNodes = parent.childNodes.filter((c) => !out.has(c));
 }
 
+/**
+ * The element after each of these, its neighbour. Asked one at a time, each question starts from the first
+ * child again.
+ */
 function neighbours(of: HTMLElement[]): Map<HTMLElement, HTMLElement> {
   const next = new Map<HTMLElement, HTMLElement>();
   for (const parent of new Set(of.map((el) => el.parentNode as HTMLElement | null))) {
@@ -133,6 +153,10 @@ function neighbours(of: HTMLElement[]): Map<HTMLElement, HTMLElement> {
 }
 
 type Place = 'nav' | 'footer' | 'main';
+/**
+ * Where on the page a link or a button sits. What was worked out for one link holds for all that share its
+ * box.
+ */
 function placer(): (el: HTMLElement) => Place {
   const known = new Map<HTMLElement, Place>();
   return (el) => {
@@ -146,6 +170,7 @@ function placer(): (el: HTMLElement) => Place {
       }
       way.push(n);
       const tag = n.rawTagName?.toLowerCase();
+      // Many sites wrap their big opening section in <header>. That part isn't navigation.
       if (tag === 'nav' || (tag === 'header' && !n.querySelector('h1'))) {
         place = 'nav';
         break;
@@ -160,6 +185,7 @@ function placer(): (el: HTMLElement) => Place {
   };
 }
 
+/** Mostly links or buttons, like a row of download buttons. */
 function mostlyButtons(el: HTMLElement): boolean {
   const all = textOf(el).length;
   if (!all) return true;
@@ -167,12 +193,14 @@ function mostlyButtons(el: HTMLElement): boolean {
   return inButtons / all > 0.6 || /^(a|button)$/i.test(el.rawTagName);
 }
 
+/** The first real sentence after the main heading, even when the heading sits in its own wrapper. */
 function textAfter(h1: HTMLElement): string {
   let at: HTMLElement | null = h1;
   for (let up = 0; at && up < 3; up++) {
     let n = at.nextElementSibling;
     for (let i = 0; n && i < 5; i++, n = n.nextElementSibling) {
       if (/^(nav|form|ul|ol|img|svg|table)$/i.test(n.rawTagName)) continue;
+      // A wrapper may hold a whole demo. Only its first paragraph is the "line under the heading".
       const para = /^p$/i.test(n.rawTagName) ? n : n.querySelector('p');
       const t = para ? textOf(para) : textOf(n);
       if (t.length >= 20 && (para || !mostlyButtons(n)))
@@ -183,6 +211,7 @@ function textAfter(h1: HTMLElement): string {
   return '';
 }
 
+/** Turn one page's HTML into plain facts. No judgement here: the checks decide what is good or bad. */
 export function parsePage(
   html: string,
   url: string,
@@ -204,6 +233,7 @@ export function parsePage(
   const secure = final.protocol === 'https:';
   const metas = new Map<string, HTMLElement>();
   for (const m of tags(root, 'meta')) {
+    // Some tools write both: <meta name="image" property="og:image">. Each name leads to it.
     for (const name of [m.getAttribute('property'), m.getAttribute('name')])
       if (name && !metas.has(name.toLowerCase())) metas.set(name.toLowerCase(), m);
   }
@@ -274,6 +304,8 @@ export function parsePage(
     }
     if (type === 'application/ld+json') {
       try {
+        // Raw text: a script's content is never entity-decoded, and decoding breaks JSON that quotes things
+        // as &quot;.
         flattenLd(JSON.parse(s.rawText), f.jsonLd);
       } catch {
         f.jsonLdErrors++;
@@ -281,6 +313,7 @@ export function parsePage(
     }
   }
 
+  // Readable text only.
   const body = root.querySelector('body') ?? root;
   takeOut(tags(body, 'script', 'style', 'noscript', 'template', 'svg'));
   const headings: Heading[] = [];
@@ -316,6 +349,7 @@ export function parsePage(
   if (apart.size) f.apart = [...apart];
   f.words = text ? text.split(/\s+/).length : 0;
   f.text = text.slice(0, 30_000);
+  // What placeOf calls the menu or the footer is left out: those are the same on every page.
   if (base.ownWords)
     f.own = textOf(
       body,
@@ -354,6 +388,7 @@ export function parsePage(
   f.imagesNoAlt = imgs.filter((i) => !i.hasAttribute('alt')).length;
   if (secure) f.insecure += imgs.filter((i) => (i.getAttribute('src') || '').startsWith('http://')).length;
 
+  // Buttons near the top: the first ones that appear in the main part of the page.
   const ctas = tags(body, 'a', 'button').filter(
     (el) =>
       (el.rawTagName.toLowerCase() === 'button' || el.getAttribute('href') !== undefined) && placeOf(el) !== 'footer',
@@ -369,10 +404,12 @@ export function parsePage(
     .filter((c) => c.text && c.text.length <= 44);
   const buttons = named.filter((c) => c.looks || CTA_WORDS.test(c.text));
   f.allCtas = buttons.length;
+  // The page's own buttons come first. A nav link only counts if it's clearly an action.
   const inMain = buttons.filter((b) => b.place === 'main' && !NAV_WORDS.test(b.text));
   const inNav = buttons.filter((b) => b.place === 'nav' && !NAV_WORDS.test(b.text));
   f.heroCtas = [...new Set([...inMain, ...inNav].slice(0, 4).map((b) => b.text))];
 
+  // Dates and authors.
   const dates = [
     meta('article:modified_time'),
     meta('article:published_time'),

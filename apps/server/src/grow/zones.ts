@@ -1,5 +1,10 @@
 import { market, type Market } from '@ranktape/shared/src/markets';
 
+/**
+ * Which country a clock hangs in, for the countries our search data covers: the public time zone database
+ * (IANA tz, public domain; zone.tab and its older names, version 2026f-rearguard). A browser may say
+ * "Asia/Calcutta" or "Asia/Kolkata", so every name is here.
+ */
 const ZONES: Record<string, string> = {
   AE: 'Asia/Dubai',
   AL: 'Europe/Tirane',
@@ -101,6 +106,10 @@ const countryOf = new Map(
   Object.entries(ZONES).flatMap(([country, zones]) => zones.split(' ').map((z) => [z, country] as const)),
 );
 
+/**
+ * "Asia/Kolkata" is India. Null when nobody lives by it ("UTC"), or our search data doesn't cover the
+ * country.
+ */
 export function homeOf(timezone: string): Market | null {
   const country = countryOf.get(timezone);
   return country ? market(country) : null;

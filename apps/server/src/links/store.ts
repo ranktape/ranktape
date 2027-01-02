@@ -2,12 +2,14 @@ import { config } from '../config';
 import { db, type Site } from '../db/app';
 import { randomId } from '../lib/crypto';
 
+/** Send some visitors elsewhere: by country or device (e.g. iPhone → App Store). */
 interface LinkRule {
   country?: string[];
   device?: Array<'ios' | 'android' | 'mobile' | 'desktop' | 'tablet'>;
   url: string;
 }
 
+/** A/B split between destinations; we compare them by revenue, not just clicks. */
 interface LinkVariant {
   id: string;
   url: string;
@@ -66,8 +68,10 @@ function parse(r: LinkRow): Link {
   return { ...r, rules: JSON.parse(r.rules), variants: JSON.parse(r.variants), tags: JSON.parse(r.tags) };
 }
 
+// in-memory indexes (redirects must be fast)
 const byCode = new Map<string, Link>();
 const byId = new Map<string, Link>();
+/** site → "source|medium|campaign|content" → link id: matches visits that used the full UTM link */
 const utmIndex = new Map<string, Map<string, string>>();
 
 function utmKey(source: string, medium: string, campaign: string, content: string): string {
@@ -83,6 +87,7 @@ function index(l: Link): void {
   m.set(utmKey(l.utm_source, l.utm_medium, l.utm_campaign, l.utm_content), l.id);
 }
 
+/** Every link into memory (each click looks its code up). Swapped in only once the rows are read. */
 export async function loadLinks(): Promise<void> {
   const rows = await db.all<LinkRow>('SELECT * FROM links ORDER BY created_at');
   byCode.clear();
@@ -109,6 +114,10 @@ export function shortUrl(l: Pick<Link, 'code'>): string {
   return `${config.shortUrl}/${l.code}`;
 }
 
+/**
+ * Which tracked link (if any) started a session: the click id from our redirect is exact; otherwise we match
+ * the UTM tags of links posted in full (e.g. on Reddit, which blocks short links).
+ */
 export function resolveSessionLink(
   siteId: string,
   clickId: string,

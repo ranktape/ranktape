@@ -2,6 +2,11 @@ import { gzipSync } from 'node:zlib';
 import { copyId, copyNo } from './catalogue';
 import { turned } from './archive';
 
+/**
+ * A little library of old copies of the web, for tests: made-up websites, written down exactly the way Common
+ * Crawl writes them (a sorted index in packed blocks, a list naming each block's first line, one packed
+ * record per page), and read back through the same code by the same byte ranges. Every read is counted.
+ */
 export type Web = Record<string, Record<string, string | number>>;
 
 const surt = (url: string): string => {
@@ -48,6 +53,7 @@ export function littleLibrary(web: Web, o: { lines?: number } = {}) {
     reads,
     lists,
     copies: [...lists.keys()].sort().map(copyId),
+    /** answer with this instead, the way the real one does when it has had enough */
     say: (status: number) => void (answer = status),
     fetch: async (url: string, init: RequestInit): Promise<Response> => {
       reads.push(url);
@@ -61,6 +67,7 @@ export function littleLibrary(web: Web, o: { lines?: number } = {}) {
   };
 }
 
+/** A list of blocks as it comes over the line: in pieces that end anywhere. */
 export async function* inPieces(text: string, size = 37): AsyncIterable<Uint8Array> {
   const all = new TextEncoder().encode(text);
   for (let i = 0; i < all.length; i += size) yield all.slice(i, i + size);

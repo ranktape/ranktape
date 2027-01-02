@@ -19,6 +19,11 @@ import {
 } from './away';
 import { OPENED_PAGE } from '../analytics/counted';
 
+/**
+ * "Since you last looked": said once, when someone comes back after an hour or more, about the time they were
+ * away.
+ */
+
 const HOUR = 3_600_000;
 const t0 = Date.UTC(2026, 10, 13, 12, 30);
 const site = { id: 'away-site', timezone: 'Asia/Kolkata' } as Site;
@@ -44,6 +49,7 @@ describe('coming back', () => {
     look = nextLook(look, back);
     expect(look).toEqual({ active_at: back, since_at: t0 + 70 * 60_000, back_at: back });
     expect(windowOf(look, back)).toEqual({ from: t0 + 70 * 60_000, to: back, long: false });
+    // exactly an hour counts
     expect(nextLook({ active_at: t0, since_at: null, back_at: null }, t0 + AWAY_MS).back_at).toBe(t0 + AWAY_MS);
     expect(nextLook({ active_at: t0, since_at: null, back_at: null }, t0 + AWAY_MS - 1).back_at).toBeNull();
   });
@@ -53,12 +59,15 @@ describe('coming back', () => {
     let look = nextLook({ active_at: t0, since_at: null, back_at: null }, back);
     look = nextLook(look, back + 2 * 60_000);
     look = nextLook(look, back + 25 * 60_000);
+    // the window did not move with the reloads
     expect(windowOf(look, back + 25 * 60_000)).toEqual({ from: t0, to: back, long: false });
     expect(windowOf(look, back + SHOWN_MS)).toBeNull();
+    // still working an hour and a half later, never away for an hour: nothing new is said
     look = nextLook(look, back + 55 * 60_000);
     look = nextLook(look, back + 100 * 60_000);
     expect(look.back_at).toBe(back);
     expect(windowOf(look, back + 100 * 60_000)).toBeNull();
+    // away again: a new window, from the last look
     const again = back + 100 * 60_000 + 9 * HOUR;
     look = nextLook(look, again);
     expect(windowOf(look, again)).toEqual({ from: back + 100 * 60_000, to: again, long: false });
@@ -82,6 +91,7 @@ describe('what they are told', () => {
       return [{ a_visitors: '42', a_sales: 1, a_revenue: 29, a_ai: 3 }];
     };
     const a = await awayFor(site, look, t0 + 5 * HOUR + 1000, run);
+    // 12:30 UTC is 18:00 in India, and five hours later it is 23:00 the same day
     expect(a).toEqual({
       since: t0,
       back: t0 + 5 * HOUR,
@@ -94,8 +104,10 @@ describe('what they are told', () => {
       long: false,
     });
     expect(asked[0]).toEqual({ site: 'away-site', from: '2026-11-13 12:30:00.000', to: '2026-11-13 17:30:00.000' });
+    // a window that is over can't change: a reload doesn't count it again
     await awayFor(site, { ...look, active_at: look.active_at + 60_000 }, t0 + 5 * HOUR + 61_000, run);
     expect(asked).toHaveLength(1);
+    // across midnight in India the two days differ
     const late = await awayFor(
       site,
       { active_at: t0 + 8 * HOUR, since_at: t0, back_at: t0 + 8 * HOUR },
@@ -109,6 +121,7 @@ describe('what they are told', () => {
     expect(await awayFor(site, look, t0 + 5 * HOUR, counted(0))).toBeNull();
     expect(await awayFor(site, { active_at: t0, since_at: null, back_at: null }, t0, counted(9))).toBeNull();
     expect(await awayFor(site, look, t0 + 5 * HOUR + SHOWN_MS, counted(9))).toBeNull();
+    // a sale with no visit (a renewal) is still worth saying
     forgetAway();
     expect(await awayFor(site, look, t0 + 5 * HOUR, counted(0, 2, 58))).toMatchObject({
       visitors: 0,
@@ -166,24 +179,28 @@ describe('who has a "last time"', () => {
     const team = await createTeam('Test', user.id);
     const s = await createSite({ domain: `away-${stamp}.example.com`, teamId: team.id });
     const { key } = await createApiKey(team.id, 'My AI', 'read', user.id);
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const ask = async (headers: Record<string, string>, path = `/api/sites/${s.id}/away`) => {
       const res = await app.request(path, { headers });
       return { status: res.status, json: (await res.json().catch(() => undefined)) as unknown };
     };
 
+    // An AI or a computer asking is not the owner looking.
     expect(await ask({ Authorization: `Bearer ${key}` })).toEqual({ status: 200, json: null });
     expect((await ask({})).status).toBe(401);
     expect(await looks(s.id)).toEqual([]);
 
+    // The owner's first look: nothing to say yet, and the look is written down.
     expect(await ask({ Cookie: cookie, Origin: config.appOrigin })).toEqual({ status: 200, json: null });
     const first = await looks(s.id);
     expect(first).toHaveLength(1);
     expect(first[0]).toMatchObject({ user_id: user.id, since_at: null, back_at: null });
 
+    // Looking again a moment later is the same look.
     await ask({ Cookie: cookie, Origin: config.appOrigin });
     expect((await looks(s.id))[0]!.active_at).toBe(first[0]!.active_at);
 
+    // Three hours later (the record is moved back, as if): this look is "coming back".
     const before = Date.now() - 3 * HOUR;
     await db.run('UPDATE site_looks SET active_at = ? WHERE site_id = ?', before, s.id);
     const back = await noteLook(user.id, s.id);

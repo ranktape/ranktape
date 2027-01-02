@@ -39,6 +39,7 @@ const SHOW = 8;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** The quote with each of the names marked, the same way the server found them. */
 function Quote({ text, names }: { text: string; names: string[] }) {
   const words = names
     .map((n) =>
@@ -67,6 +68,7 @@ function Quote({ text, names }: { text: string; names: string[] }) {
   return <>{out}</>;
 }
 
+/** Up to three names, typed by the owner. Empty goes back to the one we read from the site. */
 function NamesForm({ now, onDone }: { now: string[]; onDone: (names: string[] | null) => void }) {
   const { base } = useApp();
   const [value, setValue] = useState(now.join(', '));
@@ -119,6 +121,7 @@ function NamesForm({ now, onDone }: { now: string[]; onDone: (names: string[] | 
   );
 }
 
+/** Each place we look, with a ring while it is being searched and its count once it answers. */
 function Places({ sources }: { sources: SourceState[] }) {
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -188,6 +191,11 @@ function Row({ m, names, onHide, hidden }: { m: Mention; names: string[]; onHide
   );
 }
 
+/**
+ * Who says your name: posts, repositories, answers and pages that say it, each with its exact link and the
+ * sentence. Every one was checked on the server: its own text says the name as a whole word, or it links the
+ * site.
+ */
 export function MentionsCard() {
   const { base, canEdit } = useApp();
   const [live, setLive] = useState(true);
@@ -210,7 +218,7 @@ export function MentionsCard() {
     );
   const places = [
     ...d.sources,
-    ...(d.google.status === 'off' || d.google.status === 'plan'
+    ...(d.google.status === 'off'
       ? []
       : [
           {

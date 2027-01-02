@@ -1,3 +1,7 @@
+/**
+ * What the person reads after coming back from Google's consent screen. The address carries only codes:
+ * anyone can write an address, so a word that came in one is never shown, and an unknown code shows nothing.
+ */
 type Tone = 'good' | 'bad' | 'info';
 
 const CONNECT_RESULT: Record<string, [string, Tone]> = {
@@ -9,6 +13,7 @@ const CONNECT_RESULT: Record<string, [string, Tone]> = {
   forbidden: ['Only admins can connect Search Console.', 'bad'],
 };
 
+/** Why Google said no, from the code the server sends back (server gsc.ts googleWhy). */
 const GOOGLE_WHY: Record<string, string> = {
   slow: 'Google took too long to answer',
   signin: 'Google did not accept the sign-in',
@@ -28,6 +33,10 @@ export function connectMessage(result: string, why?: string): [string, Tone] | n
   return [text, tone];
 }
 
+/**
+ * "Bring my sites from Google" (server gsc/bring.ts): what came, and what didn't fit, from codes and counts
+ * only.
+ */
 const count = (v: string | undefined) => {
   const n = Number.parseInt(v ?? '', 10);
   return Number.isFinite(n) && n > 0 ? Math.min(n, 10_000) : 0;
@@ -53,7 +62,6 @@ export function broughtMessage(p: Record<string, string | undefined>): [string, 
   const added = count(b);
   if (!added && b !== '0') return null;
   const left = [
-    count(p.plan) && `${sites(count(p.plan))} didn't fit your plan`,
     count(p.taken) && `${sites(count(p.taken))} already in another account`,
     count(p.proof) &&
       (count(p.proof) === 1
@@ -62,9 +70,9 @@ export function broughtMessage(p: Record<string, string | undefined>): [string, 
     count(p.other) && `${sites(count(p.other))} couldn't be added`,
   ].filter(Boolean);
   const rest = left.length ? ` ${left.join(', ')}.` : '';
-  const busiest = count(p.plan) ? `, the ${added === 1 ? 'one' : 'ones'} with the most clicks` : '';
   if (!added) return [`Nothing was added from Google.${rest}`, 'bad'];
-  return [`Added ${sites(added)} from Google${busiest}. The last 90 days of searches are coming in.${rest}`, 'good'];
+  return [`Added ${sites(added)} from Google. The last 90 days of searches are coming in.${rest}`, 'good'];
 }
 
-export const BROUGHT_PARAMS = ['brought', 'plan', 'taken', 'proof', 'other', 'why'] as const;
+/** The address words this message reads, taken off once it is shown. */
+export const BROUGHT_PARAMS = ['brought', 'taken', 'proof', 'other', 'why'] as const;

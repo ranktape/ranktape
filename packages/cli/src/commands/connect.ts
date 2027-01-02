@@ -18,6 +18,7 @@ import {
 import { bold, CliError, dim, flag, has, note, say, type Args, tell } from '../ui';
 import { orElse, tell as tellFailure } from '@ranktape/engine';
 
+/** What the owner lets their AI do here, chosen on the approval screen (or in Settings → Install). */
 export interface SetupOptions {
   tag: boolean;
   csp: boolean;
@@ -25,11 +26,14 @@ export interface SetupOptions {
   skipPay: string[];
   sale: boolean;
   deploy: boolean;
+  /** one small file on the site's own server, so reads by ChatGPT, Claude and other AI apps show */
   reads?: boolean;
+  /** the one deploy command the owner saw and allowed */
   deployCommand?: string;
   by?: string;
 }
 
+/** For servers that don't send any: everything except deploying, which the owner decides. */
 export const DEFAULT_OPTIONS: SetupOptions = {
   tag: true,
   csp: true,
@@ -61,8 +65,10 @@ interface Pending extends DeviceStart {
   until: number;
 }
 
+/** Exit code for "the owner hasn't approved yet: run the same command again". */
 export const STILL_WAITING = 3;
 
+/** A person at a screen can click the link. A server or CI can't. */
 export function canOpenBrowser(): boolean {
   if (process.env.CI || process.env.SSH_CONNECTION || process.env.SSH_TTY) return false;
   if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return false;
@@ -83,12 +89,21 @@ export function openBrowser(url: string): void {
     child.on('error', () => {});
     child.unref();
   } catch (e) {
+    // The link is on screen anyway.
     tellFailure('[connect] opening the browser', cmd, e);
   }
 }
 
+/** Shows up on the approval screen, so people can see exactly what they're letting in. */
 export { agentName };
 
+/**
+ * How long to wait for the owner to approve. Someone at a terminal waits as long as the code lasts. An AI's
+ * command has a time limit, and the AI reads what we print only once we stop: when the approval page opened
+ * by itself in the owner's browser (or the AI already gave them the link), 100 s lets them approve while we
+ * wait. When nothing could be opened, the owner can't approve a link they haven't seen, so stop soon and let
+ * the AI hand it over.
+ */
 export function approvalWait(o: { asked?: number; interactive: boolean; opened: boolean; expiresIn: number }): number {
   if (o.asked) return o.asked;
   if (o.interactive) return o.expiresIn;
@@ -124,6 +139,7 @@ export async function signIn(
 ): Promise<SiteLink & { options?: SetupOptions }> {
   const name = agentName();
   let d: Pending | null = readPending(app, domain);
+  // Opened in the owner's browser, or shown already by an earlier run: either way they have the link.
   let opened = Boolean(d);
   if (!d) {
     const start = await patientFetch(`${app}/api/cli/device`, {
@@ -159,6 +175,7 @@ export async function signIn(
   }
   note(dim('  Waiting for you to approve…'));
 
+  // Someone at a terminal can wait as long as the code lasts. An agent's command has a time limit.
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const waitSeconds = approvalWait({
     asked: Number(flag(a, 'wait')) || 0,

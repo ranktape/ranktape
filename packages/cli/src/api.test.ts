@@ -7,6 +7,7 @@ afterEach(() => {
   pause.wait = real.wait;
 });
 
+/** Answers in turn, and remembers how many times it was asked. */
 function answers(...list: Array<() => Response>) {
   const seen = { calls: 0 };
   globalThis.fetch = (async () => list[Math.min(seen.calls++, list.length - 1)]!()) as unknown as typeof fetch;
@@ -23,7 +24,7 @@ describe('when the server is busy', () => {
   test('a checkpoint in front of the server: wait as asked, then try again', async () => {
     const seen = answers(challenge, challenge, ok);
     const waits: number[] = [];
-    const res = await patientFetch('https://omh.example/api/x', {}, async (ms) => void waits.push(ms));
+    const res = await patientFetch('https://rt.example/api/x', {}, async (ms) => void waits.push(ms));
     expect(res.status).toBe(200);
     expect(seen.calls).toBe(3);
     expect(waits).toEqual([30_000, 30_000]);
@@ -32,14 +33,14 @@ describe('when the server is busy', () => {
   test('a restart: try again soon', async () => {
     answers(() => new Response('', { status: 503 }), ok);
     const waits: number[] = [];
-    expect((await patientFetch('https://omh.example/api/x', {}, async (ms) => void waits.push(ms))).status).toBe(200);
+    expect((await patientFetch('https://rt.example/api/x', {}, async (ms) => void waits.push(ms))).status).toBe(200);
     expect(waits).toEqual([5_000]);
   });
 
   test('a real refusal is never sent again', async () => {
     for (const status of [400, 401, 403, 404, 500]) {
       const seen = answers(() => new Response('{"error":"no"}', { status }));
-      expect((await patientFetch('https://omh.example/api/x', {}, async () => {})).status).toBe(status);
+      expect((await patientFetch('https://rt.example/api/x', {}, async () => {})).status).toBe(status);
       expect(seen.calls).toBe(1);
     }
   });
@@ -52,12 +53,12 @@ describe('when the server is busy', () => {
     }) as unknown as typeof fetch;
     const waits: number[] = [];
     expect(
-      (await patientFetch('https://omh.example/api/x', { method: 'GET' }, async (ms) => void waits.push(ms))).status,
+      (await patientFetch('https://rt.example/api/x', { method: 'GET' }, async (ms) => void waits.push(ms))).status,
     ).toBe(200);
     expect(waits).toEqual([2_000]);
 
     calls = 0;
-    const sent = await patientFetch('https://omh.example/api/x', { method: 'POST', body: '{}' }, async () => {}).catch(
+    const sent = await patientFetch('https://rt.example/api/x', { method: 'POST', body: '{}' }, async () => {}).catch(
       (e: unknown) => e,
     );
     expect(sent).toBeInstanceOf(TypeError);
@@ -66,14 +67,14 @@ describe('when the server is busy', () => {
 
   test('a wait too long to sit through goes straight back', async () => {
     const seen = answers(() => new Response('', { status: 429, headers: { 'retry-after': '600' } }));
-    expect((await patientFetch('https://omh.example/api/x', {}, async () => {})).status).toBe(429);
+    expect((await patientFetch('https://rt.example/api/x', {}, async () => {})).status).toBe(429);
     expect(seen.calls).toBe(1);
   });
 
   test('it gives up after about a minute, with words that say what to do', async () => {
     const seen = answers(challenge);
     pause.wait = async () => {};
-    const link = { id: 's1', domain: 'shop.example', token: 't', app: 'https://omh.example' };
+    const link = { id: 's1', domain: 'shop.example', token: 't', app: 'https://rt.example' };
     const err = await call(link, 'GET', '/grow/traffic').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiFailure);
     expect((err as Error).message).toContain('run the same command again');
@@ -88,11 +89,11 @@ describe('when RankTape no longer accepts this computer', () => {
     const { join } = await import('node:path');
     const { tmpdir } = await import('node:os');
     const { allLinks, saveLink } = await import('./project');
-    const home = mkdtempSync(join(tmpdir(), 'omh-refused-'));
+    const home = mkdtempSync(join(tmpdir(), 'rt-refused-'));
     const before = process.env.RANKTAPE_HOME;
     process.env.RANKTAPE_HOME = home;
     try {
-      const link = { id: 'site123', domain: 'gone.example', token: 'omh_old', app: 'https://omh.example' };
+      const link = { id: 'site123', domain: 'gone.example', token: 'rt_old', app: 'https://rt.example' };
       saveLink(link);
       expect(allLinks().map((l) => l.domain)).toEqual(['gone.example']);
       answers(

@@ -22,6 +22,8 @@ import { usePhone } from '../media';
 import { FailContext, useFailures } from '../onscreen';
 import { showThem, type Said } from '../toasts';
 
+// layout
+
 export function Card({
   title,
   subtitle,
@@ -37,6 +39,7 @@ export function Card({
   children: ReactNode;
   className?: string;
   pad?: boolean;
+  /** What this card shows couldn't be had (asked for above the card): the way to ask again. */
   failed?: (() => void) | null;
 }) {
   return (
@@ -55,6 +58,12 @@ export function Card({
   );
 }
 
+/**
+ * A card's insides, guarded: what loads inside it reports here when it can't be had (api.ts), and a part that
+ * fails while drawing is caught here. Either way only this card says "Couldn't load this", and the rest of
+ * the page works. The insides stay mounted while hidden, so their own retries go on and the card fills in by
+ * itself when they work.
+ */
 export function CardBody({ children, failed }: { children: ReactNode; failed?: (() => void) | null }) {
   const { sink, failing } = useFailures();
   const down = failing.length > 0 || Boolean(failed);
@@ -75,6 +84,10 @@ export function CardBody({ children, failed }: { children: ReactNode; failed?: (
   );
 }
 
+/**
+ * A small (i) that shows a short explanation on hover or tap. On a phone the words come up from the bottom,
+ * where there is room.
+ */
 export function InfoTip({ children, side = 'left' }: { children: ReactNode; side?: 'left' | 'right' }) {
   const phone = usePhone();
   const [open, setOpen] = useState(false);
@@ -85,6 +98,7 @@ export function InfoTip({ children, side = 'left' }: { children: ReactNode; side
     document.addEventListener('pointerdown', off);
     return () => document.removeEventListener('pointerdown', off);
   }, [open, phone]);
+  // In a narrow window the words would run off the side: they step back until they fit.
   const words = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = words.current;
@@ -127,6 +141,10 @@ export function InfoTip({ children, side = 'left' }: { children: ReactNode; side
   );
 }
 
+/**
+ * A word or an icon that says more when you point at it, or tap it. The words are also there for screen
+ * readers.
+ */
 export function Tip({
   tip,
   end,
@@ -150,6 +168,12 @@ export function Tip({
   );
 }
 
+// controls
+
+/**
+ * For rows that scroll sideways on small screens (menus, tabs): fades the edge where more is hidden, so
+ * people can tell there is more to see. Pair with the `edge-fade` class.
+ */
 export function useEdgeFade<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   useEffect(() => {
@@ -172,6 +196,11 @@ export function useEdgeFade<T extends HTMLElement>() {
   return ref;
 }
 
+/**
+ * A row of tabs or choices: words, and a soft sheet that glides under the one you're on. When the row is
+ * wider than its place it scrolls inside it: the edge fades where more is hidden, and the chosen one is
+ * always brought into view.
+ */
 export function Seg({ className = '', ...rest }: HTMLAttributes<HTMLDivElement>) {
   const strip = useEdgeFade<HTMLDivElement>();
   const glide = useGlide<HTMLDivElement>();
@@ -198,6 +227,10 @@ export function Seg({ className = '', ...rest }: HTMLAttributes<HTMLDivElement>)
   );
 }
 
+/**
+ * A picture or table too wide for its card, which scrolls sideways inside it: its edge fades where more is
+ * hidden.
+ */
 export function Sideways({ children }: { children: ReactNode }) {
   return (
     <div ref={useEdgeFade<HTMLDivElement>()} className="edge-fade scroll-thin overflow-x-auto">
@@ -206,6 +239,7 @@ export function Sideways({ children }: { children: ReactNode }) {
   );
 }
 
+/** Tabs: words, and a soft wash under the one you're on. */
 export function Tabs<T extends string>({
   value,
   options,
@@ -302,8 +336,9 @@ export function IconButton({
   );
 }
 
-const field = 'omh-field px-3.5';
+const field = 'rt-field px-3.5';
 
+/** Full width, 44px tall, 15px text, unless the caller's className sets its own width, height or size. */
 function fieldClass(className: string, height: string | null): string {
   const has = (re: RegExp) => re.test(className);
   return [
@@ -383,6 +418,8 @@ export function Toggle({
   );
 }
 
+// feedback
+
 export function Spinner({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className="animate-spin" data-wait aria-hidden>
@@ -402,6 +439,7 @@ const STATUS = {
 } as const;
 export type StatusTone = keyof typeof STATUS;
 
+/** Status is always dot + words, never color alone. */
 export function Status({
   tone,
   children,
@@ -476,6 +514,7 @@ export function ErrorNote({ error, onRetry }: { error: string; onRetry?: () => v
   );
 }
 
+/** How a number moved since before: the same sign as on the dashboard (Sign.tsx). */
 export function Delta({
   cur,
   prev,
@@ -490,10 +529,12 @@ export function Delta({
   return <Sign now={cur} before={prev} upIsGood={upIsGood} points={unit === 'pt'} />;
 }
 
+/** The numbers of a screen side by side on one card, hairlines between them, instead of a box for each. */
 export function Stats({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <section className={`card rise stats ${className}`}>{children}</section>;
 }
 
+/** One of them: label, the number, how it changed. Clickable ones switch the chart. */
 export function Stat({
   label,
   value,
@@ -540,6 +581,12 @@ export function Progress({ value, tone = 's1' }: { value: number; tone?: 's1' | 
   );
 }
 
+// lists
+
+/**
+ * A long list shows its first rows, and the rest open in place. Beside a short card a list of twenty left
+ * half a screen of nothing. Two rows more than asked for are simply shown: they aren't worth a button.
+ */
 export function Short<T>({ rows, first, children }: { rows: T[]; first: number; children: (rows: T[]) => ReactNode }) {
   const [all, setAll] = useState(false);
   if (rows.length <= first + 2) return <>{children(rows)}</>;
@@ -559,6 +606,7 @@ export function Short<T>({ rows, first, children }: { rows: T[]; first: number; 
   );
 }
 
+/** Long words from somebody else, an AI's or a client's: their first lines, and the rest behind a press. */
 export function Fold({
   lines = 2,
   children,
@@ -608,6 +656,14 @@ export function Fold({
   );
 }
 
+// overlays
+
+/**
+ * One side panel at a time. A panel opened from inside another (a country in "Details" opening the people
+ * from there) takes its place: one panel, one shade, never two. Its top left says where it came from ("‹
+ * Countries") and goes back there; the cross closes them all. Escape steps back one (a question asked over a
+ * panel first, then the panel).
+ */
 type Layer = { id: number; drawer: boolean; name: () => string | undefined; close: () => void };
 const layers: Layer[] = [];
 const layerWatchers = new Set<() => void>();
@@ -619,6 +675,7 @@ function useLayer(open: boolean, drawer: boolean, name: string | undefined, onCl
   useLayoutEffect(() => {
     latest.current = { name, onClose };
   });
+  // Before paint, so the panel underneath never shows for a frame.
   useLayoutEffect(() => {
     if (!open) return;
     const watch = () => redraw((n) => n + 1);
@@ -638,12 +695,14 @@ function useLayer(open: boolean, drawer: boolean, name: string | undefined, onCl
     top: at >= 0 && at === layers.length - 1,
     covered: drawer && at >= 0 && layers.slice(at + 1).some((l) => l.drawer),
     cameFrom: under?.name(),
+    /** This panel and every panel it was opened from. */
     closeAll: () => {
       for (let i = layers.findIndex((l) => l.id === id); i >= 0 && layers[i]?.drawer; i--) layers[i]!.close();
     },
   };
 }
 
+/** Closes every side panel: for a press that leaves them all for another screen or filter. */
 export function closePanels() {
   for (let i = layers.length - 1; i >= 0; i--) if (layers[i]?.drawer) layers[i]!.close();
 }
@@ -675,6 +734,7 @@ export function Modal({
   const { top } = useLayer(open, false, undefined, onClose);
   useEscape(open && top, onClose);
   if (!open) return null;
+  // Rendered at the end of <body>: an animated parent (page fade-in) would otherwise trap position: fixed.
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/35 p-4 pt-[10vh]"
@@ -753,8 +813,13 @@ export function Drawer({
     document.body,
   );
 }
+/** How long a sheet takes to go down again (styles.css, .btm[data-leaving]). */
 const LEAVES = 200;
 
+/**
+ * On a phone a menu comes up from the bottom, where the thumb is, as in any app. Pull it down by its grip,
+ * press beside it, or press Escape, and it goes; the page behind it stays where it was.
+ */
 export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [leaving, setLeaving] = useState(false);
@@ -816,6 +881,10 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   );
 }
 
+/**
+ * A key and what opens from it: under it on a computer, from the bottom on a phone. A press beside it or
+ * Escape closes it.
+ */
 export function Popover({
   trigger,
   children,
@@ -834,6 +903,7 @@ export function Popover({
   const phone = usePhone();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // Never past the edge of the screen (phones): slide it back in, and never wider than the screen.
   const [shift, setShift] = useState(0);
   const w = Math.min(width, window.innerWidth - 16);
   useLayoutEffect(() => {
@@ -879,6 +949,11 @@ export function Popover({
   );
 }
 
+/**
+ * Ask before doing something that can't be undone. Optionally require typing a word, and the password too. An
+ * action that answers `false` (it failed, and said why) leaves the question open, so nothing has to be typed
+ * again.
+ */
 export function Confirm({
   open,
   onClose,
@@ -896,9 +971,12 @@ export function Confirm({
   title: ReactNode;
   children?: ReactNode;
   confirmLabel?: string;
+  /** the way out, in its own words where "Cancel" could be read as the other button */
   keepLabel?: string;
   typeToConfirm?: string;
+  /** something they have to say first, as a box they tick themselves */
   must?: string;
+  /** ask for the person's password as well (deleting an account or a workspace) */
   password?: boolean;
   onConfirm: (password: string) => Promise<unknown> | void;
 }) {
@@ -983,6 +1061,8 @@ export function Confirm({
   );
 }
 
+// copy
+
 export function useCopy(): [string | null, (text: string, key?: string) => void] {
   const [copied, setCopied] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -997,6 +1077,7 @@ export function useCopy(): [string | null, (text: string, key?: string) => void]
   ];
 }
 
+/** One line you can copy (addresses, keys, short links). */
 export function CopyField({ value, label, mono = true }: { value: string; label?: ReactNode; mono?: boolean }) {
   const [copied, copy] = useCopy();
   const id = useId();
@@ -1021,6 +1102,7 @@ export function CopyField({ value, label, mono = true }: { value: string; label?
   );
 }
 
+/** The word Copy, which becomes Copied. */
 function CopyWord({ copied, onClick }: { copied: boolean; onClick: () => void }) {
   return (
     <button
@@ -1034,6 +1116,7 @@ function CopyWord({ copied, onClick }: { copied: boolean; onClick: () => void })
   );
 }
 
+/** Code with the word Copy. */
 export function CodeBlock({ code, wrap }: { code: string; wrap?: boolean }) {
   const [copied, copy] = useCopy();
   return (
@@ -1050,6 +1133,11 @@ export function CodeBlock({ code, wrap }: { code: string; wrap?: boolean }) {
   );
 }
 
+// people
+
+// tiny charts
+
+/** Small bar chart (e.g. clicks per minute) with a hover readout. */
 export function MiniBars({
   values,
   labels,
@@ -1061,6 +1149,7 @@ export function MiniBars({
   labels?: string[];
   height?: number;
   format?: (v: number) => string;
+  /** print the labels under the bars (for a handful of bars, like months) */
   showLabels?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
@@ -1097,13 +1186,17 @@ export function MiniBars({
   );
 }
 
+// toasts
+
 export function Toaster() {
   const [items, setItems] = useState<Array<Said & { id: number }>>([]);
   useEffect(() => {
     let n = 0;
     return showThem((d) => {
       const id = ++n;
+      // The same words twice in a row are one note, not a stack ("Saved", "Saved").
       setItems((xs) => [...xs.filter((x) => x.text !== d.text).slice(-3), { id, ...d }]);
+      // As long as it takes to read it.
       setTimeout(
         () => setItems((xs) => xs.filter((x) => x.id !== id)),
         Math.max(d.tone === 'bad' ? 6000 : 3500, d.text.length * 70),

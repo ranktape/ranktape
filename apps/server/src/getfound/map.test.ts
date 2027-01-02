@@ -14,10 +14,16 @@ import type { PageFacts } from './gate';
 import { askAbout, handOver, keepGate, keepMap, keepMaps, mapView, takeBack, turn } from './map';
 import { linksIn, looksPrivate, mapXml, open, printOf, type MapPage } from './pages';
 
+/**
+ * The map nobody has to make, against a website and a Google that answer as their references say. This Google
+ * does what the real one does and a mock usually doesn't: it opens our page to look for its tag, takes a map
+ * from another address only from someone who owns both, and reads the map it was given.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const NOW = Date.UTC(2026, 11, 23, 12);
 const DAY = 86_400_000;
 
+// a website
 type Answer = { status?: number; html?: string; to?: string; headers?: Record<string, string> };
 function website(domain: string, pages: Record<string, Answer | string>) {
   const asked: string[] = [];
@@ -40,6 +46,7 @@ function website(domain: string, pages: Record<string, Answer | string>) {
 }
 const link = (...to: string[]) => to.map((t) => `<a class="x" href="${t}">read</a>`).join('');
 
+// Google
 type State = Record<string, unknown>;
 function google(domain: string, o: { level?: string; scopes?: 'read' | 'all' } = {}) {
   const TAG = 'tAg_-1234567890abcdefghijklmnop';
@@ -47,6 +54,7 @@ function google(domain: string, o: { level?: string; scopes?: 'read' | 'all' } =
   const proven = new Set<string>();
   const maps = new Map<string, string>();
   const calls: string[] = [];
+  /** what it says about each page */
   const says: Record<string, State> = {};
   let questions = 0;
   const g = {
@@ -68,6 +76,7 @@ function google(domain: string, o: { level?: string; scopes?: 'read' | 'all' } =
         if (o.scopes === 'read') return no(403, 'Request had insufficient authentication scopes.');
         if (url.endsWith('/token'))
           return Response.json({ method: 'META', token: `<meta name="google-site-verification" content="${TAG}" />` });
+        // It comes and looks, as Google does.
         const seen = await app.request(new URL(body.site.identifier).pathname);
         const html = await seen.text();
         if (seen.status !== 200 || !html.slice(0, html.indexOf('</head>')).includes(`content="${TAG}"`))
@@ -103,6 +112,7 @@ function google(domain: string, o: { level?: string; scopes?: 'read' | 'all' } =
       if (method === 'DELETE') return owned.delete(where) ? new Response(null, { status: 204 }) : no(404);
       return owned.has(where) ? Response.json({ siteUrl: where, permissionLevel: owned.get(where) }) : no(404);
     }) as unknown as typeof fetch,
+    /** Would Google take this map's pages? Only from someone who owns our address and the website, both. */
     takes: () =>
       [...maps]
         .filter(
@@ -126,6 +136,7 @@ async function connect(s: Site, canSubmit = true) {
   });
   cacheAccessToken(i.id, 'token', 3600);
 }
+/** What ClickHouse would say: pages opened by so many people, and pages Google showed. */
 const house = (people: Record<string, number> = {}, shown: string[] = []) =>
   (async (sql: string) =>
     sql.includes('m_people')
@@ -144,6 +155,7 @@ const keep = (
   });
 const inMap = async (s: Site) => {
   const row = (await db.get<{ key: string }>('SELECT key FROM site_maps WHERE site_id = ?', s.id))!;
+  // Another key asks past the ten minutes a map is remembered: keepMap forgets it on every change.
   const res = await app.request(`/map/${row.key}/sitemap.xml`);
   return res.status === 200
     ? [...(await res.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]!).pathname)
@@ -153,6 +165,8 @@ const inMap = async (s: Site) => {
 describe('what gets a page into Google, learned from the site itself', () => {
   test('24 pages, and Google keeps those that others link to: the site is read, asked about, and told so', async () => {
     const s = await site();
+    // Each page speaks of its own thing; the first 14 are linked from three more pages, the other 10 only
+    // from the list.
     const names = Array.from({ length: 24 }, (_, k) => `/guide-${k}`);
     const said = (k: number) => Array.from({ length: 220 }, (_, i) => `word${k}x${i}`).join(' ');
     const pages: Record<string, string> = {
@@ -175,6 +189,7 @@ describe('what gets a page into Google, learned from the site itself', () => {
     });
     expect(facts.size).toBe(26);
 
+    // Before Google has said anything, there is nothing to compare.
     expect(await keepGate(s, { house: both, now: NOW })).toBeNull();
     const g = google(s.domain);
     await connect(s);
@@ -193,6 +208,7 @@ describe('what gets a page into Google, learned from the site itself', () => {
     const v = (await mapView(s, NOW))!.gate!;
     expect([v.what, v.with, v.without]).toEqual(['links', { kept: 14, of: 14 }, { kept: 1, of: 11 }]);
     expect(v.pages.map((p) => p.path).sort()).toEqual(names.slice(14).sort());
+    // Asked to link: pages about the same thing that Google keeps.
     for (const p of v.pages) {
       const mine = Number(p.path.split('-')[1]) % 2;
       expect(p.from!.length).toBe(3);
@@ -203,6 +219,7 @@ describe('what gets a page into Google, learned from the site itself', () => {
       what_gets_in: { rule: `${v.sides[0]}: 14 of 14 kept. Fewer: 1 of 11 kept.` },
     });
 
+    // Google keeps them all: the old rule is gone, not left standing.
     for (const p of names) g.says[p] = { verdict: 'PASS', coverageState: 'Submitted and indexed' };
     await askAbout(s, { google: g.fetch, now: NOW + 3 * DAY });
     await keepGate(s, { house: both, now: NOW + 3 * DAY });
@@ -292,6 +309,7 @@ describe('the map keeps itself', () => {
     });
     expect(r).toMatchObject({ count: 5, changed: true, down: false });
     expect(await inMap(s)).toEqual(['/', '/spa', '/a', '/deep/b', '/shown']);
+    // The private link was not even opened.
     expect(w.asked).not.toContain('/share/3f9c2b7ae01d4c55');
     expect((await keep(s, w, { now: NOW + 1000 }))?.changed).toBe(false);
   });
@@ -324,6 +342,7 @@ describe('the map keeps itself', () => {
     pages['/'] = link('/a', '/b', '/c', '/d');
     expect(await keep(s, w, { now: NOW + 9 * DAY })).toMatchObject({ down: true, count: 5 });
     expect((await inMap(s)) as string[]).toHaveLength(5);
+    // A page that is really gone leaves.
     Object.assign(pages, { '/a': 'a', '/b': 'b', '/c': 'c', '/d': { status: 404 } });
     await keep(s, w, { now: NOW + 10 * DAY });
     expect(await inMap(s)).toEqual(['/', '/a', '/b', '/c']);
@@ -603,8 +622,12 @@ describe("a page's life in Google", () => {
         release: { says: 'New header', at: NOW + 2 * DAY },
       },
     ]);
+    // "Pages Google has" on Home is this map's own count, never another list's: the demo said 10 of 12 there
+    // and 22 of 35 here.
     expect((await rings(s)).pages).toEqual({ listed: 2, of: 3 });
+    // Told once: with its way back, and not again among the pages held back.
     expect(v.held).toEqual([]);
+    // The owner's AI hears the same, with the release said as "in between", never as the cause.
     expect(await pagesInGoogle(s, NOW + 8 * DAY)).toMatchObject({
       pages: 3,
       asked_google_about: 3,
@@ -620,6 +643,7 @@ describe("a page's life in Google", () => {
         },
       ],
     });
+    // Back in: it left nothing behind but its history.
     g.says['/a'] = { verdict: 'PASS', coverageState: 'Submitted and indexed' };
     await askAbout(s, { google: g.fetch, now: NOW + 10 * DAY });
     const back = (await mapView(s, NOW + 10 * DAY))!;
@@ -671,6 +695,7 @@ test("everyone gets a turn a day; a website on somebody's own computer is never 
       NOW,
     );
   const d = { fetcher: w.fetcher, house: house(), tired: () => false };
+  // A server with its hands full opens nobody's pages, and nobody loses their turn by it.
   expect([await keepMaps(NOW, { ...d, tired: () => true }), w.asked.length]).toEqual([0, 0]);
   expect(await keepMaps(NOW, d)).toBe(1);
   expect(w.asked.length).toBeGreaterThan(0);

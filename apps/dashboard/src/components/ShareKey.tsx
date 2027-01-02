@@ -3,6 +3,7 @@ import { Icon } from './icons';
 import { WhoSees } from './privacy';
 import { Popover } from './ui';
 
+/** Who can see the dashboard: private, a link, or everyone (components/privacy.tsx). Admins only. */
 export function ShareKey() {
   const { isAdmin } = useApp();
   if (!isAdmin) return null;

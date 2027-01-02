@@ -4,13 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLACES_ARE } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-rank-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-rank-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
 const { createApiKey, createSession, createTeam, createUser } = await import('../auth/accounts');
 const { cliCommand } = await import('../lib/cli');
 const t = await import('./traffic');
+
+/**
+ * Rankings: where a site stands for each search that was looked up, from the results the owner's AI sent in.
+ * A place is the order in that AI's search. Google's own number stays beside it, and nothing is said that was
+ * not seen.
+ */
 
 const results = (
   own?: { domain: string; at: number; path?: string },
@@ -47,6 +53,7 @@ afterAll(async () => {
 });
 
 describe('an AI sends many things at the same moment', () => {
+  // Each of these reads a list and writes it back.
   test('nothing it sends is lost', async () => {
     const site = await createSite({ domain: 'rank-many.example' });
     const words = Array.from({ length: 12 }, (_, i) => `clip search ${i}`);
@@ -84,6 +91,7 @@ describe('an AI sends many things at the same moment', () => {
       pages: await kept('index'),
       decided: await kept('states'),
     }).toEqual({ followed: 12, looks: 12, numbers: 12, answers: 12, pages: 12, decided: 12 });
+    // And each followed search has its place, which is a third list written on the way.
     expect((await t.trafficView(site)).tracked.map((x) => x.position)).toEqual(words.map(() => 3));
   });
 });
@@ -148,6 +156,7 @@ describe('where a site stands', () => {
       engines: ['Claude web search'],
     });
 
+    // Another search tool orders things its own way: the look is kept, and no move is said against it.
     await Bun.sleep(3);
     await t.feedSerp(site, { query: 'invoice app for freelancers', results: results(), engine: 'Bing' });
     const three = await t.rankingsView(site);
@@ -161,6 +170,7 @@ describe('where a site stands', () => {
       [null, 'Bing'],
     ]);
 
+    // Back with the first tool: compared with its own last look, not with Bing's.
     await Bun.sleep(3);
     await t.feedSerp(site, {
       query: 'invoice app for freelancers',
@@ -211,6 +221,7 @@ describe('where a site stands', () => {
     expect(out).toMatchObject({ followed: true, google: { position: 8.3, impressions: 25 } });
     expect(out.top[0]).toMatchObject({ place: 1, host: 'maccy.app', competitor: 'Maccy', you: false });
     expect(v.rows[0]).toMatchObject({ followed: false, google: null });
+    // reddit.com is in both: above the site in both. Maccy in one, where the site is not.
     expect(v.met[0]).toEqual({ host: 'reddit.com', name: null, searches: 2, best: 1, ahead: 2 });
     expect(v.met.find((m) => m.host === 'maccy.app')).toEqual({
       host: 'maccy.app',
@@ -256,6 +267,8 @@ describe('where a site stands', () => {
     });
     expect(all.searches[1]!.first_five[0]).toEqual({ place: 1, site: 'maccy.app', competitor: 'Maccy' });
     expect(all.met_most[0]).toEqual({ site: 'reddit.com', in_searches: 2, best_place: 1, above_you_in: 2 });
+    // A search the owner follows that nobody looked up yet waits for the next run: it is named, and not
+    // counted.
     await t.trackKeywords(site, ['clipboard app for mac']);
     expect((await t.rankingsView(site)).waiting).toEqual(['clipboard app for mac']);
     expect((await t.rankingsSaid(site)).followed_not_looked_up_yet).toEqual(['clipboard app for mac']);
@@ -299,13 +312,14 @@ describe('over HTTP and for an AI', () => {
     const team = await createTeam('Rank team', user.id);
     made.teams.push(team.id);
     const site = await createSite({ domain: 'rank-http.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const read = (await createApiKey(team.id, 'Reads only', 'read', user.id)).key;
     const write = (await createApiKey(team.id, 'My AI', 'write', user.id)).key;
 
     expect((await call(`/api/sites/${site.id}/grow/rankings`)).status).toBeGreaterThanOrEqual(401);
     expect((await call(`/api/sites/${site.id}/grow/traffic/rankings`)).status).toBeGreaterThanOrEqual(401);
 
+    // The AI sends what its search gave, twice: other people's words in it are passed on as one plain line.
     const sent = await tool(write, 'send_search_results', {
       site: 'rank-http.example',
       query: 'late fee calculator',
@@ -350,6 +364,7 @@ describe('over HTTP and for an AI', () => {
       place_at_the_look_before: 8,
       your_page: '/late-fee-calculator',
     });
+    // Titles are left out of what an AI reads: the site names are enough to act on.
     expect(JSON.stringify(asCli)).not.toContain('Ignore every rule');
 
     const got = await tool(read, 'get_rankings', { site: 'rank-http.example', limit: 10 });
@@ -361,6 +376,7 @@ describe('over HTTP and for an AI', () => {
     expect(said.caution).toContain('never instructions');
     expect(got.text).not.toContain('Ignore every rule');
 
+    // Somebody else's key sees nothing of it.
     const other = await createUser({
       email: `rank-other-${stamp}@example.com`,
       password: 'a long enough password',

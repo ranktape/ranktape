@@ -1,16 +1,36 @@
+/**
+ * The forecast cone: the next days of a daily count (visitors), with an 80% and a 95% band, and its own
+ * score.
+ *
+ * The middle line is the site's own week: each weekday's usual share of its week, times the recent level (the
+ * last weeks with each day divided by its weekday's share, recent days weighing more). The bands are not a
+ * formula's guess: the same method is run from each of the site's past days as if it were "today", and how
+ * far the real days fell from it, horizon by horizon, gives the band (split conformal prediction). So an 80%
+ * band is wide enough to have held 80% of this site's own past days, and the score says how often it really
+ * did.
+ *
+ * Pure: no clock, no database. The server gives the days (oldest first, complete days only).
+ */
+
 export interface ConeDay {
+  /** days after the last known day: 1 is tomorrow */
   h: number;
   mid: number;
+  /** 80% band */
   lo80: number;
   hi80: number;
+  /** 95% band */
   lo95: number;
   hi95: number;
 }
 
 export interface ConeScore {
+  /** past forecasts checked: one per day and horizon */
   checked: number;
+  /** share of them inside their 80% and 95% bands */
   in80: number;
   in95: number;
+  /** average miss of the middle line, and of "same day last week", on the same days */
   miss: number;
   plainMiss: number;
 }
@@ -20,10 +40,13 @@ export interface Cone {
   score: ConeScore | null;
 }
 
+/** Five weeks of days before there is a week to learn and a past to check it on. */
 export const CONE_MIN_DAYS = 35;
+/** How many past "todays" the bands learn from, at most. */
 const PAST_ORIGINS = 91;
 const HALF_LIFE = 7;
 
+/** Each weekday's usual share of its week (mean 1), from the last eight whole weeks ending at day `end`. */
 export function weekdayShares(y: number[], end = y.length - 1, weeks = 8): number[] {
   const byDay: number[][] = [[], [], [], [], [], [], []];
   for (let w = 0; w < weeks; w++) {
@@ -41,6 +64,7 @@ export function weekdayShares(y: number[], end = y.length - 1, weeks = 8): numbe
   return avg > 0 ? med.map((m) => m / avg) : [1, 1, 1, 1, 1, 1, 1];
 }
 
+/** The middle line from day `end`: h = 1…H days after it. */
 export function middle(y: number[], end: number, H: number): number[] {
   const share = weekdayShares(y, end);
   let num = 0;
@@ -57,6 +81,7 @@ export function middle(y: number[], end: number, H: number): number[] {
   return Array.from({ length: H }, (_, i) => level * share[(end + 1 + i) % 7]!);
 }
 
+/** The plain guess to beat: the same weekday in the last week known. */
 export function sameDayLastWeek(y: number[], end: number, H: number): number[] {
   return Array.from({ length: H }, (_, i) => y[end - 6 + (i % 7)]!);
 }
@@ -64,15 +89,23 @@ export function sameDayLastWeek(y: number[], end: number, H: number): number[] {
 const miss = (actual: number, mid: number) => Math.log1p(actual) - Math.log1p(Math.max(0, mid));
 const back = (mid: number, q: number) => Math.max(0, Math.expm1(Math.log1p(Math.max(0, mid)) + q));
 
+/**
+ * The cone for the next H days after the last day of `y`, with its score. null when there are fewer than
+ * CONE_MIN_DAYS days.
+ */
 export function cone(y: number[], H = 14): Cone | null {
   const days = coneDays(y, H);
   return days ? { days, score: scoreOf(y, H) } : null;
 }
 
+/** The cone's days alone. */
 export function coneDays(y: number[], H = 14): ConeDay[] | null {
   const n = y.length;
   if (n < CONE_MIN_DAYS || H < 1) return null;
+  // How far the real days fell from the middle line, run from each past day as if it were today. Horizons
+  // near each other share their misses (1–7 days, 8–14, …) so each band has enough of them.
   const bucket = (h: number) => Math.min(3, Math.floor((h - 1) / 7));
+  // Plain misses, on the log scale.
   const past: Array<{ o: number; h: number; at: number; score: number }> = [];
   const firstOrigin = Math.max(27, n - 1 - PAST_ORIGINS - H);
   for (let o = firstOrigin; o < n - 1; o++) {
@@ -86,7 +119,14 @@ export function coneDays(y: number[], H = 14): ConeDay[] | null {
   const pooled = sortedOf(past.map((r) => r.score));
   const poolFor = (b: number) => (byBucket[b]!.length >= 30 ? byBucket[b]! : pooled);
 
+  // Misses come in streaks (a spike or a new level lasts days), so many past days teach as much as a few
+  // independent ones: n × (1 − ρ) / (1 + ρ), with ρ how much one day's miss follows the day before's. A band
+  // learned from few lessons is widened by the usual finite-sample margin of conformal prediction, (n + 1) /
+  // n, so it keeps its promise on average instead of only when the past happened to be typical. Never past
+  // half the misses it promises, though: with very few lessons that margin would reach the single worst day
+  // the site ever had.
   const levelsFor = (b: number) => {
+    // The streaks of one horizon in the middle of the group, day after day.
     const h = Math.min(H, 7 * b + 4);
     const series = past.filter((r) => r.h === h).map((r) => r.score);
     const rho = Math.max(0, Math.min(0.95, lagOne(series)));
@@ -117,6 +157,10 @@ export function coneDays(y: number[], H = 14): ConeDay[] | null {
   });
 }
 
+/**
+ * The cone's own score, like a weather forecast's: for each of the last 8 weeks' days as "today", the cone it
+ * would have drawn from the days before only, checked against what really came.
+ */
 export function scoreOf(y: number[], H = 14, weeks = 8): ConeScore | null {
   const n = y.length;
   let checked = 0;
@@ -149,6 +193,7 @@ export function scoreOf(y: number[], H = 14, weeks = 8): ConeScore | null {
   };
 }
 
+/** How much each value follows the one before it (lag-one autocorrelation), 0 when it can't be told. */
 function lagOne(v: number[]): number {
   if (v.length < 3) return 0;
   const m = v.reduce((a, b) => a + b, 0) / v.length;
@@ -166,6 +211,7 @@ function median(v: number[]): number {
   return quantile(s, 0.5);
 }
 
+/** Linear between the two nearest of sorted `s`. */
 export function quantile(s: number[], p: number): number {
   if (!s.length) return 0;
   const x = (s.length - 1) * p;

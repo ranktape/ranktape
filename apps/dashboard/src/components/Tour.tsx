@@ -4,12 +4,23 @@ import { send } from '../api';
 import { useApp } from '../context';
 import { Button } from './ui';
 
+/**
+ * The short tour: only what nobody finds by looking. What stands on the screen in plain sight has no stop
+ * here. Somebody whose first numbers have arrived is asked once, on a card they can see through. Each stop is
+ * a light on the real button, a finger that shows the press, and about ten words; every one of them can be
+ * left. Nothing is pressed for them and nothing is changed. It can be seen again from the account menu.
+ */
+
 interface Stop {
+  /** where the light stands (data-tour="…") */
   at: string;
+  /** inside it, what the finger presses; without it, the middle */
   on?: string;
+  /** it has something on the second press too */
   twice?: boolean;
   say: string;
   more: string;
+  /** only where every chart is shown */
   only?: 'pro';
 }
 const STOPS: Stop[] = [
@@ -20,6 +31,7 @@ const STOPS: Stop[] = [
     say: 'Press a number twice.',
     more: 'First its days, then what is behind it.',
   },
+  // Simple has "Fix with AI" on the card itself, on a phone as a picture; in Pro it is inside.
   { at: 'to-ai', say: 'Your AI can fix it.', more: 'This hands it the job.' },
   { at: 'job', on: '.noted-row', only: 'pro', say: 'Open one of these.', more: 'It says why, and your AI can fix it.' },
   { at: 'places', say: 'Every other screen is here.', more: 'Sources, money, goals, alerts.' },
@@ -34,17 +46,21 @@ const seen = (name: string): HTMLElement | null => {
   }
   return null;
 };
+/** There are numbers to press: a dashboard that waits for its first visitor, or for its answers, has none yet. */
 const ready = () => /\d/.test(seen('numbers')?.textContent ?? '');
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Asked, or seen: kept in their account, so no other device asks again. */
 const answered = (): void =>
   void send('PATCH', '/api/auth/me', { toured: true }).catch((e: Error) =>
     console.warn('[tour] could not be noted:', e.message),
   );
 
+/** `ask`: this person was never asked. `again`: they pressed "Short tour" in their menu (a number that grows). */
 export function Tour({ ask, again }: { ask: boolean; again: number }) {
   const [asking, setAsking] = useState(false);
   const [on, setOn] = useState(false);
+  // The page first: its numbers arrive, and are looked at, before anything stands over them.
   useEffect(() => {
     if (!ask) return;
     let was = false;
@@ -54,6 +70,8 @@ export function Tour({ ask, again }: { ask: boolean; again: number }) {
     }, 1200);
     return () => clearInterval(t);
   }, [ask]);
+  // From the menu they may come from any screen: the dashboard has a moment to be there. A website without a
+  // visit has less to show.
   useEffect(() => {
     if (!again) return;
     setAsking(false);
@@ -91,6 +109,8 @@ const PAD = 8;
 
 function Walk({ onDone }: { onDone: () => void }) {
   const { pro } = useApp();
+  // Only what is on this screen today: nobody is sent to an empty place, and what arrives late still gets its
+  // turn.
   const here = (s: Stop) => (s.only !== 'pro' || pro) && seen(s.at) !== null;
   const [stop, setStop] = useState(() => STOPS.find(here));
   const hole = useRef<HTMLDivElement>(null);
@@ -120,17 +140,21 @@ function Walk({ onDone }: { onDone: () => void }) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   });
+  // The button that goes on has the focus, so Enter walks the whole tour; what had it gets it back.
   const before = useRef(document.activeElement as HTMLElement | null);
   useEffect(() => {
     card.current?.querySelector<HTMLElement>('[data-next]')?.focus({ preventScroll: true });
   }, [stop]);
   useEffect(() => () => before.current?.focus?.({ preventScroll: true }), []);
 
+  // The light stands on the real button and stays on it: lists above it may still arrive, and the page may be
+  // turned.
   useLayoutEffect(() => {
     if (!stop) return;
     const first = seen(stop.at);
     if (first) {
       const r = first.getBoundingClientRect();
+      // What stands still while the page scrolls is in sight already.
       const stands = first.closest('.topbar, .tab-bar');
       if (!stands && (r.top < 90 || r.bottom > window.innerHeight - 190))
         first.scrollIntoView({ block: 'center', behavior: calm() ? 'instant' : 'smooth' });
@@ -150,6 +174,7 @@ function Walk({ onDone }: { onDone: () => void }) {
         h.style.width = `${r.width + PAD * 2}px`;
         h.style.height = `${r.height + PAD * 2}px`;
         h.style.borderRadius = `${round}px`;
+        // On the button itself; on something wide, past its words, so the finger never stands on the number.
         const inside = stop.on ? e.querySelector(stop.on) : null;
         const p = (inside ?? e).getBoundingClientRect();
         if (tap.current)
@@ -158,6 +183,7 @@ function Walk({ onDone }: { onDone: () => void }) {
         const [w, t] = [c.offsetWidth, c.offsetHeight];
         const under = r.bottom + PAD + 14;
         const over = r.top - PAD - 14 - t;
+        // Under it, over it, or (something taller than the screen) on it at the foot of the screen.
         const y = under + t <= vh - 12 ? under : over >= 12 ? over : vh - t - 16;
         const x = Math.max(12, Math.min(vw - w - 12, r.left + r.width / 2 - w / 2));
         c.style.transform = `translate(${x}px, ${y}px)`;

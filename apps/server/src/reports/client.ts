@@ -26,11 +26,23 @@ import { orElse, tell } from '../lib/fellback';
 import { busy } from '../lib/load';
 import { publish } from '../live/live';
 
+/**
+ * The client report: a month of a site, gathered once and frozen (packages/shared/src/clientReport.ts says
+ * what is in it).
+ *
+ * Everything in it is a number the dashboard already shows, worked out by the same code, over whole days that
+ * are over, against the same number of days just before. Google's days end where Google calls them final, and
+ * the report says which day that is. What a change did is the same careful verdict as in Before / after: "no
+ * clear change" is an answer.
+ */
+
+/** Searches Google showed fewer times than this in the period say nothing about a place. */
 const SHOWN_ENOUGH = 10;
 const PAGE_ONE = 10.5;
 
 export class ReportError extends Error {}
 
+/** The searches of two windows side by side, Google's final days only. */
 const CLIMB_SQL = `
 SELECT query AS w_query,
   sumIf(clicks, date >= {from:Date}) AS c1,
@@ -54,6 +66,7 @@ const lastFinal = async (site: Site): Promise<string | null> => {
   return r?.d && r.d !== '1970-01-01' ? r.d : null;
 };
 
+/** The months that are over, newest first, and "28d". Six are plenty: a report is about now. */
 export function reportPeriods(site: Pick<Site, 'timezone'>, now = Date.now()): string[] {
   const today = localDateKey(new Date(now), site.timezone || 'UTC');
   let y = Number(today.slice(0, 4));
@@ -73,6 +86,7 @@ export function reportPeriods(site: Pick<Site, 'timezone'>, now = Date.now()): s
 function range(site: Site, period: string, final: string | null, now: number): { from: string; to: string } {
   if (period === '28d') {
     const yesterday = addDays(localDateKey(new Date(now), site.timezone || 'UTC'), -1);
+    // Google is two or three days behind: ending where it ends keeps every number on the same days.
     const to = final && final < yesterday && daysFrom(final, yesterday) <= 5 ? final : yesterday;
     return { from: addDays(to, -27), to };
   }
@@ -111,6 +125,10 @@ interface ClimbRow {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
+/**
+ * The searches that moved the most, worth showing first: most of them up, and the falls too, so the page can
+ * be believed.
+ */
 export function climbOf(
   rows: ClimbRow[],
   names: string[],
@@ -132,6 +150,7 @@ export function climbOf(
     .filter((r) => r.i1 >= SHOWN_ENOUGH)
     .map((r) => {
       const from = r.i0 >= SHOWN_ENOUGH ? r.p0 : null;
+      // Climbing from 12 to 4 is worth more than from 60 to 40, and more on a search many see.
       const depth = (p: number) => Math.log2(Math.min(p, 60) + 1);
       return { r, from, gain: ((from === null ? depth(20) : depth(from)) - depth(r.p1)) * Math.log10(r.i1 + r.i0 + 1) };
     });
@@ -163,6 +182,8 @@ async function gatherReport(
   const days = daysFrom(from, to) + 1;
   const p = asPeriod(site, from, to);
   const AI = { channel: 'ai_search' };
+  // Google's window: the same start, ending on its last final day when that is earlier, against as many days
+  // before.
   const gTo = final && final < to ? final : to;
   const gDays = final && gTo >= from ? daysFrom(from, gTo) + 1 : 0;
   const g = { site: site.id, from, to: gTo, prevFrom: addDays(from, -gDays) };
@@ -210,6 +231,7 @@ async function gatherReport(
   const points = new Map(series.points.map((x) => [x.bucket, x.visitors]));
   const prev = series.previous ?? [];
   const tz = site.timezone || 'UTC';
+  // A change nobody described (the tag noticed a new version) tells a client nothing.
   const inside = deploys.filter((d) => {
     if (!d.message.trim()) return false;
     const at = localDateKey(new Date(d.at), tz);
@@ -217,6 +239,7 @@ async function gatherReport(
   });
   const resultOf = new Map(results.flatMap((r) => r.ids.map((id) => [id, r] as const)));
   const work: ReportWork[] = inside.slice(0, 12).map((d) => {
+    // The longest look that is ready says the most; before the first one it is too early to say.
     const ready = [...(resultOf.get(d.id)?.checkpoints ?? [])].reverse().find((x) => x.verdict !== 'too_early');
     return {
       id: d.id,
@@ -261,12 +284,17 @@ async function gatherReport(
   return { facts, race };
 }
 
+/**
+ * Up to three things to do next, from the race: what is in reach first, and a page that exists is made
+ * better.
+ */
 export function stepsFrom(race: RaceView | null): ReportStep[] {
   const chase = (race?.rows ?? []).filter((r) => r.side !== 'ahead' && r.volume !== null);
   const seen = new Set<string>();
   const out: ReportStep[] = [];
   for (const r of [...chase.filter((x) => x.reach), ...chase.filter((x) => !x.reach)]) {
     if (out.length >= 3) break;
+    // Two searches answered by one page are one piece of work.
     if (r.page && seen.has(r.page)) continue;
     if (r.page) seen.add(r.page);
     const lead = r.rivals[0];
@@ -279,6 +307,8 @@ export function stepsFrom(race: RaceView | null): ReportStep[] {
   }
   return out;
 }
+
+// kept
 
 export interface ReportRow {
   id: string;
@@ -294,6 +324,7 @@ export interface ReportRow {
   opens: number;
   first_open_at: number | null;
   last_open_at: number | null;
+  /** when somebody of the team last looked at it: answers after this are news */
   read_at: number | null;
 }
 
@@ -306,6 +337,7 @@ const line = (x: unknown, most: number) =>
         .slice(0, most)
     : '';
 
+/** What a person (or their AI) wrote, kept short and plain. What isn't given stays as it was. */
 export function cleanWords(input: unknown, had: ReportWords): ReportWords {
   const x = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const by = (x.by && typeof x.by === 'object' ? x.by : null) as Record<string, unknown> | null;
@@ -336,7 +368,9 @@ const parse = <T>(raw: string, empty: T, what: string, who: string): T => {
   try {
     return JSON.parse(raw) as T;
   } catch (e) {
+    // We wrote it: text that doesn't read back is damage, and it is said.
     tell(`[report] reading ${what}`, who, e);
+    // A copy: what is written on this report must never show up on the next one.
     return structuredClone(empty);
   }
 };
@@ -349,6 +383,10 @@ export const repliesOf = (r: ReportRow): ReportReplies =>
 export const factsOf = (r: ReportRow): ReportFacts | null =>
   parse<ReportFacts | null>(r.facts, null, 'a report', r.site_id);
 
+/**
+ * Who the last report this team made is from, and whether our name was off it: set once, on every report
+ * after.
+ */
 async function lastFrom(site: Site): Promise<Pick<ReportWords, 'by' | 'hide'>> {
   if (!site.team_id) return NO_WORDS;
   const rows = await db.all<ReportRow>(
@@ -361,6 +399,10 @@ async function lastFrom(site: Site): Promise<Pick<ReportWords, 'by' | 'hide'>> {
     : NO_WORDS;
 }
 
+/**
+ * Make (or make again) the report of a period. Made again, its numbers are new and its link, words and
+ * answers stay.
+ */
 export async function makeReport(
   site: Site,
   period: string,
@@ -416,6 +458,7 @@ export async function writeOn(row: ReportRow, words: unknown): Promise<ReportRow
   return (await reportOf(row.site_id, row.id))!;
 }
 
+/** What the client gets: a part the maker hid is not in the answer at all. */
 export function forClient(row: ReportRow, ownName = true): ClientReport | null {
   const facts = factsOf(row);
   if (!facts) return null;
@@ -439,6 +482,7 @@ export function forClient(row: ReportRow, ownName = true): ClientReport | null {
 }
 
 export async function noteOpen(row: ReportRow, now = Date.now()): Promise<void> {
+  // One reading is one opening: a page reloaded within half an hour is the same person still reading.
   if (row.last_open_at && now - Number(row.last_open_at) < 30 * 60_000) return;
   await db.run(
     'UPDATE client_reports SET opens = opens + 1, first_open_at = COALESCE(first_open_at, ?), last_open_at = ? WHERE id = ?',
@@ -449,6 +493,7 @@ export async function noteOpen(row: ReportRow, now = Date.now()): Promise<void> 
   publish(row.site_id, 'grow', { type: 'report' });
 }
 
+/** What the client answered since anybody of the team last looked. */
 export function newReplies(row: Pick<ReportRow, 'site_id' | 'replies' | 'read_at'>): {
   yes: number;
   says: ReportReplies['says'];
@@ -463,6 +508,7 @@ export const noteRead = async (row: ReportRow, now = Date.now()): Promise<void> 
   if (n.yes || n.says.length) await db.run('UPDATE client_reports SET read_at = ? WHERE id = ?', now, row.id);
 };
 
+/** The client pressed "Go ahead" on a step, or wrote a line. Returns the step's title when it is a new yes. */
 export async function reply(
   row: ReportRow,
   input: { step?: unknown; says?: unknown },
@@ -474,6 +520,7 @@ export async function reply(
   let had = row.replies;
   let r = repliesOf(row);
   let fresh: string | null = null;
+  // Two buttons pressed one after the other must both count: written only over what was read, or read again.
   for (let turn = 0; ; turn++) {
     fresh = step && !r.yes[step.id] ? step.title : null;
     if (step && fresh) r.yes[step.id] = now;
@@ -498,8 +545,12 @@ export async function reply(
   return { replies: r, said: fresh ? `Go ahead: ${fresh}` : says ? 'A message' : null };
 }
 
+// every month, by itself
+
+/** From this day of the month Google's last days are final, so the report is whole. */
 const READY_ON = 4;
 
+/** Sites that send reports get last month's made for them, waiting for a look and a word before it is sent. */
 async function makeDue(now = Date.now(), most = 5): Promise<number> {
   const rows = await db.all<{ site_id: string }>(
     'SELECT site_id FROM client_reports GROUP BY site_id HAVING max(sent_at) IS NOT NULL ORDER BY site_id',

@@ -1,3 +1,7 @@
+/**
+ * Opens what an export arrives in, with what every browser has built in: a ZIP, a .gz, or the plain file.
+ * Nothing is held whole: each file inside is read as a stream.
+ */
 export interface Inside {
   name: string;
   bytes: () => ReadableStream<Uint8Array>;
@@ -9,6 +13,7 @@ const u16 = (v: DataView, at: number) => v.getUint16(at, true);
 const u32 = (v: DataView, at: number) => v.getUint32(at, true);
 const view = async (b: Blob, from: number, to: number) => new DataView(await b.slice(from, to).arrayBuffer());
 
+/** Bytes unpacked, with an end: a small file that opens into terabytes is somebody's joke. */
 function opened(raw: Blob, how: 'gzip' | 'deflate-raw'): ReadableStream<Uint8Array> {
   let n = 0;
   return (raw.stream() as ReadableStream<Uint8Array>)
@@ -24,7 +29,9 @@ function opened(raw: Blob, how: 'gzip' | 'deflate-raw'): ReadableStream<Uint8Arr
     );
 }
 
+/** The files in a ZIP, from the list at its end. */
 async function unzip(file: Blob): Promise<Inside[]> {
+  // The list's address stands in the last 22 bytes, or a little earlier when the ZIP carries a comment.
   const tailAt = Math.max(0, file.size - 65_557);
   const tail = await view(file, tailAt, file.size);
   let end = -1;
@@ -49,6 +56,7 @@ async function unzip(file: Blob): Promise<Inside[]> {
     const [nameLen, extraLen, noteLen] = [u16(list, at + 28), u16(list, at + 30), u16(list, at + 32)];
     let head = u32(list, at + 42);
     const name = new TextDecoder().decode(new Uint8Array(list.buffer, list.byteOffset + at + 46, nameLen));
+    // Sizes over four gigabytes, or not known while it was written, stand in an extra field.
     for (let x = at + 46 + nameLen, stop = x + extraLen; x + 4 <= stop; x += 4 + u16(list, x + 2)) {
       if (u16(list, x) !== 1) continue;
       let p = x + 4;
@@ -58,6 +66,7 @@ async function unzip(file: Blob): Promise<Inside[]> {
       if (head === 0xffffffff) head = big();
     }
     at += 46 + nameLen + extraLen + noteLen;
+    // Folders, and the shadow copies a Mac puts beside each file.
     if (name.endsWith('/') || name.startsWith('__MACOSX/') || /(^|\/)\._/.test(name)) continue;
     out.push({
       name: name.split('/').pop()!,
@@ -95,6 +104,7 @@ export async function unpack(file: Blob, name: string): Promise<Inside[]> {
   return [{ name, bytes: () => file.stream() as ReadableStream<Uint8Array> }];
 }
 
+/** The text in it, a piece at a time. Matomo writes for Excel, in 16-bit letters; everybody else in UTF-8. */
 export async function* textOf(bytes: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const from = bytes.getReader();
   let dec: TextDecoder | null = null;
@@ -103,6 +113,7 @@ export async function* textOf(bytes: ReadableStream<Uint8Array>): AsyncGenerator
     for (;;) {
       const { done, value } = await from.read();
       if (!dec) {
+        // Two letters tell which it is, and the first piece can be shorter than that.
         const both = new Uint8Array(first.length + (value?.length ?? 0));
         both.set(first);
         if (value) both.set(value, first.length);

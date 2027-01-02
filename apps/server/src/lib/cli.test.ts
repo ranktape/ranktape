@@ -5,8 +5,8 @@ describe('the setup line handed out', () => {
   test('a copy from an https server finds it alone, so the line stays short', () => {
     expect(
       needsAppFlag(
-        'npx --yes --prefer-offline https://omh.example.com/cli/ranktape-0123abcd99.tgz',
-        'https://omh.example.com',
+        'npx --yes --prefer-offline https://rt.example.com/cli/ranktape-0123abcd99.tgz',
+        'https://rt.example.com',
       ),
     ).toBe(false);
   });

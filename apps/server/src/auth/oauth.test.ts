@@ -8,6 +8,10 @@ import { createSession, createTeam, createUser, DEMO_EMAIL, findUserByEmail } fr
 import { MCP_RESOURCE } from './oauth';
 import { RENEW_AGAIN_MS, revokeGrant } from './oauth-store';
 
+/**
+ * An AI app (Claude, ChatGPT, Cursor…) connecting to RankTape the way the MCP spec describes: discovery →
+ * dynamic registration → consent → code + PKCE → tokens → tools → refresh.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const call = (path: string, init: RequestInit = {}) => app.fetch(new Request('http://localhost:3300' + path, init));
 const REDIRECT = 'http://127.0.0.1:33418/callback';
@@ -20,7 +24,7 @@ beforeAll(async () => {
   const user = await createUser({ email: 'ai-owner@example.com', password: 'a long enough password', verified: true });
   teamId = (await createTeam('AI workspace', user.id)).id;
   await createSite({ domain: 'ai-shop.example', teamId });
-  cookie = `omh_s=${await createSession(user.id)}`;
+  cookie = `rt_s=${await createSession(user.id)}`;
 });
 
 function pkce() {
@@ -28,6 +32,7 @@ function pkce() {
   return { verifier, challenge: createHash('sha256').update(verifier).digest('base64url') };
 }
 
+/** Consent: the signed-in person picks the workspace and allows access. Returns the code. */
 async function authorize(
   challenge: string,
   scope = 'read',
@@ -111,6 +116,7 @@ describe('connecting an AI app', () => {
   });
 
   test('forty people of one AI app, which all come from one address, can connect in the same hour', async () => {
+    // From an address of their own, as the server sees it: the other tests share the one without a name.
     const from = (address: string) => ({ server: { requestIP: () => ({ address, port: 1, family: 'IPv4' }) } });
     const one = (address: string) =>
       app.fetch(
@@ -127,8 +133,10 @@ describe('connecting an AI app', () => {
       );
     const all = await Promise.all(Array.from({ length: 40 }, () => one('203.0.113.9')));
     expect(all.filter((r) => r.status !== 201).length).toBe(0);
+    // Still not a door for filling our tables.
     const more = await Promise.all(Array.from({ length: 40 }, () => one('203.0.113.9')));
     expect(more.some((r) => r.status === 429)).toBe(true);
+    // And nobody else waits for it.
     expect((await one('203.0.113.10')).status).toBe(201);
   });
 
@@ -151,7 +159,7 @@ describe('connecting an AI app', () => {
     ).toBe('invalid_grant');
     const t = await token({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier });
     expect(t.status).toBe(200);
-    expect(t.json.access_token).toStartWith('omhat_');
+    expect(t.json.access_token).toStartWith('rtat_');
 
     const init = await mcp(t.json.access_token!, 'initialize', {
       protocolVersion: '2025-06-18',
@@ -159,6 +167,8 @@ describe('connecting an AI app', () => {
       clientInfo: { name: 'test', version: '1' },
     });
     expect(init.json.result.serverInfo.name).toBeTruthy();
+    // Every tool by name (/mcp?tools=all). /mcp shows a short list and find_tools for the rest:
+    // mcp/front.test.ts.
     const tools = (await mcp(t.json.access_token!, 'tools/list', {}, '/mcp?tools=all')).json.result.tools.map(
       (x: { name: string }) => x.name,
     );
@@ -175,6 +185,8 @@ describe('connecting an AI app', () => {
       'set_tracking_domain',
     ])
       expect(tools).toContain(name);
+    // Mentions were removed on 2 Nov (they needed a paid 𝕏 token) and came back on 21 Dec from free sources
+    // and capped Google (README decisions): a read tool like the others.
     expect(tools).toContain('get_mentions');
     expect(tools.length).toBeGreaterThanOrEqual(48);
     for (const name of ['add_site', 'get_setup_status', 'connect_payment', 'disconnect_payment', 'report_setup_step'])
@@ -188,10 +200,13 @@ describe('connecting an AI app', () => {
     });
     expect(write.json.result.isError).toBe(true);
 
+    // Refresh: a new pair, and the old refresh token is spent.
     const r = await token({ grant_type: 'refresh_token', refresh_token: t.json.refresh_token! });
     expect(r.status).toBe(200);
     expect(r.json.refresh_token).not.toBe(t.json.refresh_token);
     expect((await mcp(r.json.access_token!, 'tools/list')).status).toBe(200);
+    // Someone replays the old refresh token later on (within a minute it is the app itself, asking again: the
+    // next test).
     await db.run(
       'UPDATE oauth_tokens SET revoked_at = revoked_at - ? WHERE token_hash = ?',
       RENEW_AGAIN_MS + 1000,
@@ -213,6 +228,7 @@ describe('connecting an AI app', () => {
     const renew = (refresh: string) => token({ grant_type: 'refresh_token', refresh_token: refresh });
     const works = async (access: string) => (await mcp(access, 'tools/list')).status === 200;
 
+    // The first answer never reaches the app, so it sends the same token again.
     const a = await connect();
     const lost = await renew(a.refresh_token!);
     const again = await renew(a.refresh_token!);
@@ -221,11 +237,13 @@ describe('connecting an AI app', () => {
     expect((await renew(again.json.refresh_token!)).status).toBe(200);
     expect(lost.json.refresh_token).not.toBe(again.json.refresh_token);
 
+    // Two chats open at once, both renewing with the token they share.
     const b = await connect();
     const both = await Promise.all([renew(b.refresh_token!), renew(b.refresh_token!), renew(b.refresh_token!)]);
     expect(both.map((r) => r.status)).toEqual([200, 200, 200]);
     for (const r of both) expect(await works(r.json.access_token!)).toBe(true);
 
+    // The owner disconnects the app a moment after it renewed: neither token brings it back.
     const d = await connect();
     const next = await renew(d.refresh_token!);
     const { family } = (await db.get<{ family: string }>(
@@ -263,6 +281,7 @@ describe('connecting an AI app', () => {
     expect(typo).toContain('No argument called start_date');
     expect(typo).toContain('This tool takes: site, period');
     expect(typo).not.toContain('MCP error');
+    // Some apps send a placeholder to tools that take nothing.
     expect(await say('list_sites', { random_string: 'x' })).toContain('ai-shop.example');
 
     const tools = (await mcp(access, 'tools/list', {}, '/mcp?tools=all')).json.result.tools as Array<{
@@ -272,6 +291,7 @@ describe('connecting an AI app', () => {
     const schema = (name: string) => tools.find((t) => t.name === name)!.inputSchema;
     expect(schema('get_overview').additionalProperties).toBe(false);
     expect(schema('run_funnel').properties.breakdown.enum).toContain('channel');
+    // Journeys' page has its own name, so a custom period's "from" stays a date.
     expect(schema('get_journeys').properties.page).toBeTruthy();
     expect(schema('get_journeys').properties.from.pattern).toBeTruthy();
   });
@@ -282,7 +302,7 @@ describe('connecting an AI app', () => {
     const { verifier, challenge } = pkce();
     const code = (
       await authorize(challenge, 'write', 'allow', {
-        cookie: `omh_s=${await createSession(demo.id)}`,
+        cookie: `rt_s=${await createSession(demo.id)}`,
         teamId: demoTeam,
         label: 'Demo workspace',
       })

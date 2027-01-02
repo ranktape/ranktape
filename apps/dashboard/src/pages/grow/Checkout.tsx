@@ -10,6 +10,11 @@ import { Spinner } from '../../components/ui';
 import { CopyPrompt, useCli } from './shared';
 import { BTN } from './trafficKit';
 
+/**
+ * Can an AI buy from you? One road, five stops. Where it stops is the whole story. The words only appear when
+ * you press a stop.
+ */
+
 type StepId = 'door' | 'offer' | 'price' | 'cart' | 'checkout';
 type Reason =
   | 'bot_check'
@@ -49,6 +54,7 @@ const NAMES: Record<StepId, string> = {
   checkout: 'Checkout',
 };
 
+/** Software has no cart. There, this step is a real button an AI can press. */
 const nameOf = (id: StepId, kind: Check['kind']) => (id === 'cart' && kind === 'other' ? 'Button' : NAMES[id]);
 
 const PASSED: Record<StepId, string> = {
@@ -94,6 +100,7 @@ const SIGNALS: Array<[keyof Check['signals'], string, string]> = [
 ];
 
 function Mark({ state, size, blank }: { state: Step['state']; size: number; blank?: boolean }) {
+  // Solid greys, never see-through: the road runs underneath.
   if (blank) return <span className="block rounded-full bg-[var(--s1-bar)]" style={{ width: size, height: size }} />;
   if (state === 'pass') {
     return (
@@ -122,6 +129,12 @@ function Mark({ state, size, blank }: { state: Step['state']; size: number; blan
   );
 }
 
+/**
+ * Five stops on one line. They land one after another, and the line between two stops draws in ink once both
+ * are passed. While it walks, the stops breathe in turn like footsteps. Each stop is a button: it lifts under
+ * the pointer. Each stretch of line sits in the stop after it but reaches back to the one before, so the
+ * stops are raised above every line.
+ */
 function Road({
   steps,
   kind,
@@ -231,6 +244,7 @@ export function CheckoutTab() {
     }
   });
 
+  // The first time someone opens this, walk the road. Nothing to press.
   const started = useRef(false);
   useEffect(() => {
     if (!q.data || q.data.check || q.data.running || !edit || started.current) return;
@@ -238,6 +252,7 @@ export function CheckoutTab() {
     void run(true);
   }, [q.data, edit]);
 
+  // Without the live stream, still notice when it's done.
   useEffect(() => {
     if (!running) return;
     const t = setInterval(() => reload.current(), 4000);
@@ -248,6 +263,7 @@ export function CheckoutTab() {
   }, [q.data]);
 
   if (q.error && !q.data) return <div className="grid h-60 place-items-center text-[17px] text-muted">{q.error}</div>;
+  // The road is there from the first moment, breathing until its answer lands.
   if (!q.data) {
     return (
       <section className="card p-5 sm:p-8" aria-busy="true">

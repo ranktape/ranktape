@@ -21,6 +21,7 @@ import {
   type SetupOptions,
 } from '../setup/options';
 const TTL_MS = 10 * 60_000;
+// No letters people confuse with each other.
 const CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ23456789';
 
 interface DeviceRow {
@@ -46,6 +47,7 @@ const parse = <T>(text: string): T | null => {
   }
 };
 
+/** "Sams-MacBook · Claude Code" → the computer, and the AI on it. */
 const regions = new Intl.DisplayNames(['en'], { type: 'region' });
 const countryName = (code: string): string => {
   try {
@@ -74,14 +76,17 @@ async function byCode(raw: string): Promise<DeviceRow | null> {
 
 export const cliRoutes = new Hono<AppEnv>();
 
+/** Step 1: the CLI asks to be signed in. */
 cliRoutes.post('/device', async (c) => {
   if (!limits.cliDevice.take(clientIp(c) || 'unknown'))
     throw new HttpError(429, 'Too many attempts. Try again in a few minutes.');
   const body = await readJson<{ name?: string; domain?: string; plan?: unknown }>(c);
-  const device = `omhd_${randomToken(32)}`;
+  const device = `rtd_${randomToken(32)}`;
   const code = randomId(8, CODE_ALPHABET);
   const now = Date.now();
   const plan = cleanPlan(body?.plan);
+  // Shown on the approval screen, the way Vercel and GitHub do: a request from a city you're not in is a
+  // warning sign.
   const geo = readGeo(c.req.raw.headers, clientIp(c));
   const place = [geo.city, geo.country ? countryName(geo.country) : ''].filter(Boolean).join(', ');
   await db.run('DELETE FROM cli_devices WHERE expires_at < ?', now);
@@ -107,6 +112,10 @@ cliRoutes.post('/device', async (c) => {
   });
 });
 
+/**
+ * Step 3: the CLI keeps asking. Once approved it gets a key, once. The key is only made at this moment, so
+ * it's never stored in the clear.
+ */
 cliRoutes.post('/token', async (c) => {
   const ip = clientIp(c) || 'unknown';
   if (!limits.cliPoll.take(ip)) throw new HttpError(429, 'Slow down.');
@@ -134,6 +143,7 @@ cliRoutes.post('/token', async (c) => {
   });
 });
 
+/** Step 2: the person, logged in, sees who is asking. */
 cliRoutes.get('/device/:code', async (c) => {
   currentUser(c);
   if (!limits.cliLookup.take(clientIp(c) || 'unknown'))
@@ -142,6 +152,7 @@ cliRoutes.get('/device/:code', async (c) => {
   if (!row || row.status !== 'pending')
     throw new HttpError(404, 'This code has expired, or has already been used. Run the command again.', 'not_found');
   const user = currentUser(c);
+  // The command named a site that isn't in this account yet: approving can add it in one go.
   const wanted = row.domain ? parseDomain(row.domain) : null;
   const existing = wanted && !wanted.problem ? getSite(wanted.domain) : undefined;
   const mine = existing?.team_id ? Boolean(await roleIn(existing.team_id, user.id)) : false;
@@ -163,6 +174,7 @@ cliRoutes.get('/device/:code', async (c) => {
     canAdd,
     canAddOther: (await teamsForUser(user.id)).some((t) => ROLE_RANK[t.role] >= ROLE_RANK.admin),
     takenElsewhere: Boolean(existing && !mine),
+    /** what setup would do, as the computer found it. Missing for a plain `connect` */
     plan: plan && { ...plan, payments: plan.payments?.map((p) => ({ ...p, name: providerById(p.id)?.name ?? p.id })) },
     options: startingOptions(plan),
   });
@@ -171,9 +183,11 @@ cliRoutes.get('/device/:code', async (c) => {
 const Approve = z.object({
   site: z.string().min(1).max(200).optional(),
   add: z.boolean().optional(),
+  /** when the computer didn't say which website, the person types it */
   domain: z.string().min(3).max(253).optional(),
   timezone: z.string().max(80).optional(),
   currency: z.string().max(3).optional(),
+  /** what the AI may do, as chosen on the screen */
   options: OptionsBody.optional(),
 });
 
@@ -194,11 +208,16 @@ cliRoutes.post('/device/:code/approve', async (c) => {
   if (!site || !role) throw new HttpError(404, 'Site not found', 'not_found');
   if (ROLE_RANK[role] < ROLE_RANK.member)
     throw new HttpError(403, 'You need at least the member role to connect a computer.', 'forbidden');
+  // What the AI may do. Only for a setup (the computer sent what it found); a plain `connect` has nothing to
+  // choose.
   const plan = parse<Plan>(row.plan);
   let options: SetupOptions | null = null;
   if (plan) {
     options = applyChange(startingOptions(plan), parsed.data.options ?? {});
+    // The command shown is the only one allowed, and only when the project named one.
     if (options.deploy && plan.deploy) options.deployCommand = plan.deploy;
+    // Admins choose for the site, so the next run (or another computer) does the same. A member's choice is
+    // for this run.
     if (ROLE_RANK[role] >= ROLE_RANK.admin) options = await saveOptions(site.id, options, user.name || user.email);
   }
   await db.run(

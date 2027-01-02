@@ -1,5 +1,15 @@
 import { DP_DAYS, dpOf, grown, inAll, nextMark, type People, type Performance, type Way, weekOf } from './performance';
 
+/**
+ * Domain Performance from a server's own log file, for somebody who counts nothing yet. Nothing leaves the
+ * computer.
+ *
+ * A log has no people in it, only requests. So a person is one address with one browser, robots are left out
+ * by the name they give, and those that call themselves Chrome and never load a style, a script or a picture
+ * are left out too: a browser can't help loading them. It is a little less exact than counting in the page: a
+ * phone that changes networks is two people here.
+ */
+
 export interface Line {
   ip: string;
   ua: string;
@@ -20,6 +30,7 @@ const pick = (o: Json, keys: string[]): unknown =>
 const text = (v: unknown): string =>
   Array.isArray(v) ? String(v[0] ?? '') : v === undefined || v === null ? '' : String(v);
 
+/** One line of a log, or null when it isn't one we can read. */
 export function readLine(raw: string): Line | null {
   const line = raw.trim();
   if (line.startsWith('{')) {
@@ -29,11 +40,13 @@ export function readLine(raw: string): Line | null {
     } catch {
       return null;
     }
+    // Caddy keeps the request inside; Vercel, Cloudflare and most others lay everything flat.
     const r = { ...o, ...((o.request ?? o.proxy ?? {}) as Json) };
     const heads = Object.fromEntries(
       Object.entries((r.headers ?? {}) as Json).map(([k, v]) => [k.toLowerCase(), text(v)]),
     );
     const when = pick(r, ['ts', 'timestamp', 'time', 'EdgeStartTimestamp', '@timestamp', 'date']);
+    // Seconds, milliseconds or nanoseconds since 1970, or a date in words.
     const num = Number(when);
     const at = Number.isFinite(num) ? (num > 1e17 ? num / 1e6 : num > 1e11 ? num : num * 1000) : Date.parse(text(when));
     const path = text(pick(r, ['uri', 'path', 'ClientRequestURI', 'url', 'request_uri', 'requestPath']));
@@ -66,6 +79,7 @@ export function readLine(raw: string): Line | null {
   };
 }
 
+/** Cubot makes phones, so its name is no robot. */
 const ROBOT =
   /(?<!cu)bot|crawl|spider|slurp|scrap|fetch|monitor|uptime|preview|lighthouse|headless|phantom|curl|wget|python|java\/|go-http|okhttp|axios|node|libwww|facebookexternalhit|whatsapp|telegram|discord|slack|chatgpt-user|claude-user|perplexity-user|gptbot|feed|rss|validator|checker/i;
 const ASSET = /\.(css|m?js|woff2?|ttf|png|jpe?g|gif|svg|webp|avif|ico|mp4|webm)$/i;
@@ -75,6 +89,7 @@ const SEARCH =
   /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|yahoo\.[a-z.]+|yandex\.[a-z.]+|baidu\.com|ecosia\.org|search\.brave\.com|qwant\.com|startpage\.com|naver\.com|kagi\.com|seznam\.cz)$/;
 const AI =
   /(^|\.)(chatgpt\.com|chat\.openai\.com|perplexity\.ai|claude\.ai|gemini\.google\.com|copilot\.microsoft\.com|grok\.com|deepseek\.com|you\.com|meta\.ai|mistral\.ai)$/;
+/** Search companies' other houses: a link in a mail or a document isn't a search. */
 const NOT_SEARCH = /(^|\.)(mail|docs|drive|groups|classroom|sites|calendar|meet)\.(google|yahoo|yandex)\./;
 
 export function wayOf(from: string, path: string, own: string): Way | 'paid' | null {
@@ -93,7 +108,9 @@ export function wayOf(from: string, path: string, own: string): Way | 'paid' | n
   return host || source ? 'links' : 'name';
 }
 
+/** Reads a log line by line, and then says what Domain Performance it makes. */
 export class LogCount {
+  /** person → day → when they first came that day, and how */
   private people = new Map<string, Map<number, { at: number; way: Way }>>();
   private browsers = new Set<string>();
   private assets = false;
@@ -157,6 +174,7 @@ export class LogCount {
     const old = this.read ? this.last - this.first : 0;
     const ways = this.window(this.last, DP_DAYS);
     const people = inAll(ways);
+    // A log that starts at 10:00 and ends at 09:59 four weeks later is four weeks.
     const half = Math.min(DP_DAYS, Math.floor((old / DAY + 0.05) / 14) * 7);
     const [now, before] = half ? [this.window(this.last, half), this.window(this.last - half * DAY, half)] : [];
     const grew =

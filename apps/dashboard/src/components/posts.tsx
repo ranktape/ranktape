@@ -37,12 +37,15 @@ export function Sure({ value, why }: { value: PostConfidence; why?: string }) {
   );
 }
 
+/** What a post is called: its title, or where it stands when it has none. */
 export const postName = (post: PostInfo) =>
   post.title || post.community || post.author || (post.kind === 'link' ? `A link on ${post.platform}` : post.platform);
 
+/** The post's title as a link, and who posted it where. */
 export function PostTitle({ post }: { post: PostInfo }) {
   const href = post.url || post.find_url;
   const title = postName(post);
+  // With no title of its own, a post is named by its community or author: that name isn't said again below.
   const meta = [post.community, post.author, post.posted_at ? timeAgo(post.posted_at) : '']
     .filter((m) => m && m !== title)
     .join(' · ');
@@ -74,6 +77,10 @@ interface PostsData {
   finder: Record<string, { status: string; refreshing: boolean }>;
 }
 
+/**
+ * The posts behind the visits. Platforms often hide the exact page, so posts are also found by searching for
+ * links to the site.
+ */
 export function PostsCard({ only }: { only: string | null }) {
   const { base, qs, site } = useApp();
   const asked = useData<PostsData>(`${base}/posts?${qs}`, 60_000);
@@ -88,6 +95,8 @@ export function PostsCard({ only }: { only: string | null }) {
     Object.entries(d.finder)
       .filter(([name, f]) => statuses.includes(f.status) && !f.refreshing && (!only || name === only))
       .map(([name]) => name);
+  // Searched and found nothing, versus never got to search: a platform that refused us says nothing about
+  // posts.
   const looked = named(['none']);
   const refused = named(['blocked']);
   const failed = named(['error']);

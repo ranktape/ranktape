@@ -10,7 +10,9 @@ import { Button, Card, Empty, ErrorNote, Spinner, Stat, Stats, Tabs } from '../c
 
 interface Retention {
   weeks: number;
+  /** Each group's last number is this week, still going. */
   cohorts: Array<{ cohort: string; size: number; weeks: number[]; counts: number[] }>;
+  /** By week, over the groups for which that week is over; null when it is over for none. */
   average: Array<number | null>;
   available: boolean;
   note: string | null;
@@ -61,6 +63,7 @@ export default function RetentionPage() {
 
   const maxWeek = Math.max(1, ...d.cohorts.map((c) => c.weeks.length - 1));
   const cols = Array.from({ length: maxWeek }, (_, i) => i + 1);
+  // Shade relative to the best return rate (week 0 is always 100%, so it is shown as a count instead).
   const top = Math.max(1, ...d.cohorts.flatMap((c) => c.weeks.slice(1, -1)));
   const shade = (v: number) => {
     if (!v) return { background: 'transparent', color: 'var(--muted)' };

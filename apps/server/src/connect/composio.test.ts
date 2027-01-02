@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { accountsOf, asker, connectLink } from './composio';
 
+/** Composio's answers as its documents describe them. */
 function composio(answers: Record<string, unknown>) {
   const calls: Array<{ url: string; body: any; key: string | null }> = [];
   const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {

@@ -10,6 +10,11 @@ import { Icon } from './icons';
 const HIGH = Math.max(...LAUNCHES.steps.map((s) => s.grew));
 const go = () => navigate({ view: 'grow', params: { tab: 'rewind' } });
 
+/**
+ * Something about their own site for a new owner, before anybody has come: how many of a stranger's questions
+ * the first page answers, and the one to answer next. A small copy of the stairs on Rewind
+ * (pages/grow/Stairs.tsx).
+ */
 export default function FirstStep() {
   const { base } = useApp();
   const more = (
@@ -28,6 +33,7 @@ export default function FirstStep() {
     if (known) setEvery(undefined);
   }, [known]);
 
+  // Nothing of it can be read: what others had is still worth a look.
   if (q.error || (known && front.is !== 'read'))
     return (
       <button

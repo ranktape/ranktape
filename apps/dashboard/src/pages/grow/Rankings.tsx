@@ -18,11 +18,23 @@ import { CopyPrompt, useCli, useNow } from './shared';
 import { BTN, BTN_ICON, BTN_QUIET, pageName, plainSource } from './trafficKit';
 import type { GoogleLook } from './trafficTypes';
 
+/**
+ * Rankings: where the site stands for each search it follows, and who else is there. A search is looked up
+ * the moment it is followed (server grow/bought.ts lookAtOnce) and every week after that; until the first
+ * look is in, Google's own average for it stands there, said as that. On a server with no bought data the
+ * owner's AI looks instead, with a run. All places stand on one shelf: ten slots of a first page, and what is
+ * past it.
+ */
+
 type RankingsData = Rankings & {
   placesAre: string;
+  /** this server looks by itself */
   itself: boolean;
+  /** being looked up this moment */
   looking: string[];
+  /** Google's own average for the followed searches nobody looked up yet */
   waitingGoogle: Record<string, { position: number; impressions: number }>;
+  /** what they could follow next */
   ideas: string[];
 };
 
@@ -34,6 +46,7 @@ const LENSES: Array<[Lens, string, string]> = [
   ['moved', '±', 'Moved since the look before'],
 ];
 
+/** What changed since the look before, in a sentence. */
 function movedSince(r: Pick<RankRow, 'place' | 'was'>): string {
   if (r.was === undefined) return '';
   if (r.place !== null && r.was === null) return 'New in the first ten: it was not among them at the look before.';
@@ -45,6 +58,7 @@ function movedSince(r: Pick<RankRow, 'place' | 'was'>): string {
     : `${r.place < r.was ? 'Up' : 'Down'} from place ${r.was} at the look before.`;
 }
 
+/** The same as a sign: places won or lost, and a word for one that came into the first ten or fell out of it. */
 function Move({ r }: { r: Pick<RankRow, 'place' | 'was'> }) {
   if (r.was === undefined || (r.place === null && r.was === null)) return null;
   if (r.was === null) return <span className="badge badge-good">New</span>;
@@ -52,9 +66,11 @@ function Move({ r }: { r: Pick<RankRow, 'place' | 'was'> }) {
   return r.place === r.was ? null : <Sign now={r.was} before={r.place} as={r.was - r.place} />;
 }
 
+/** Where a search stood at each look. The top is place 1; the bottom is "not in the first ten". */
 function PlaceLine({ looks }: { looks: RankRow['looks'] }) {
   const W = 96;
   const H = 28;
+  // One look is a point, and a site that was never among the ten has no line: there is nothing to draw.
   if (looks.length < 2 || looks.every((l) => l.place === null))
     return <span className="block" style={{ width: W, height: H }} aria-hidden />;
   const pts = looks.slice(-24);
@@ -84,6 +100,7 @@ function PlaceLine({ looks }: { looks: RankRow['looks'] }) {
 
 const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
+/** A row opened: what moved, the first ten as they came, Google's own number beside it, and what to do. */
 function Opened({
   r,
   domain,
@@ -170,6 +187,7 @@ function Opened({
   );
 }
 
+/** One press or a few letters, and it is followed: its place comes in seconds. */
 function Follow({ onFollow }: { onFollow: (query: string, remove: boolean) => void }) {
   const [text, setText] = useState('');
   return (
@@ -206,6 +224,10 @@ function Follow({ onFollow }: { onFollow: (query: string, remove: boolean) => vo
 }
 
 const SLOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+/**
+ * Every search as one square on the slot it holds: page one is the ten on the left, and the first three are
+ * darker.
+ */
 function Shelf({ rows, open, onOpen }: { rows: RankRow[]; open: string | null; onOpen: (query: string) => void }) {
   const on = (p: number | null) => rows.filter((r) => r.place === p);
   const slot = (list: RankRow[], label: string, tone: string) => (
@@ -302,6 +324,7 @@ function Summary({
   );
 }
 
+/** A followed search, looked up already or on its way: then Google's own average stands there, said as that. */
 type Line = { q: string; r?: RankRow };
 
 function Searches({
@@ -480,6 +503,7 @@ export function RankingsTab() {
   reload.current = q.reload;
   useNow(30_000);
 
+  // Each result that arrives says so on the live line: the page asks again a moment later.
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(soon.current), []);
   useLiveEvent<{ type: string }>(base, 'grow', (m) => {
@@ -514,6 +538,7 @@ export function RankingsTab() {
 
   const [open, setOpen] = useState<string | null>(null);
   const d = q.data;
+  // While one is being looked up the page asks again by itself, should the news of it be missed.
   const looking = Boolean(d?.looking.length);
   useEffect(() => {
     if (!looking) return;

@@ -1,27 +1,48 @@
 import type { Said } from '../mentions/match';
 
+/**
+ * Public posts that link to a site, and what a visit's referrer says about the post it came from. Pure
+ * functions only (no database, no network), so every rule here is tested directly.
+ */
+
+/** How sure we are which post a visit came from. Shown as is in the dashboard and to AI tools. */
 export type Confidence = 'exact' | 'very_likely' | 'likely' | 'maybe';
 
 export const CONFIDENCES: Confidence[] = ['exact', 'very_likely', 'likely', 'maybe'];
 
+/**
+ * post, comment: something people wrote · link: a short link we can see but not open (t.co/abc) · place: a
+ * community or profile page (we know where, not which post)
+ */
 type PostKind = 'post' | 'comment' | 'link' | 'place';
 
 export interface SocialPost {
+  /** the platform's name exactly as visits carry it in `source`: Reddit, Hacker News… */
   platform: string;
+  /** the platform's own id for it */
   external_id: string;
   kind: PostKind;
+  /** the post itself ('' when we can't open it) */
   url: string;
+  /** a search that finds it, when we only know its short link */
   find_url?: string;
   title: string;
+  /** u/name, @handle… ('' when unknown) */
   author: string;
+  /** r/macapps… ('' when none) */
   community: string;
+  /** the thread a comment or answer belongs to ('' for posts) */
   parent_id: string;
+  /** pages of the site the post links to: '/', '/mac' */
   targets: string[];
   posted_at: number;
   score: number | null;
   comments: number | null;
+  /** a name search: where it says the site's name */
   said?: Said;
 }
+
+// text helpers
 
 const ENTITIES: Record<string, string> = {
   amp: '&',
@@ -50,6 +71,7 @@ const ENTITIES: Record<string, string> = {
   deg: '°',
 };
 
+/** &amp; &#39; &#x27; and friends. */
 export function decodeEntities(s: string): string {
   return s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (m, e: string) => {
     if (e[0] === '#') {
@@ -67,6 +89,7 @@ export function stripTags(html: string): string {
     .trim();
 }
 
+/** The site's bare host: no port, no www. */
 export function siteHost(domain: string): string {
   return domain
     .trim()
@@ -76,6 +99,7 @@ export function siteHost(domain: string): string {
     .replace(/\.$/, '');
 }
 
+/** Websites only: no lookups for localhost, demo or private names. */
 export function isPublicDomain(domain: string): boolean {
   const h = siteHost(domain);
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) return false;
@@ -83,6 +107,7 @@ export function isPublicDomain(domain: string): boolean {
   return !/\.(local|localhost|test|internal|example|invalid|lan|home|corp)$/.test(h);
 }
 
+/** A page path the way we compare them: no query, no trailing slash or punctuation, lower case. */
 export function normPath(p: string): string {
   let s = (p || '').split(/[?#]/)[0] ?? '';
   try {
@@ -97,6 +122,10 @@ export function normPath(p: string): string {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const linkReCache = new Map<string, RegExp>();
 
+/**
+ * Every page of the site that a piece of text or HTML links to or names ("clipfen.com/mac"). Other sites that
+ * only end the same way (notclipfen.com) and email addresses don't count.
+ */
 export function linksTo(text: string, domain: string): string[] {
   const host = siteHost(domain);
   if (!host || !text) return [];
@@ -116,6 +145,8 @@ export function linksTo(text: string, domain: string): string[] {
   }
   return [...out];
 }
+
+// what a referrer says
 
 function slugTitle(slug: string | undefined): string {
   if (!slug) return '';
@@ -143,12 +174,17 @@ function make(p: Partial<SocialPost> & Pick<SocialPost, 'platform' | 'external_i
 }
 
 interface FromReferrer {
+  /** post: the referrer is the post itself · link: a short link to one post · place: a community or profile */
   kind: 'post' | 'link' | 'place';
   post: SocialPost;
 }
 
 const is = (host: string, re: RegExp) => re.test(host);
 
+/**
+ * The post (or community, or profile) a referrer address points at, from the address alone. Only the path
+ * counts: browsers drop the query string before we see it.
+ */
 export function fromReferrer(host: string, path: string): FromReferrer | null {
   const h = (host || '').toLowerCase().replace(/^www\./, '');
   const p = path || '';
@@ -437,8 +473,10 @@ export function fromReferrer(host: string, path: string): FromReferrer | null {
   return null;
 }
 
+/** Platforms where the post finder can look for posts itself (they have free public search). */
 const SEARCHABLE = ['Reddit', 'Hacker News', 'Bluesky', 'Lobsters', 'Stack Overflow'];
 
+/** Platforms whose visits can be tied to a post: searchable ones, plus those whose addresses name the post. */
 export const POST_PLATFORMS = [
   ...SEARCHABLE,
   'X (Twitter)',
@@ -450,4 +488,5 @@ export const POST_PLATFORMS = [
   'Facebook',
 ];
 
+/** One key per post across reports. */
 export const postKey = (p: Pick<SocialPost, 'platform' | 'external_id'>) => `${p.platform}|${p.external_id}`;

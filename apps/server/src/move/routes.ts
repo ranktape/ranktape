@@ -7,6 +7,10 @@ import { activeJob, defineJob, enqueue, jobOf } from '../ops/queue';
 import { makeTicket, pack, packed, readTicket } from './pack';
 import { bring, broughtBefore, MoveError, readLink, type Progress } from './unpack';
 
+/**
+ * Taking a website along to another RankTape, and bringing one here (pack.ts, unpack.ts). Both are an owner's
+ * own press.
+ */
 export const moveRoutes = new Hono<AppEnv>();
 const tickets = new RateLimiter(5, 1 / 60);
 const tries = new RateLimiter(5, 1 / 60);
@@ -22,6 +26,7 @@ defineJob<{ site: string; link: string }>('bring-site', {
     try {
       await bring(site, job.payload.link, (p) => ctx.progress(p), ctx.signal);
     } catch (e) {
+      // Trying again wouldn't change it: it is said on the screen, and the job is over.
       if (!(e instanceof MoveError)) throw e;
       ctx.progress({ stopped: e.message });
     }
@@ -37,6 +42,7 @@ moveRoutes.post('/:site/along/link', async (c) => {
   return c.json(await makeTicket(site, user.id), 201);
 });
 
+/** How far it is, for the screen. */
 moveRoutes.get('/:site/along', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   const [done, going] = await Promise.all([broughtBefore(site.id), activeJob(jobId(site))]);
@@ -73,6 +79,10 @@ moveRoutes.post('/:site/along', async (c) => {
   return c.json({ state: 'coming', rows: 0, of: 0 }, 202);
 });
 
+/**
+ * What the other RankTape reads. The link is the key: it was made by the owner, it is good for a day, and
+ * only for this website.
+ */
 export const moveDoor = new Hono<AppEnv>();
 const reading = new Set<string>();
 moveDoor.get('/:token', async (c) => {
@@ -87,6 +97,8 @@ moveDoor.get('/:token', async (c) => {
       reading.delete(t.site.id);
     }
   })();
+  // The first line is made before the answer starts: when that fails it is said, and whoever hangs up always
+  // ends the reading.
   const first = await watched.next();
   return new Response(packed(watched, first.done ? [] : [first.value]), {
     headers: {

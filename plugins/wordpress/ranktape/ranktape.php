@@ -57,7 +57,7 @@ function ranktape_print_scripts() {
 	}
 	$server  = untrailingslashit( $s['server'] );
 	$tracker = array(
-		'src'       => esc_url( $s['own_domain'] ? $s['own_domain'] . '/s.js' : $server . '/js/omh.js' ),
+		'src'       => esc_url( $s['own_domain'] ? $s['own_domain'] . '/s.js' : $server . '/js/rt.js' ),
 		'defer'     => true,
 		'data-site' => $s['domain'],
 	);
@@ -81,10 +81,10 @@ function ranktape_print_scripts() {
 	}
 
 	if ( $s['match_orders'] && class_exists( 'WooCommerce' ) ) {
-		// Keep the visit reference (omh.ref(): a random id, no personal data) in a first-party
+		// Keep the visit reference (rt.ref(): a random id, no personal data) in a first-party
 		// session cookie, so the order can be matched to the visit when it is placed.
 		wp_print_inline_script_tag(
-			'(function(){function s(){try{var r=window.omh&&window.omh.ref&&window.omh.ref();if(r){document.cookie="omh_ref="+encodeURIComponent(r)+"; path=/; SameSite=Lax"+(location.protocol==="https:"?"; Secure":"")}}catch(e){}}document.addEventListener("DOMContentLoaded",function(){setTimeout(s,50)});window.addEventListener("pagehide",s)})();'
+			'(function(){function s(){try{var r=window.rt&&window.rt.ref&&window.rt.ref();if(r){document.cookie="rt_ref="+encodeURIComponent(r)+"; path=/; SameSite=Lax"+(location.protocol==="https:"?"; Secure":"")}}catch(e){}}document.addEventListener("DOMContentLoaded",function(){setTimeout(s,50)});window.addEventListener("pagehide",s)})();'
 		);
 	}
 }
@@ -188,24 +188,24 @@ add_action(
 
 /** The visit reference saved by the browser, if it looks valid. */
 function ranktape_ref_from_cookie() {
-	if ( empty( $_COOKIE['omh_ref'] ) ) {
+	if ( empty( $_COOKIE['rt_ref'] ) ) {
 		return '';
 	}
-	$ref = sanitize_text_field( wp_unslash( $_COOKIE['omh_ref'] ) );
+	$ref = sanitize_text_field( wp_unslash( $_COOKIE['rt_ref'] ) );
 	return preg_match( '/^[A-Za-z0-9_:.-]{3,80}$/', $ref ) ? $ref : '';
 }
 
 /** Save the visit reference on a new order (classic and block checkout). RankTape reads it from the order webhook. */
 function ranktape_save_order_ref( $order ) {
 	$s = ranktape_settings();
-	if ( ! $s['match_orders'] || ! ( $order instanceof WC_Order ) || $order->get_meta( 'omh_ref' ) ) {
+	if ( ! $s['match_orders'] || ! ( $order instanceof WC_Order ) || $order->get_meta( 'rt_ref' ) ) {
 		return;
 	}
 	$ref = ranktape_ref_from_cookie();
 	if ( '' === $ref ) {
 		return;
 	}
-	$order->update_meta_data( 'omh_ref', $ref );
+	$order->update_meta_data( 'rt_ref', $ref );
 	$order->save();
 }
 add_action( 'woocommerce_checkout_order_created', 'ranktape_save_order_ref' );
@@ -343,13 +343,13 @@ function ranktape_settings_page() {
 			<?php settings_fields( 'ranktape' ); ?>
 			<table class="form-table" role="presentation">
 				<tr>
-					<th scope="row"><label for="omh-domain"><?php esc_html_e( 'Site in RankTape', 'ranktape' ); ?></label></th>
-					<td><input id="omh-domain" class="regular-text" name="<?php echo esc_attr( $name ); ?>[domain]" value="<?php echo esc_attr( $s['domain'] ); ?>">
+					<th scope="row"><label for="rt-domain"><?php esc_html_e( 'Site in RankTape', 'ranktape' ); ?></label></th>
+					<td><input id="rt-domain" class="regular-text" name="<?php echo esc_attr( $name ); ?>[domain]" value="<?php echo esc_attr( $s['domain'] ); ?>">
 					<p class="description"><?php esc_html_e( 'The domain you added in RankTape, e.g. example.com.', 'ranktape' ); ?></p></td>
 				</tr>
 				<tr>
-					<th scope="row"><label for="omh-own"><?php esc_html_e( 'Own tracking domain', 'ranktape' ); ?></label></th>
-					<td><input id="omh-own" class="regular-text code" placeholder="https://data.example.com/abc12345" name="<?php echo esc_attr( $name ); ?>[own_domain]" value="<?php echo esc_attr( $s['own_domain'] ); ?>">
+					<th scope="row"><label for="rt-own"><?php esc_html_e( 'Own tracking domain', 'ranktape' ); ?></label></th>
+					<td><input id="rt-own" class="regular-text code" placeholder="https://data.example.com/abc12345" name="<?php echo esc_attr( $name ); ?>[own_domain]" value="<?php echo esc_attr( $s['own_domain'] ); ?>">
 					<p class="description"><?php esc_html_e( 'Optional. Stops most ad blockers hiding your visitors. Set it up in RankTape → Settings → Install, then paste the address it gives you here.', 'ranktape' ); ?></p></td>
 				</tr>
 				<tr>
@@ -360,8 +360,8 @@ function ranktape_settings_page() {
 					</td>
 				</tr>
 				<tr>
-					<th scope="row"><label for="omh-widget"><?php esc_html_e( 'Live visitors widget', 'ranktape' ); ?></label></th>
-					<td><input id="omh-widget" class="regular-text code" placeholder="pk_…" name="<?php echo esc_attr( $name ); ?>[widget_key]" value="<?php echo esc_attr( $s['widget_key'] ); ?>">
+					<th scope="row"><label for="rt-widget"><?php esc_html_e( 'Live visitors widget', 'ranktape' ); ?></label></th>
+					<td><input id="rt-widget" class="regular-text code" placeholder="pk_…" name="<?php echo esc_attr( $name ); ?>[widget_key]" value="<?php echo esc_attr( $s['widget_key'] ); ?>">
 					<p class="description"><?php esc_html_e( 'Paste the public key from RankTape → Widget to show the real number of people on your site. Leave empty to hide it.', 'ranktape' ); ?></p></td>
 				</tr>
 				<?php if ( $woo ) : ?>
@@ -382,8 +382,8 @@ function ranktape_settings_page() {
 				</tr>
 				<?php endif; ?>
 				<tr>
-					<th scope="row"><label for="omh-server"><?php esc_html_e( 'RankTape server', 'ranktape' ); ?></label></th>
-					<td><input id="omh-server" class="regular-text code" name="<?php echo esc_attr( $name ); ?>[server]" value="<?php echo esc_attr( $s['server'] ); ?>">
+					<th scope="row"><label for="rt-server"><?php esc_html_e( 'RankTape server', 'ranktape' ); ?></label></th>
+					<td><input id="rt-server" class="regular-text code" name="<?php echo esc_attr( $name ); ?>[server]" value="<?php echo esc_attr( $s['server'] ); ?>">
 					<p class="description"><?php esc_html_e( 'Only change this if you run RankTape on your own server.', 'ranktape' ); ?></p></td>
 				</tr>
 			</table>
@@ -403,7 +403,7 @@ add_action(
 			return;
 		}
 		$text = '<p>' . esc_html__( 'We use RankTape to understand how visitors use this site and which pages lead to purchases. RankTape does not use cookies by default and does not store IP addresses; visitors are counted with a daily-changing anonymous hash. Location is only kept at city level.', 'ranktape' ) . '</p>'
-			. '<p>' . esc_html__( 'When you place an order, a random visit reference (the omh_ref cookie, removed when you close the browser) is saved with the order so we can see which page or campaign led to it. It contains no personal data.', 'ranktape' ) . '</p>';
+			. '<p>' . esc_html__( 'When you place an order, a random visit reference (the rt_ref cookie, removed when you close the browser) is saved with the order so we can see which page or campaign led to it. It contains no personal data.', 'ranktape' ) . '</p>';
 		wp_add_privacy_policy_content( 'RankTape', wp_kses_post( $text ) );
 	}
 );

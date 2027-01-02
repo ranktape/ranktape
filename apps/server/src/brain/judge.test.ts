@@ -29,6 +29,7 @@ const run = (
 
 describe('what came of a job', () => {
   test('says nothing before enough days have passed, and names the day it will look', () => {
+    // Google's days are final three days later, so a place is looked at after two weeks and three days.
     expect(judgeFrom('place', '2026-12-01')).toBe('2026-12-18');
     expect(judgeFrom('presses', '2026-12-01')).toBe('2026-12-08');
     for (const what of Object.keys(WAIT) as Array<WeekMeasure['what']>) {
@@ -38,6 +39,7 @@ describe('what came of a job', () => {
     expect(run('place', 13, { days: 3, now: 2, of: 500 }, { today: '2026-12-17' }).says).toBe(
       'Too early to say. We look on 18 December.',
     );
+    // The calendar says yes, but Google's own days stop earlier.
     expect(run('place', 13, { days: 9, now: 2, of: 500 }).verdict).toBe('early');
   });
 
@@ -54,6 +56,7 @@ describe('what came of a job', () => {
       verdict: 'worse',
       says: '“gst invoice” slipped from place 8 to 11.',
     });
+    // One place at place 13 is Google breathing.
     expect(run('place', 13, { days: 20, now: 12, of: 300 })).toMatchObject({
       verdict: 'same',
       says: '“gst invoice” is still around place 12.',
@@ -78,6 +81,7 @@ describe('what came of a job', () => {
       verdict: 'same',
       says: 'Google still hardly shows you for “late fee calculator”.',
     });
+    // Known before, and gone since: that is not the same thing.
     expect(run('place', 13, { days: 42, now: 0, of: 0 }).verdict).toBe('unknown');
   });
 

@@ -2,7 +2,23 @@ import { useState, type ReactNode } from 'react';
 import { Icon } from './icons';
 import { Button, Modal } from './ui';
 
+/**
+ * Every button that leads to Google, while Google hasn't checked this server's app there.
+ *
+ * Google shows its own warning to whoever gives an unchecked app their Search Console, and somebody who meets
+ * it without a word turns back. So the button carries an (i) with what is going on, and the first press in a
+ * browser says it before Google does. Once Google has checked it, or when only your own organisation uses it,
+ * GOOGLE_CHECKED=1 in .env makes all of this a plain link again.
+ */
+
+const TITLE = 'Google shows a warning first';
+const ABOUT = 'About Google’s warning';
+const WARNS =
+  'This server asks Google with an app of its own, and Google has not checked that app. So it shows a warning first. The way on is small:';
+const WHO = 'You can sign in with Google. Or type that same email instead: it opens the same account.';
+
 const TOLD = 'rt-google-told';
+/** This browser was told about Google's warning, or came to it by the button once. */
 export const told = (): boolean => {
   try {
     return localStorage.getItem(TOLD) === '1';
@@ -12,17 +28,22 @@ export const told = (): boolean => {
 };
 
 interface Props {
+  /** me.features.googleChecking */
   checking: boolean | undefined;
   href: string;
+  /** what this press asks Google for: the searches (with Google's warning), or only who they are (without) */
   asks?: 'searches' | 'who';
   className: string;
+  /** around the button and its (i), where the button fills its row */
   wide?: boolean;
   children: ReactNode;
 }
 
 export function ToGoogle({ checking, href, asks = 'searches', className, wide, children }: Props) {
   const [open, setOpen] = useState(false);
-  if (!checking)
+  // Google warns about an app that asks for somebody's searches, never about one that only asks who they are.
+  const plain = !checking || asks === 'who';
+  if (plain)
     return (
       <a href={href} className={className} data-open-google>
         {children}
@@ -35,7 +56,7 @@ export function ToGoogle({ checking, href, asks = 'searches', className, wide, c
         className={`${className} ${wide ? 'w-full' : '!pr-12'}`}
         data-open-google
         onClick={(e) => {
-          if (asks === 'who' || told() || e.metaKey || e.ctrlKey) return;
+          if (told() || e.metaKey || e.ctrlKey) return;
           e.preventDefault();
           setOpen(true);
         }}
@@ -45,7 +66,7 @@ export function ToGoogle({ checking, href, asks = 'searches', className, wide, c
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Google is still checking RankTape"
+        aria-label={ABOUT}
         aria-haspopup="dialog"
         data-google-why
         className={`absolute inset-y-0 right-0 grid place-items-center rounded-[inherit] opacity-70 hover:opacity-100 ${wide ? 'w-14' : 'w-12'}`}
@@ -57,6 +78,10 @@ export function ToGoogle({ checking, href, asks = 'searches', className, wide, c
   );
 }
 
+/**
+ * What is going on, what Google will show, and the way on. Also opened by Connect's tiles, which ask the
+ * server first where to go.
+ */
 export function GoogleSheet({
   open,
   onClose,
@@ -83,7 +108,7 @@ export function GoogleSheet({
       open={open}
       onClose={onClose}
       width={460}
-      title="Google is still checking us"
+      title={TITLE}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -98,17 +123,11 @@ export function GoogleSheet({
       <div className="text-left text-[16px] leading-snug text-ink-2" data-google-sheet>
         {asks === 'searches' ? (
           <>
-            <p>
-              RankTape is new, and Google’s check takes some days. Until it is done, Google shows a warning first. The
-              way on is small:
-            </p>
+            <p>{WARNS}</p>
             <Warning />
           </>
         ) : (
-          <p>
-            RankTape is new, and Google’s check takes some days. You can sign in with Google today. Or type that same
-            email instead: it opens the same account.
-          </p>
+          <p>{WHO}</p>
         )}
         <ul className="mt-4 grid gap-2.5">
           {(asks === 'searches'
@@ -136,6 +155,10 @@ export function GoogleSheet({
   );
 }
 
+/**
+ * Google's warning, drawn small: first "Advanced" is pressed, then the line that opens under it (styles.css
+ * .gw).
+ */
 function Warning() {
   return (
     <div

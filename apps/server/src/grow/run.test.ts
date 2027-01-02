@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher, Run, RunSheet } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-run-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-run-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -13,6 +13,11 @@ const { cliCommand } = await import('../lib/cli');
 const { setupStatus } = await import('../setup/routes');
 const t = await import('./traffic');
 const r = await import('./run');
+
+/**
+ * A run: one press, everything is looked at again. We read the site ourselves; the owner's AI looks up the
+ * searches and asks the questions. What the screen counts is only what arrived.
+ */
 
 type FakePage = { status?: number; text?: string };
 function web(pages: Record<string, FakePage>) {
@@ -60,6 +65,7 @@ const results = (own?: { domain: string; at: number }) =>
       : { url: `https://other-${i}.example/page`, title: `Other ${i}` },
   );
 
+/** There is no visits database beside the tests. */
 const real = { ...t.ours };
 t.ours.signals = async () => [];
 t.ours.reads = async () => [];
@@ -92,8 +98,10 @@ describe('a run on a site', () => {
 
     const run = await r.openRun(site, 'you', { fetcher });
     expect(run).toMatchObject({ by: 'you', research: 'started', early: true, cannot: [] });
+    // Nothing is known of the pages yet: the run starts with what the owner follows.
     expect(run.jobs.searches).toEqual(['invoice app for freelancers']);
     expect(run.jobs.google).toBe(true);
+    // Pressing again while it is open answers with the same run.
     expect((await r.openRun(site, 'you', { fetcher })).id).toBe(run.id);
 
     await read(site.id);
@@ -101,6 +109,8 @@ describe('a run on a site', () => {
     expect(v.run).toMatchObject({ id: run.id, endedAt: null, needsAi: true, aiStarted: false });
     expect(part(v, 'pages')).toMatchObject({ state: 'done', line: '5 opened' });
     expect(part(v, 'competitors')).toMatchObject({ state: 'skipped', line: 'None named yet' });
+    // What each page is about was added after the owner's own search: never a one-word page, never one for
+    // people who already know the site.
     const after = await runDoc(site.id);
     expect(after.early).toBe(false);
     expect(after.jobs.searches).toEqual([
@@ -122,6 +132,8 @@ describe('a run on a site', () => {
     await read(site.id);
 
     const first = await r.runJobs(site, { via: 'mcp', agent: 'Claude' });
+    // Nobody has mapped what the site offers yet: that comes first, since every area gets its own searches
+    // and rivals.
     expect(first.jobs.map((j) => [j.job, j.left.length, j.of])).toEqual([
       ['profile', 1, 1],
       ['google', 0, 1],
@@ -154,6 +166,8 @@ describe('a run on a site', () => {
         others: ['Acme'],
       });
     v = await r.runView(site);
+    // Everything countable is in. Google's numbers are the one thing open: the AI says it has no way to read
+    // them.
     expect(v.run).toMatchObject({ endedAt: null, needsAi: true });
     const last = await r.runJobs(site, { via: 'mcp', cannot: ['google'] });
     expect(last.jobs.every((j) => j.left.length === 0)).toBe(true);
@@ -166,7 +180,10 @@ describe('a run on a site', () => {
     expect(v.run).toMatchObject({ id: run.id, stopped: false, needsAi: false });
     expect(v.run!.endedAt).toBeGreaterThan(0);
     expect(part(v, 'google')).toMatchObject({ state: 'skipped', line: 'Your AI has no way to read Search Console' });
+    // Asked again minutes later, the AI hears what came back: no new run starts by itself.
     expect((await r.runJobs(site, { via: 'mcp' })).run).toBe(run.id);
+    // The owner presses Run again: a new run, read moments ago so not read twice, and each search knows where
+    // it stood.
     const next = await r.openRun(site, 'you', { fetcher });
     expect(next.id).not.toBe(run.id);
     expect(next.research).toBe('recent');
@@ -181,6 +198,7 @@ describe('a run on a site', () => {
       engine: 'Claude web search',
     });
     expect((await r.runView(site)).run!.came).toContain('“free invoice template”: place 1, was place 3.');
+    // What came in for the new run changes nothing in the note of the one before it.
     expect((await r.runView(site)).earlier[0]!.came).toEqual(again.earlier[0]!.came);
   });
 
@@ -199,6 +217,8 @@ describe('a run on a site', () => {
     for (const q of sheet.jobs.find((j) => j.job === 'questions')!.left)
       await t.logAiAnswer(site, { question: q, engine: 'Claude with web search', named: false });
     const sent = Date.now();
+    // Nobody looks for two hours. Google's numbers never came and the AI never said it can't: they are not
+    // waited for.
     const later = await r.runView(site, sent + 2 * 3_600_000);
     expect(later.run).toMatchObject({ id: run.id, stopped: false, needsAi: false });
     expect(later.run!.endedAt).toBeLessThanOrEqual(sent);
@@ -208,10 +228,12 @@ describe('a run on a site', () => {
       'Best: place 5 for “free invoice template”.',
       `Named in 0 of ${sheet.jobs.find((j) => j.job === 'questions')!.of} AI answers.`,
     ]);
+    // A result that comes in after the end belongs to no run that already ended.
     await t.feedSerp(site, { query: 'free invoice template', results: results(), engine: 'Bing' });
     const still = await r.runView(site, sent + 3 * 3_600_000);
     expect(still.run!.came).toEqual(later.run!.came);
     expect(part(still, 'searches')).toMatchObject({ state: 'done', line: '1 of 1 search' });
+    // Hours later an AI that asks starts a new run instead of hearing about the old one.
     const fresh = await r.runJobs(site, { via: 'mcp', now: sent + 3 * 3_600_000, fetcher });
     expect(fresh.run).not.toBe(run.id);
   });
@@ -243,6 +265,7 @@ describe('a run on a site', () => {
       ai: 'Run RankTape for billo-list.example: call the RankTape tool run_checks and do every job it lists, sending each result as you get it. I am watching it fill in.',
     });
     const sheet = await r.runJobs(site, { via: 'cli', cannot: ['google'] });
+    // In a terminal every line starts with the real command, ready to paste.
     expect(sheet.jobs.find((j) => j.job === 'searches')!.how).toContain(`\`${cliCommand()} grow feed serp`);
     for (const q of sheet.jobs.find((j) => j.job === 'searches')!.left)
       await t.feedSerp(site, { query: q, results: results(), engine: 'Bing' });
@@ -263,6 +286,8 @@ describe('a run on a site', () => {
     expect(sheet.run).toBe(run.id);
     expect(run).toMatchObject({ by: 'ai', agent: 'Claude rm -rf' });
     expect(run.aiAt).toBe(run.at);
+    // Our reading is still going: with nothing to do yet the AI is told to come back, not that the run is
+    // over.
     if (run.early && !sheet.jobs.some((j) => j.left.length))
       expect(sheet.then).toContain('Wait a minute, then call run_checks again.');
     await read(site.id);
@@ -305,7 +330,8 @@ describe('over HTTP and for an AI', () => {
     const team = await createTeam('Run team', user.id);
     made.teams.push(team.id);
     const site = await createSite({ domain: 'billo-http.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
+    // As if the site had been read a moment ago, so nothing here opens the real web.
     await t.library.write(site.id, 'researched', Date.now() - 60_000);
     await t.trackKeywords(site, ['invoice app for freelancers']);
 
@@ -375,6 +401,7 @@ describe('over HTTP and for an AI', () => {
       'Best: place 7 for “invoice app for freelancers”.',
     ]);
 
+    // The same thing for an AI in a terminal: `ranktape run` asks here.
     const cli = await call(`/api/sites/${site.id}/grow/run/jobs`, {
       method: 'POST',
       headers: { authorization: `Bearer ${write}`, 'content-type': 'application/json' },

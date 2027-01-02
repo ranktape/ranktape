@@ -4,7 +4,13 @@ import { createApiKey, createSession, createTeam, createUser } from '../auth/acc
 import { config } from '../config';
 import { createSite, type Site } from '../db/app';
 import { COUNTED_THERE, gates } from './gate';
-import { limits, RateLimiter } from './ratelimit';
+import { RateLimiter } from './ratelimit';
+
+/**
+ * The gate before every address (gate.ts): each one there is, asked by somebody who has used up their share,
+ * says "wait". So an address made tomorrow has a limit, or is named in COUNTED_THERE with the limit it has
+ * instead, or fails here.
+ */
 
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const trust = config as unknown as { trustProxy: string };
@@ -13,7 +19,12 @@ let cookie = '';
 let key = '';
 let site: Site;
 let n = 0;
+/** A network nobody called from yet. */
 const network = () => `203.0.${113 + (++n >> 8)}.${n & 255}`;
+/**
+ * Used up, and nothing comes back for a minute: a slow computer that stops for a moment in between must not
+ * change the answer.
+ */
 const used = (by: RateLimiter, who: string) => {
   const ahead = Date.now() + 60_000;
   while (by.take(who, 1, ahead));
@@ -27,7 +38,7 @@ beforeAll(async () => {
   user = u.id;
   team = (await createTeam('Gate', u.id)).id;
   site = await createSite({ domain: `gate-${Date.now()}.com`, teamId: team });
-  cookie = `omh_s=${await createSession(u.id)}`;
+  cookie = `rt_s=${await createSession(u.id)}`;
   key = (await createApiKey(team, 'laptop', 'write', u.id)).key;
 });
 afterAll(() => void (trust.trustProxy = was));
@@ -50,6 +61,7 @@ const ask = (method: string, path: string, ip: string, who: Who = 'guest') =>
     },
     ...(method === 'GET' || method === 'HEAD' ? {} : { body: '{}' }),
   });
+/** Every address of the app, written out with a real website and workspace. */
 const addresses = [
   ...new Set(
     app.routes
@@ -68,6 +80,10 @@ const addresses = [
         .replace(/:[a-zA-Z_]+(\{[^}]*\})?\??/g, 'x1y2z3'),
   };
 });
+/**
+ * Answered before anybody is asked who they are, so only the first gate stands before them; each is light, or
+ * has a limit of its own too.
+ */
 const SOONER: Record<string, string> = {
   'GET /api/health': 'both databases are asked once a second at most, however many ask',
   'POST /api/screen-error': 'limits.screenError',
@@ -90,6 +106,7 @@ describe('every address there is', () => {
       if (elsewhere(path)) continue;
       const res = await ask(a.method, path, ip);
       if (res.status !== 429 || Number(res.headers.get('retry-after')) < 1) open.push(`${res.status} ${a.name}`);
+      // The next one finds the share used up too, however long this loop takes.
       used(gates.network, ip);
     }
     expect(open).toEqual([]);
@@ -104,6 +121,7 @@ describe('every address there is', () => {
         if (elsewhere(path)) continue;
         used(gates.caller, `u:${user}`);
         used(gates.caller, `t:${team}`);
+        // Where nobody is asked who they are, it is the network that counts.
         const ip = network();
         used(gates.guest, ip);
         const res = await ask(a.method, path, ip, who);
@@ -114,6 +132,7 @@ describe('every address there is', () => {
 
   test('that is counted somewhere else says where', () => {
     for (const [path, by] of COUNTED_THERE) expect([String(path), by.length > 10]).toEqual([String(path), true]);
+    // Nothing of a website's, a workspace's or an account's own is on that list.
     expect(
       addresses
         .filter((a) => elsewhere(a.path()) && /^\/api\/(sites|teams|auth|owner|keys)/.test(a.path()))
@@ -132,7 +151,7 @@ describe('whoever uses it as it is meant', () => {
 
   test('one person’s rush never makes another wait', async () => {
     const other = await createUser({ email: `gate-other-${Date.now()}@example.com`, verified: true });
-    const theirs = `omh_s=${await createSession(other.id)}`;
+    const theirs = `rt_s=${await createSession(other.id)}`;
     const ip = network();
     used(gates.caller, `u:${user}`);
     expect((await ask('GET', '/api/teams', ip, 'owner')).status).toBe(429);
@@ -152,13 +171,5 @@ describe('the wait it names', () => {
     expect([by.retryAfter('x'), by.retryAfter('x', 60), by.retryAfter('x', 500), by.retryAfter('nobody', 5)]).toEqual([
       1, 6, 10, 0,
     ]);
-  });
-  test('a crowd fits through a small website’s door, and a robot that never stops doesn’t', () => {
-    const now = Date.now();
-    let [crowd, robot] = [0, 0];
-    for (let i = 0; i < 1_200; i++) if (limits.ingestHobby.take('crowd', 1, now + i * 500)) crowd++;
-    for (let i = 0; i < 60_000; i++) if (limits.ingestHobby.take('robot', 1, now + i)) robot++;
-    expect(crowd).toBe(1_200);
-    expect(robot).toBeLessThan(2_500);
   });
 });

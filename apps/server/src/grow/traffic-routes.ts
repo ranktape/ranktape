@@ -49,6 +49,7 @@ import {
 } from './traffic';
 import { orElse } from '../lib/fellback';
 
+/** A look as an AI reads it. */
 function lookSaid(l: Look & { ways: Way[] }) {
   const [g, a] = [l.google, l.ai];
   return {
@@ -118,6 +119,7 @@ function lookSaid(l: Look & { ways: Way[] }) {
   };
 }
 
+/** Grow's Traffic page, for the screen, the CLI and your AI over MCP. All three do exactly the same things. */
 export const trafficRoutes = new Hono<AppEnv>();
 
 const MAX_FEED_BYTES = 8_000_000;
@@ -126,6 +128,7 @@ function needsAccount(c: Context<AppEnv>) {
   if (!c.get('principal')) throw new HttpError(403, 'This is not part of shared dashboards.');
 }
 
+/** A problem with what was sent is the sender's to fix, so it says what's wrong instead of "server error". */
 async function say<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
@@ -157,6 +160,11 @@ async function marketOf(site: Site): Promise<{ country: string; fromGoogle: numb
   };
 }
 
+/**
+ * Your name, now: what the search boxes offer as someone types it (asked again every half hour, from the
+ * country most visitors come from), where a search for it really puts the site, and how many people Google
+ * sent this week.
+ */
 trafficRoutes.get('/:site/grow/name', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -173,6 +181,10 @@ trafficRoutes.get('/:site/grow/traffic', async (c) => {
   return c.json(await trafficView(site));
 });
 
+/**
+ * Only today's visits and reads: small, so the page can ask again the moment the live stream says something
+ * happened.
+ */
 trafficRoutes.get('/:site/grow/traffic/today', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -195,6 +207,10 @@ trafficRoutes.get('/:site/grow/traffic/pages', async (c) => {
   );
 });
 
+/**
+ * What competitors have pages for and this site doesn't, as it was last read. For the command line and the
+ * owner's AI: the screen has it as a step in "What to do".
+ */
 trafficRoutes.get('/:site/grow/traffic/gaps', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -202,8 +218,10 @@ trafficRoutes.get('/:site/grow/traffic/gaps', async (c) => {
   return c.json(await gapsView(site, { limit: Number.isFinite(limit) && limit > 0 ? limit : undefined }));
 });
 
+/** Read the competitors' lists of pages now. `competitors` names them by website, and is remembered. */
 trafficRoutes.post('/:site/grow/traffic/gaps', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
+  // No body at all means "read again with the same competitors".
   const body = (await readJson<{ competitors?: unknown; limit?: unknown }>(c, 20_000).catch(() => null)) ?? {};
   if (!limits.growSitemap.take(`gaps:${site.id}`))
     throw new HttpError(429, 'You ran this many times just now. Try again in a few minutes.');
@@ -218,6 +236,10 @@ trafficRoutes.post('/:site/grow/traffic/gaps', async (c) => {
   );
 });
 
+/**
+ * The keyword lab with its numbers at once: the phrases are free, how many people search each comes from our
+ * supplier.
+ */
 async function labNow(site: Site, seed: string): Promise<LabResult> {
   const lab = await runLab(site, seed);
   return (await numbersNow(
@@ -228,11 +250,13 @@ async function labNow(site: Site, seed: string): Promise<LabResult> {
     : lab;
 }
 
+/** One press: open every page, read what ranks, look for you elsewhere. */
 trafficRoutes.post('/:site/grow/traffic/research', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (researchJob(site.id)) return c.json(researchJob(site.id), 202);
   if (!limits.growResearch.take(site.id))
     throw new HttpError(429, 'You just ran this. Your site needs time to change. Try again a little later.');
+  // The research reads your name and rivals from the test, so a site that has never had one gets one too.
   if (!(await testJob(site.id)) && !(await latestTest(site.id)))
     void startWebTest(site).catch((e: Error) => console.error('[grow] first test', site.domain, e.message));
   return c.json(startResearch(site), 202);
@@ -268,6 +292,10 @@ trafficRoutes.post('/:site/grow/traffic/feed/keywords', async (c) => {
   );
 });
 
+/**
+ * "Check Google now" for one search: its first ten bought from the site's share (free when anyone asked it
+ * today).
+ */
 trafficRoutes.post('/:site/grow/traffic/google', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ query?: unknown }>(c, 2_000);
@@ -278,6 +306,10 @@ trafficRoutes.post('/:site/grow/traffic/google', async (c) => {
   return c.json(await say(() => checkGoogle(site, String(body.query))));
 });
 
+/**
+ * See it live (look.ts): the real Google page and the real ChatGPT answer for a search, as they were last
+ * seen.
+ */
 trafficRoutes.get('/:site/grow/look', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -295,6 +327,10 @@ trafficRoutes.post('/:site/grow/look', async (c) => {
   return c.json(await say(() => lookNow(site, body?.query)), 202);
 });
 
+/**
+ * Which country's Google a look opens. It moves the look alone: the places followed in Rankings stay where
+ * they are.
+ */
 trafficRoutes.put('/:site/grow/look/market', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ country?: unknown; language?: unknown }>(c, 1_000);
@@ -307,6 +343,10 @@ trafficRoutes.put('/:site/grow/look/market', async (c) => {
   return c.json({ country, name, language, languageName });
 });
 
+/**
+ * Open spots (spots.ts): what people type about the thing this site sells, that few have made a page for.
+ * Reading them starts the look when there is none.
+ */
 trafficRoutes.get('/:site/grow/spots', async (c) => {
   const { site, role } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -358,6 +398,10 @@ trafficRoutes.post('/:site/grow/traffic/brief', async (c) => {
   return c.json(await say(() => briefWithOwner(site, body?.query ?? '', body?.page)));
 });
 
+/**
+ * Before citing: what kind of source each address is and whether it is still there. Or everything one page of
+ * the site points to.
+ */
 trafficRoutes.post('/:site/grow/traffic/sources', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ urls?: unknown; page?: string; query?: string }>(c);
@@ -375,14 +419,18 @@ trafficRoutes.post('/:site/grow/traffic/sources', async (c) => {
   );
 });
 
+// you and your rivals, search by search
+
 const SIDES = new Set<Side>(['theirs', 'behind', 'ahead']);
 
+/** The race: every search you or a rival is found for, with who stands where. */
 trafficRoutes.get('/:site/grow/race', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await raceView(site));
 });
 
+/** The same for the command line and the owner's AI. */
 trafficRoutes.get('/:site/grow/traffic/race', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -398,6 +446,7 @@ trafficRoutes.get('/:site/grow/traffic/race', async (c) => {
   );
 });
 
+/** Read them now: whoever was not read this month. Answers at once, and the screen is told when it ends. */
 trafficRoutes.post('/:site/grow/race', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!dataforseoOn())
@@ -408,6 +457,7 @@ trafficRoutes.post('/:site/grow/race', async (c) => {
   return c.json({ reading: isReading(site.id) }, 202);
 });
 
+/** A search is taken on: its place today is kept, so the screen can say later what came of it. */
 trafficRoutes.post('/:site/grow/race/took', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ q?: unknown }>(c, 1_000);
@@ -417,6 +467,7 @@ trafficRoutes.post('/:site/grow/race/took', async (c) => {
   return c.json(await takeMove(site, body.q.slice(0, 200)));
 });
 
+/** Who the rivals are, by website: at most five, remembered for every part of Grow. */
 trafficRoutes.put('/:site/grow/race/rivals', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ rivals?: unknown }>(c, 5_000);
@@ -425,6 +476,7 @@ trafficRoutes.put('/:site/grow/race/rivals', async (c) => {
   return c.json(await say(() => nameRivals(site, body?.rivals)));
 });
 
+/** Which country's Google, and in which language. */
 trafficRoutes.put('/:site/grow/race/market', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ country?: unknown; language?: unknown }>(c, 1_000);
@@ -438,18 +490,23 @@ trafficRoutes.put('/:site/grow/race/market', async (c) => {
   );
 });
 
+/** What a rival is found for, read by the owner's AI in a tool of its own. */
 trafficRoutes.post('/:site/grow/traffic/feed/rival', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<Record<string, unknown>>(c, MAX_FEED_BYTES);
   return c.json(await say(() => saveTheirs(site, body ?? {})));
 });
 
+// where the site stands, search by search
+
+/** For the screen: every search that was looked up, with the first ten of each and the sites met most. */
 trafficRoutes.get('/:site/grow/rankings', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await rankingsPage(site));
 });
 
+/** The same for the command line and the owner's AI. */
 trafficRoutes.get('/:site/grow/traffic/rankings', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -457,12 +514,16 @@ trafficRoutes.get('/:site/grow/traffic/rankings', async (c) => {
   return c.json(await rankingsSaid(site, { limit: Number.isFinite(limit) && limit > 0 ? limit : undefined }));
 });
 
+// a run: one press, and everything is looked at again
+
+/** The run on screen: its parts, what came back, and the runs before it. */
 trafficRoutes.get('/:site/grow/run', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await runView(site));
 });
 
+/** The owner presses Run. One run at a time: pressing while one is open answers with that one. */
 trafficRoutes.post('/:site/grow/run', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!limits.heavy.take(`run:${site.id}`)) throw new HttpError(429, 'One moment. Try again in a few seconds.');
@@ -470,6 +531,10 @@ trafficRoutes.post('/:site/grow/run', async (c) => {
   return c.json(await runView(site), 201);
 });
 
+/**
+ * The run as jobs for an AI working in a terminal (`ranktape run`). Over MCP the same thing is the tool
+ * run_checks.
+ */
 trafficRoutes.post('/:site/grow/run/jobs', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ agent?: unknown; cannot?: unknown; again?: unknown }>(c);
@@ -501,6 +566,7 @@ trafficRoutes.post('/:site/grow/traffic/item', async (c) => {
   return c.json(await say(() => setItem(site, body.id!, body.state as 'open', { proof: body.proof, by })));
 });
 
+/** What the owner handed to their AI, with the rules for doing it. */
 export async function aiTasks(site: Site) {
   const [v, week] = await Promise.all([trafficView(site), weekKept(site.id)]);
   const job = week?.answer?.what === 'ai' ? week.job : null;
@@ -522,6 +588,8 @@ trafficRoutes.get('/:site/grow/traffic/tasks', async (c) => {
   needsAccount(c);
   return c.json(await aiTasks(site));
 });
+
+// the same, for your AI over MCP
 
 const rows = z.array(z.record(z.string(), z.unknown())).max(6000);
 
@@ -611,6 +679,8 @@ addTools(({ tool, access }) => {
       limit: z.number().int().min(1).max(40).optional().describe('How many subjects, 12 unless you say'),
     },
     async ({ site, competitors, again, limit }) => {
+      // What was read before is for anybody who may see the site. Reading their lists now, or naming who the
+      // competitors are, changes what is kept: that takes a key that may change things.
       const now = Boolean(competitors?.length || again);
       const { site: s } = await access(site, now ? 'member' : 'viewer');
       const over_mcp =

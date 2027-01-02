@@ -1,3 +1,7 @@
+/**
+ * For tests: pages broken in the ways that make a reader go over the same text again and again. Some are
+ * honest and only dense (a page of nothing but links), and those must be read whole.
+ */
 export function brokenPages(size: number): Record<string, string> {
   const fill = (s: string) => s.repeat(Math.ceil(size / s.length));
   const out: Record<string, string> = {};
@@ -94,6 +98,7 @@ export function brokenPages(size: number): Record<string, string> {
   return out;
 }
 
+/** Milliseconds the processor gave to our work since this was called. */
 export const stopwatch = () => {
   const from = process.cpuUsage();
   return () => {
@@ -102,6 +107,11 @@ export const stopwatch = () => {
   };
 };
 
+/**
+ * The least this work took in up to five tries, and no further than the first one under `limit`. A busy
+ * computer hands work to its slow cores, and sweeps up after the tests before on others, and 47 ms are 400:
+ * that passes. A page that makes us hang does it every time, and still fails.
+ */
 export function leastOf(limit: number, work: () => void, tries = 5): number {
   let least = Infinity;
   for (let i = 0; i < tries && least >= limit; i++) {

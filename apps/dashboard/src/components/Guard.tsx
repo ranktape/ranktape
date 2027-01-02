@@ -2,6 +2,15 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Mark } from './brand';
 import { Button, Spinner } from './ui';
 
+/**
+ * Keeps one broken screen from blanking the whole dashboard.
+ *
+ * Two things used to leave an empty page: an open tab asking for files that a newer release had replaced, and
+ * a screen that failed while drawing. The first loads the new release by itself (once, never in a loop); the
+ * second shows a calm "try again" in place of that screen only, and tells us what broke.
+ */
+
+/** The error a browser gives when a screen's file is gone (a new release replaced it) or never arrived. */
 function isStaleFiles(e: unknown): boolean {
   const text = e instanceof Error ? `${e.name} ${e.message}` : String(e);
   return /dynamically imported module|Importing a module script failed|error loading dynamically imported|Loading (CSS )?chunk|Unable to preload CSS|ChunkLoadError|valid JavaScript MIME type/i.test(
@@ -9,8 +18,9 @@ function isStaleFiles(e: unknown): boolean {
   );
 }
 
-const RELOADED = 'omh_reloaded_at';
+const RELOADED = 'rt_reloaded_at';
 
+/** Loads the newest release, at most once a minute, so a file that is really missing can't make the page loop. */
 export function reloadOnce(): boolean {
   try {
     if (Date.now() - Number(sessionStorage.getItem(RELOADED) || 0) < 60_000) return false;
@@ -22,6 +32,7 @@ export function reloadOnce(): boolean {
   return true;
 }
 
+/** Tells the server what broke, so it can be fixed without anyone having to describe a blank screen. */
 function reportScreenError(error: unknown, where = '') {
   try {
     const e = error instanceof Error ? error : new Error(String(error));
@@ -42,6 +53,10 @@ function reportScreenError(error: unknown, where = '') {
   } catch {}
 }
 
+/**
+ * While the server can't be reached: says so calmly and lets the retries (which run by themselves) do the
+ * work.
+ */
 export function Connecting() {
   return (
     <div className="grid min-h-screen place-items-center p-6" role="status">
@@ -57,9 +72,16 @@ export function Connecting() {
 
 interface Props {
   children: ReactNode;
+  /** Changing it (another screen, another site) clears the problem, so moving on always works. */
   resetKey?: string;
+  /** Fill the whole window (nothing else is left on screen). */
   full?: boolean;
+  /** Where this guard sits, for the report. */
   name?: string;
+  /**
+   * What it holds is a help beside the screen: when that breaks it goes, and is reported, and the screen
+   * stays as it is.
+   */
   quiet?: boolean;
 }
 
@@ -103,6 +125,8 @@ export class Guard extends Component<Props, State> {
             variant="primary"
             icon="refresh"
             onClick={() => {
+              // A missing file stays missing until the page loads again; anything else can simply be drawn
+              // again.
               if (stale || this.props.full) window.location.reload();
               else this.setState({ error: null });
             }}
@@ -115,6 +139,7 @@ export class Guard extends Component<Props, State> {
   }
 }
 
+/** In place of a card's insides when what it shows couldn't be had: says so, and asks again when pressed. */
 export function Couldnt({ retry }: { retry: () => void }) {
   return (
     <div className="flex min-h-[120px] flex-1 flex-col items-center justify-center gap-3 py-6 text-center" role="alert">
@@ -126,6 +151,10 @@ export function Couldnt({ retry }: { retry: () => void }) {
   );
 }
 
+/**
+ * Around one card's insides: if they fail while drawing, only this card says so; the rest of the page goes
+ * on. Changing `resetKey` (another tab of the card, another period) clears it.
+ */
 export class CardGuard extends Component<{ children: ReactNode; resetKey?: string }, State> {
   state: State = { error: null, key: this.props.resetKey };
 

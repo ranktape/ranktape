@@ -4,6 +4,10 @@ import { db, type Site } from '../db/app';
 import { siteBase } from '../links/routes';
 import { engineFetcher } from './fetcher';
 
+/**
+ * Names for training that also decide whether an app may answer from the pages: on the screen they are that
+ * app's door.
+ */
 const APPS = new Map(BOTS.flatMap((b) => (b.alsoAnswers ? [[b.token, b.alsoAnswers] as const] : [])));
 const asDoor = <D extends DoorCheck['doors'][number]>(d: D): D =>
   APPS.has(d.token) ? { ...d, purpose: 'answers', label: APPS.get(d.token)! } : d;
@@ -15,11 +19,14 @@ export async function doorStatus(siteId: string): Promise<DoorCheck | null> {
   return { ...check, doors: check.doors.map(asDoor) };
 }
 
+/** `opened`: a normal browser got the page. When it didn't, only what robots.txt says is known. */
 function doorOf(b: BotProbe, opened: boolean): Door {
   if (!b.allowed) return 'robots';
   if (!opened) return 'unknown';
   if (b.refused) return 'firewall';
   if (b.thin) return 'thin';
+  // A name that only stands in robots.txt (Google-Extended) never knocks: being allowed is all there is to
+  // it.
   return b.status === 200 || !b.bot.ua ? 'open' : 'unknown';
 }
 
@@ -44,6 +51,8 @@ export async function checkDoors(site: Site, fetcher: Fetcher = engineFetcher, n
       }),
     ),
   };
+  // A site that is down for a minute keeps the doors tried before: whoever asked is told what happened just
+  // now.
   if (browserStatus !== 200 && (await doorStatus(site.id))?.browserStatus === 200) return check;
   await db.run(
     'INSERT INTO grow_doors (site_id, result, at) VALUES (?, ?, ?) ON CONFLICT(site_id) DO UPDATE SET result = excluded.result, at = excluded.at',

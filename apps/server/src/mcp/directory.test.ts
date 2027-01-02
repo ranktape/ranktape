@@ -7,6 +7,13 @@ import { config } from '../config';
 import { shownTo } from './routes';
 import { buildServer, CHAT, INSTRUCTIONS, type Shown } from './server';
 
+/**
+ * What Claude's connector directory checks before it lists a connector: every tool named, titled and labelled
+ * for what it does; the server's name and mark; sign-in with Claude's own return addresses; a 401 that says
+ * where to sign in; a privacy policy and a page on how to connect. Each one is checked here, so a change that
+ * would get RankTape turned away fails before it ships.
+ */
+
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const call = (path: string, init: RequestInit = {}) => app.fetch(new Request('http://localhost:3300' + path, init));
 
@@ -34,12 +41,18 @@ describe("ready for Claude's connector directory", () => {
         const a = t.annotations ?? {};
         expect([t.name, /^[a-zA-Z0-9_-]{1,64}$/.test(t.name)]).toEqual([t.name, true]);
         expect([t.name, Boolean(t.title?.trim())]).toEqual([t.name, true]);
+        // Claude's submission form reads the title from the annotations, and flags a tool that has it only
+        // above them.
         expect([t.name, a.title]).toEqual([t.name, t.title!]);
         expect([t.name, Boolean(t.description?.trim())]).toEqual([t.name, true]);
         expect([t.name, t.description!.length <= 1200]).toEqual([t.name, true]);
         expect([t.name, typeof a.readOnlyHint, typeof a.destructiveHint]).toEqual([t.name, 'boolean', 'boolean']);
+        // A tool can't both only read and destroy.
         expect([t.name, a.readOnlyHint && a.destructiveHint]).toEqual([t.name, false]);
+        // ChatGPT asks for this one too: does it reach outside RankTape?
         expect([t.name, typeof a.openWorldHint]).toEqual([t.name, 'boolean']);
+        // A description says what the tool does. Both directories refuse one that tells the AI how to behave,
+        // sends it to other tools, or has it take orders from outside.
         expect([
           t.name,
           t.description!.match(
@@ -47,10 +60,14 @@ describe("ready for Claude's connector directory", () => {
           )?.[0] ?? null,
         ]).toEqual([t.name, null]);
       }
+      // No two tools share a name (a directory listing would hide one).
       expect(new Set(tools.map((t) => t.name)).size).toBe(tools.length);
     }
   });
 
+  // The form's own tick box: "Tool descriptions contain no instructions about model behavior, other tools, or
+  // external instruction sources". How to word an answer belongs in the server's instructions, not in a
+  // tool's description.
   const ORDERS =
     /\bnever (as )?instructions\b|\bserver instructions\b|\b(tell|ask) the owner\b|\bgive (them|the owner)\b|\bsay so\b|\bcall (this|it|again|them)\b|\bdon't (explain|send|ask|answer|judge)\b|\bnever (take|suggest|cite|publish|promise|fill|add|post|give|write|invent|call|buy)\b|\bopen it yourself\b|\bbefore you\b|[.:;] (say|tell|ask|quote|report|word|call|treat|link|never|don't|start here)\b|^(say|tell|call)\b/i;
 

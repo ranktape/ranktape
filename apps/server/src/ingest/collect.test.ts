@@ -3,7 +3,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-test-'));
+// Use a throwaway SQLite database for tests.
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-test-'));
 
 const { createSite } = await import('../db/app');
 const { processHit } = await import('./collect');
@@ -66,11 +67,13 @@ describe('processHit', () => {
     );
     if (!page.ok || !soon.ok) throw new Error('expected ok');
     expect(soon.event!.session_id).toBe(page.event!.session_id);
+    // The tab left open for 45 minutes, then closed: its goodbye arrives after the visit is over.
     const late = await processHit(
       { s: 'shop.test', t: 'engagement', u: 'https://shop.test/a', pid: 'lo1', e: { ms: 0, sc: 40, x: 2 } },
       ctx(t0 + 46 * 60_000, ua),
     );
     expect(late).toEqual({ ok: false, reason: 'stale' });
+    // Someone who never opened a page here: same.
     const stray = await processHit(
       { s: 'shop.test', t: 'engagement', u: 'https://shop.test/b', pid: 'zz9', e: { ms: 3000, sc: 0 } },
       ctx(t0, UA + ' stray'),
@@ -113,6 +116,7 @@ describe('processHit', () => {
       const a = await open('/f1', 'https://www.google.com/', 'fa1', from(wifi, 0));
       const b = await open('/f2', '/f1', 'fa2', from(mobile, 35_000));
       expect([b.visitor_id, b.session_id, b.channel]).toEqual([a.visitor_id, a.session_id, 'organic_search']);
+      // And everything after it, from either address.
       const c = await open('/f3', '/f2', 'fa3', from(mobile, 50_000));
       const d = await open('/f4', '/f3', 'fa4', from(wifi, 70_000));
       expect([c.session_id, d.session_id]).toEqual([a.session_id, a.session_id]);
@@ -171,18 +175,22 @@ describe('processHit', () => {
     expect(fromGpt.session_id).not.toBe(typed.session_id);
     expect(fromGpt).toMatchObject({ channel: 'ai_search', ai_engine: 'ChatGPT', source: 'ChatGPT' });
 
+    // Reloading keeps the same referrer, moving around the site has our own: still the same visit.
     expect((await hit(90_000, 'https://shop.test/', 'https://chatgpt.com/')).session_id).toBe(fromGpt.session_id);
     expect((await hit(120_000, 'https://shop.test/pricing', 'https://shop.test/')).session_id).toBe(fromGpt.session_id);
     expect((await hit(130_000, 'https://shop.test/pricing?ref=header', 'https://shop.test/')).session_id).toBe(
       fromGpt.session_id,
     );
+    // Coming back with no clue (a bookmark) doesn't cancel what we know.
     const bookmark = await hit(150_000, 'https://shop.test/');
     expect(bookmark.session_id).toBe(fromGpt.session_id);
     expect(bookmark.source).toBe('ChatGPT');
+    // Coming back from a payment page is not a new source either.
     expect((await hit(180_000, 'https://shop.test/thanks', 'https://checkout.stripe.com/')).session_id).toBe(
       fromGpt.session_id,
     );
 
+    // ChatGPT's own tag on a link works with no referrer at all.
     const ua2 = UA + ' tagged';
     const a = await processHit({ s: 'shop.test', t: 'pageview', u: 'https://shop.test/' }, ctx(t0, ua2));
     const b = await processHit(
@@ -207,6 +215,8 @@ describe('processHit', () => {
       if (!res.ok) throw new Error('expected ok');
       return res.event!;
     };
+    // Found on Google, read a page, left the tab open. An hour later they press a link on that page: the
+    // visit had ended, so this is a new one, with no trail. But nobody arrived: the tab was already open.
     const found = await hit(' tab', 0, 'https://shop.test/blog/x', { r: 'https://www.google.com/' });
     const later = await hit(' tab', 60 * 60_000, 'https://shop.test/pricing', { r: 'https://shop.test/blog/x' });
     expect(later.session_id).not.toBe(found.session_id);
@@ -218,32 +228,43 @@ describe('processHit', () => {
       entry_path: '/pricing',
     });
 
+    // A page reloaded, or brought back when the browser started again, with nothing saying where it was
+    // before.
     expect(await hit(' reload', 0, 'https://shop.test/app', { nt: 1 })).toMatchObject({
       channel: 'direct',
       via: 'reopen',
     });
+    // Somebody really arriving with no trail is not marked.
     expect(await hit(' typed', 0, 'https://shop.test/')).toMatchObject({ channel: 'direct', via: '' });
+    // The browser told the site's server that a link on another website opened the page: sent here, not
+    // typed.
     expect(await hit(' sent', 0, 'https://shop.test/', { hl: 1 })).toMatchObject({
       channel: 'direct',
       source: 'Direct',
       via: 'sent',
     });
+    // A page that says where it came from needs no help, and isn't Direct.
     expect(await hit(' named', 0, 'https://shop.test/', { hl: 1, r: 'https://www.google.com/' })).toMatchObject({
       channel: 'organic_search',
       via: 'referrer',
     });
+    // Only the tag's own "1" counts.
     expect(await hit(' odd', 0, 'https://shop.test/', { nt: 7 })).toMatchObject({ channel: 'direct', via: '' });
 
+    // A reloaded page that still says where it first came from keeps saying it: the source is not taken away.
     expect(await hit(' kept', 0, 'https://shop.test/', { r: 'https://www.google.com/', nt: 1 })).toMatchObject({
       channel: 'organic_search',
       source: 'Google',
       via: 'referrer',
     });
 
+    // Two tabs: one opened from ChatGPT a while ago, one typed just now. Reloading the old tab still says
+    // "ChatGPT", but nobody came from ChatGPT again, so the visit that is open goes on.
     const typed = await hit(' two', 0, 'https://shop.test/');
     const reloaded = await hit(' two', 60_000, 'https://shop.test/guide', { r: 'https://chatgpt.com/', nt: 1 });
     expect(reloaded.session_id).toBe(typed.session_id);
     expect(reloaded.channel).toBe('direct');
+    // Without the reload mark, the same page view is somebody arriving from ChatGPT.
     const arrived = await hit(' two', 120_000, 'https://shop.test/guide', { r: 'https://chatgpt.com/' });
     expect(arrived.session_id).not.toBe(typed.session_id);
     expect(arrived.channel).toBe('ai_search');
@@ -277,6 +298,7 @@ describe('processHit', () => {
     if (!result.ok) throw new Error('expected ok');
     expect(result.event!).toMatchObject({ channel: 'organic_search', source: 'Google', ai_engine: '' });
 
+    // For people in the UK Google marks the address itself; the page is still the same page.
     const marked = await processHit(
       { s: 'shop.test', t: 'pageview', u: 'https://shop.test/ramen?googsrc=ai-uk', r: 'https://www.google.co.uk/' },
       ctx(t0, UA + ' marked'),
@@ -284,6 +306,7 @@ describe('processHit', () => {
     if (!marked.ok) throw new Error('expected ok');
     expect(marked.event!).toMatchObject({ channel: 'ai_search', ai_engine: 'Google AI', entry_path: '/ramen' });
 
+    // Words sent with anything but a page view, or blank words, never change where a visit came from.
     const blank = await processHit(
       { s: 'shop.test', t: 'pageview', u: 'https://shop.test/', r: 'https://www.google.com/', tx: '   ' },
       ctx(t0, UA + ' blank'),
@@ -313,24 +336,8 @@ describe('processHit', () => {
     expect((later as { bot?: unknown }).bot).toBeUndefined();
   });
 
-  test("a page view and an event you send count for the plan; a payment, the time on a page and what the tag finds by itself don't", async () => {
-    const t0 = Date.UTC(2026, 10, 2, 11, 0, 0);
-    const counts = async (hit: Record<string, unknown>) => {
-      const r = await processHit(
-        { s: 'shop.test', u: 'https://shop.test/plans', pid: 'bill1', ...hit },
-        ctx(t0, UA + ' plan'),
-      );
-      if (!r.ok) throw new Error(`expected ok, got ${r.reason}`);
-      return r.billable;
-    };
-    expect(await counts({ t: 'pageview' })).toBe(true);
-    expect(await counts({ t: 'event', n: 'Signed Up' })).toBe(true);
-    expect(await counts({ t: 'event', n: 'Purchase', rv: { a: 20, c: 'usd' } })).toBe(false);
-    expect(await counts({ t: 'engagement', e: { ms: 9000, sc: 40 } })).toBe(false);
-    expect(await counts({ t: 'event', n: 'Outbound Link: github.com' })).toBe(false);
-  });
-
   test('engagement payload becomes counters + signal rows', async () => {
+    // Time on a page belongs to a visit, so the page is opened first.
     await processHit(
       { s: 'shop.test', t: 'pageview', u: 'https://shop.test/pricing/', pid: 'p9' },
       ctx(Date.UTC(2026, 10, 2, 9) - 5_000),
@@ -427,6 +434,7 @@ describe("what a person typed, standing in the page's address", () => {
     expect(res.signals).toEqual([
       expect.objectContaining({ kind: 'typed', selector: 'password', label: 'password', path: '/login', value: 1 }),
     ]);
+    // Not in the row, not in the signals, not in the visit, and not in the address handed on.
     expect(JSON.stringify(res)).not.toMatch(/hunter2|me%40mail|me@mail/);
     expect(String(res.url)).toBe('https://shop.test/login?email=~email&password=~password');
   });

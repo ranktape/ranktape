@@ -1,11 +1,37 @@
+/**
+ * A page can be broken in a way that makes every reader go over the same text again and again: ten thousand
+ * titles that open and never close, or as many boxes inside each other. A hundred thousand letters of that
+ * took the test three seconds and a half, and a page of three million would take most of an hour, with a
+ * whole server standing still.
+ *
+ * So every page that comes in from outside passes here first, once, from its first letter to its last. A page
+ * that a reader gets through in good time is handed on exactly as it came. Any other is cut where the trouble
+ * starts, the way a page is cut that never ends: what comes before is still read.
+ */
+
+/**
+ * Letters a reader may go over because of one kind of tag. It does about 1.5 billion a second, and there are
+ * a few.
+ */
 const MOST_STEPS = 60_000_000;
+/**
+ * The same for tags that honest pages leave open by the thousand, and for those a script seems to hold
+ * ("i<a").
+ */
 const MOST_STEPS_LOOSE = 400_000_000;
+/** Tags open at once. The deepest real pages have a few hundred. */
 const MOST_OPEN = 4000;
 
 const ALONE = new Set('area base br col embed hr img input link meta param source track wbr path'.split(' '));
+/** Tags people may leave open, by the rules of HTML: the next one closes them. */
 const CLOSED_BY_THE_NEXT = new Set('li p td th'.split(' '));
 const LOOSE = new Set([...CLOSED_BY_THE_NEXT, ...'tr dt dd option optgroup thead tbody tfoot a b i s u q'.split(' ')]);
+/** What is inside is not the page's own tags, though a reader looking for a title still finds one there. */
 const RAW = new Set(['script', 'style', 'textarea', 'title']);
+/**
+ * Tags a reader looks for from their start to their end, in a page or a feed. Nobody looks for the end of a
+ * <circle>.
+ */
 const SOUGHT = new Set(
   'a article aside b body button code div em footer form h1 h2 h3 h4 h5 h6 head header html i iframe label li main nav noscript ol option p pre s script section select span strong style svg table td template textarea th title tr u ul loc url entry item'.split(
     ' ',
@@ -13,11 +39,15 @@ const SOUGHT = new Set(
 );
 
 interface Open {
+  /** opened since the last time one was closed */
   times: number;
+  /** where the first of those is */
   first: number;
+  /** open now, as far as counting tells */
   now: number;
 }
 
+/** Where a reader would start going round in circles, or -1 on a page like any other. */
 function trouble(html: string, code: boolean): number {
   const end = html.length;
   const ease = code ? 10 : 1;
@@ -39,6 +69,7 @@ function trouble(html: string, code: boolean): number {
       waiting = 0;
       waitingFrom = at;
     }
+    // Every "<" reads on to the ">" they all share: this many times this far.
     if (++waiting * ((gt < 0 ? end : gt) - waitingFrom) > MOST_STEPS * ease) return waitingFrom;
 
     if (html.startsWith('!--', at + 1)) {
@@ -69,6 +100,7 @@ function trouble(html: string, code: boolean): number {
       continue;
     }
     if (!t.times) t.first = at;
+    // In a script "i<a;" is a sum far more often than a link: ten of them weigh as much as one.
     t.times += inside && tag.length === 1 && !/[\s>]/.test(html[at + 2] ?? '') ? 0.1 : 1;
     if (inside || (gt > 0 && html.charCodeAt(gt - 1) === 47)) continue;
     if (RAW.has(tag) && !never.has(tag)) {
@@ -83,6 +115,7 @@ function trouble(html: string, code: boolean): number {
     t.now++;
     if (++open > MOST_OPEN) return at;
   }
+  // A tag that is never closed again: each one reads on to the end of the page, looking.
   let cut = -1;
   for (const [tag, t] of tags)
     if (
@@ -94,6 +127,11 @@ function trouble(html: string, code: boolean): number {
   return cut;
 }
 
+/**
+ * The page as it came, or cut where it would keep a reader going round in circles. Code and data (a script, a
+ * list in JSON) hold "a<b" and pieces of pages in their text, and are no use cut in half: they are given ten
+ * times the room.
+ */
 export function calm(text: string, contentType = 'text/html'): string {
   if (text.length < 20_000) return text;
   const at = trouble(text, /javascript|ecmascript|json|css/i.test(contentType));

@@ -38,6 +38,7 @@ import { analyticsToo } from '../connect/connect';
 const back = (domain: string, result: string, view = 'seo', why?: string) =>
   `${config.appUrl}/?site=${encodeURIComponent(domain)}&view=${view}&connect=${encodeURIComponent(result)}${why ? `&why=${encodeURIComponent(why)}` : ''}`;
 
+/** Google sends the person back here after they approve Search Console access. */
 googleModes.set('gsc', async (c: Ctx, tokens, data) => {
   const site = getSite(String(data.siteId ?? ''));
   const p = c.get('principal');
@@ -50,6 +51,7 @@ googleModes.set('gsc', async (c: Ctx, tokens, data) => {
   try {
     props = await again(() => listProperties(tokens.access_token), SOON);
   } catch (e) {
+    // The person is told why in plain words (Search.tsx); the log keeps Google's own.
     tell('[gsc] listing the Search Console properties', site.domain, e);
     return c.redirect(back(site.domain, 'gsc-failed', 'seo', googleWhy(e)));
   }
@@ -61,6 +63,7 @@ googleModes.set('gsc', async (c: Ctx, tokens, data) => {
   void shareKey(site, account, tokens).catch(
     orElse(0, '[gsc] the newest key for the account’s other websites', site.domain),
   );
+  // The map goes to Google now, not at its next turn.
   if (property)
     void turn(site).catch((e) => console.error('[map] after connecting', site.domain, (e as Error).message));
   if (property)
@@ -69,10 +72,22 @@ googleModes.set('gsc', async (c: Ctx, tokens, data) => {
   return c.redirect(back(site.domain, property ? 'gsc' : 'gsc-choose', data.back === 'grow' ? 'grow' : 'seo'));
 });
 
+/**
+ * "Bring my sites from Google": the one yes for Search Console, asked at sign-in or from the add-a-site
+ * screen.
+ */
 googleExtras.set('sites', { scopes: ONE_YES, run: bringSites });
 
+/**
+ * Where a customer adds our Google address. Search Console opens on the site they used last, with a picker at
+ * the top.
+ */
 const USERS_PAGE = 'https://search.google.com/search-console/users';
 
+/**
+ * The sign-in button when that's set up on this server; otherwise this server's Google address, when it has
+ * one.
+ */
 const serviceEmail = () => (googleEnabled() ? null : serviceAccountEmail());
 
 async function status(siteId: string) {
@@ -98,10 +113,15 @@ async function status(siteId: string) {
     account: i.config.account ?? null,
     lastSyncAt: i.config.lastSyncAt || null,
     syncing: !i.config.initialSyncDone && !!i.config.property,
+    /**
+     * no property for this site yet: RankTape can add it to Google (Get found), with this server's Google
+     * sign-in
+     */
     can_add: googleEnabled(),
   };
 }
 
+/** The owner added our Google address: see if Google agrees, and start importing when it does. */
 async function checkConnection(site: Site) {
   const proven = async () =>
     (await inspectPage(site.domain, { fresh: true })).hasTag ||
@@ -127,6 +147,7 @@ gscRoutes.get('/:site/gsc', async (c) => {
   });
 });
 
+/** Where the clicks went: the change against the period before, split into reasons that add up to it (why.ts). */
 gscRoutes.get('/:site/gsc/why', async (c) => {
   const x = await ctx(c);
   if (!(await status(x.site.id)).connected) return c.json({ available: false, why: 'none' });
@@ -140,6 +161,10 @@ gscRoutes.get('/:site/gsc/why', async (c) => {
   );
 });
 
+/**
+ * The what-if dial for one search and page: clicks and money at each position, with ranges from the site's
+ * own past moves.
+ */
 gscRoutes.get('/:site/gsc/whatif', async (c) => {
   const x = await ctx(c);
   const search = (c.req.query('query') ?? '').slice(0, 300);
@@ -149,6 +174,7 @@ gscRoutes.get('/:site/gsc/whatif', async (c) => {
   return c.json(await freshAnswer(x.site.id, asked(c), () => whatIf(x.site, search, page), 10 * 60_000));
 });
 
+/** Start Google's consent screen: one yes for reading, and for the map (ONE_YES). */
 gscRoutes.get('/:site/gsc/connect', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   if (!googleEnabled()) throw new HttpError(404, 'Google is not set up on this server (GOOGLE_CLIENT_ID).');
@@ -206,6 +232,8 @@ gscRoutes.delete('/:site/gsc', async (c) => {
   await disconnectGsc(site.id).catch((e) => console.error('[gsc] disconnect', site.domain, (e as Error).message));
   return c.json({ ok: true });
 });
+
+// AI tool
 
 addTools(({ tool, access }) => {
   tool(

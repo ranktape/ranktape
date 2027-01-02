@@ -1,8 +1,16 @@
 import { PLATFORMS, type LinkStyle, type Platform } from './platforms';
 
+/**
+ * "Type where you'll share it → get the right link." Turns a sentence like
+ *   "reddit r/SaaS comment about our launch, link to pricing"
+ * into a correctly tagged link. Deterministic rules: instant, free, no AI needed.
+ */
 interface LinkContext {
+  /** the site's domain (example.com) */
   domain: string;
+  /** base URL for the site (https://example.com) */
   base: string;
+  /** paths real visitors opened recently (to match "pricing page" → /pricing) */
   pages: string[];
   now?: Date;
 }
@@ -10,17 +18,20 @@ interface LinkContext {
 export interface LinkSuggestion {
   text: string;
   platform: { id: string; name: string; group: string } | null;
+  /** other platforms mentioned in the text */
   alsoDetected: Array<{ id: string; name: string }>;
   placement: string;
   destination: string;
   matchedPage: string | null;
   utm: { source: string; medium: string; campaign: string; content: string; term: string };
   style: LinkStyle;
+  /** the link with tags (or ?ref=) */
   fullUrl: string;
   label: string;
   tips: string[];
   warnings: string[];
   confidence: 'high' | 'medium' | 'low';
+  /** ready-made variations (e.g. one per newsletter spot) */
   alternatives: Array<{ label: string; content: string; fullUrl: string }>;
   sendsReferrer: 'yes' | 'sometimes' | 'no' | null;
 }
@@ -87,8 +98,10 @@ const PAGE_WORDS: Array<[RegExp, RegExp]> = [
 
 function matchPage(text: string, pages: string[]): string | null {
   const lower = text.toLowerCase();
+  // 1) an explicit path: "/pricing" (but not reddit's r/name)
   const explicit = lower.match(/(?:^|\s)(\/[a-z0-9\-._~%/]*[a-z0-9\-_~%/])(?=$|[\s,.;!?])/);
   if (explicit && !/^\/r\//.test(explicit[1]!)) return explicit[1]!;
+  // 2) well-known page words
   for (const [words, pathRe] of PAGE_WORDS) {
     if (words.test(lower)) {
       if (pathRe.source === '^\\/$') return '/';
@@ -96,6 +109,7 @@ function matchPage(text: string, pages: string[]): string | null {
       if (hit) return hit;
     }
   }
+  // 3) word overlap with real pages ("gst invoice blog post" → /blog/gst-invoice-format-india)
   const tokens = new Set(
     lower
       .replace(/https?:\/\/\S+/g, ' ')
@@ -122,9 +136,11 @@ function detectPlatforms(lower: string): Platform[] {
     const m = lower.match(p.re);
     if (m && m.index !== undefined) found.push({ p, at: m.index, ad: p.group === 'Ads' });
   }
+  // Ads win (e.g. "instagram ads" is not organic Instagram); then the earliest mention.
   found.sort((a, b) => Number(b.ad) - Number(a.ad) || a.at - b.at);
   const out: Platform[] = [];
   for (const f of found) {
+    // "facebook ads" also matches organic Facebook: drop organic duplicates of a matched ad platform.
     if (out.some((o) => o.group === 'Ads' && o.source === f.p.source)) continue;
     if (!out.includes(f.p)) out.push(f.p);
   }
@@ -166,7 +182,7 @@ function campaignFrom(text: string, lower: string, now: Date): { campaign: strin
 
 function stripTags(url: URL): URL {
   const u = new URL(url.toString());
-  for (const k of [...u.searchParams.keys()]) if (/^utm_|^ref$|^omh_c$/.test(k)) u.searchParams.delete(k);
+  for (const k of [...u.searchParams.keys()]) if (/^utm_|^ref$|^rt_c$/.test(k)) u.searchParams.delete(k);
   return u;
 }
 
@@ -191,6 +207,7 @@ export function suggestLink(text: string, ctx: LinkContext): LinkSuggestion {
   const lower = raw.toLowerCase();
   const warnings: string[] = [];
 
+  // Destination: a URL on the site, another URL, a path, or a page name.
   let destination = `${ctx.base}/`;
   let matchedPage: string | null = null;
   const urls = raw.match(/https?:\/\/[^\s"'<>]+/gi) ?? [];
@@ -225,6 +242,7 @@ export function suggestLink(text: string, ctx: LinkContext): LinkSuggestion {
     }
   }
 
+  // Source, medium, placement.
   let source = platform?.source ?? '';
   let medium = platform?.medium ?? '';
   let content = '';
@@ -276,6 +294,8 @@ export function suggestLink(text: string, ctx: LinkContext): LinkSuggestion {
     const name = raw.match(/(?:on|for)\s+(?:the\s+)?([A-Za-z0-9][\w' -]{1,40}?)\s+podcast/i)?.[1];
     if (name) source = slug(name);
   } else if (platform?.id === 'youtube') {
+    // Only a quoted title counts ("video "GST in 5 minutes""); otherwise "video description" would repeat
+    // itself.
     const vid = raw.match(/\bvideo\s+["“]([^"”]{3,60})["”]/i)?.[1];
     content = slug([placementHit?.id, vid].filter(Boolean).join('-')) || '';
   } else if (
@@ -289,6 +309,7 @@ export function suggestLink(text: string, ctx: LinkContext): LinkSuggestion {
     content = placementHit.id;
   }
 
+  // No known platform: maybe a website ("guest post on someblog.com").
   let sourceIsDomain = false;
   if (!platform) {
     const site = lower.replace(/https?:\/\//g, ' ').match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b/);
@@ -306,10 +327,12 @@ export function suggestLink(text: string, ctx: LinkContext): LinkSuggestion {
     }
   }
 
+  // A/B variants.
   const ab = /\ba\s*\/\s*b\b|\bsplit test\b|\bab test\b/.test(lower);
   const variant = lower.match(/\b(?:variant|version|option)\s+([a-c1-3])\b/)?.[1];
   if (variant) content = [content, `v${variant}`].filter(Boolean).join('-');
 
+  // A quoted video title is the content, not the campaign.
   const titleUsed = platform?.id === 'youtube' && /\bvideo\s+["“]/i.test(raw);
   const { campaign, explicit } = campaignFrom(titleUsed ? raw.replace(/["“][^"”]*["”]/g, ' ') : raw, lower, now);
   const term = platform?.group === 'Ads' ? slug(words(raw, /\bkeyword\b/i, 4) ?? '', 60) : '';

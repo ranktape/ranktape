@@ -14,6 +14,11 @@ import { oldTool, type OldLine } from '@ranktape/shared/src/old/days';
 import { chooseOld, noon, whereTheyShow } from '../../old';
 import { FoundTrack } from './Found';
 
+/**
+ * Connect: sign in once on the platform's own page, and its numbers come here by themselves. Logos and one
+ * word. Everything else appears only once there's something to show.
+ */
+
 type State = 'off' | 'ready' | 'choose' | 'reading' | 'live' | 'error';
 
 interface Connection {
@@ -25,17 +30,23 @@ interface Connection {
   state: State;
   property: string | null;
   choices: Array<{ id: string; name: string; on?: boolean }>;
+  /** pick one of them, or (PostHog's events) as many as matter */
   pick: 'one' | 'some';
+  /** no real sign-in has worked with it yet: only the person who runs this server sees it */
   testing: boolean;
   lastReadAt: number | null;
   error: string | null;
   months: number;
+  /** null: the visits database couldn't be asked just now */
   visits: number | null;
+  /** one line about what else it brings (Vercel: AI reads from its logs, or what Pro would add) */
   note: string | null;
 }
 
 interface ConnectData {
+  /** something here can be connected */
   on: boolean;
+  /** one-click sign-in through Composio is switched on */
   composio: boolean;
   platforms: Connection[];
 }
@@ -78,6 +89,7 @@ const WHAT: Record<string, string> = {
   posthog: 'events',
 };
 
+/** Said before the press: what comes here, and what never does. */
 const BRINGS: Record<string, string> = {
   vercel: 'Every release, on your traffic chart',
   github: 'Every release. Never your code',
@@ -85,8 +97,10 @@ const BRINGS: Record<string, string> = {
   posthog: 'The events you pick, joined to the visit',
 };
 
+/** These send each thing as it happens, so there is nothing to go and read. */
 const SENDS = new Set(['github', 'posthog']);
 
+/** What Disconnect does to what is already here. */
 const LEAVES: Record<string, string> = {
   vercel: 'Releases already here stay.',
   github: 'Releases already here stay. To take the app off GitHub too: GitHub, Settings, Applications.',
@@ -94,6 +108,11 @@ const LEAVES: Record<string, string> = {
   supabase: 'The counts it brought are removed. Your Supabase stays as it is.',
 };
 
+/**
+ * The owner's one-time switch, right where it's needed. One key from Composio, whose Google sign-in is
+ * already approved, turns on one-click sign-in for every site on this server. Customers never see this, only
+ * the Connect buttons after it.
+ */
 function SwitchOn({ ready, onDone }: { ready: Connection[]; onDone: () => void }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -174,6 +193,10 @@ const ROW = 'line-row line-press press min-h-[58px]';
 const MARK = 'grid w-8 shrink-0 place-items-center';
 const GO = 'inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-hover px-3.5 text-[15px] font-semibold';
 
+/**
+ * One that can be connected: its logo, its name, and the press. What it brings here, and what never comes, is
+ * said when pointed at.
+ */
 function Ready({
   c,
   can,
@@ -213,6 +236,7 @@ function Ready({
   );
 }
 
+/** The one question some of them ask after signing in: which of these is this website? */
 function Choose({
   c,
   can,
@@ -254,6 +278,10 @@ function Choose({
   );
 }
 
+/**
+ * One that is connected: how much it brought, and whether it still comes. Reading again and letting go of it
+ * are one press under.
+ */
 function Made({
   c,
   old,
@@ -274,6 +302,8 @@ function Made({
   const [open, setOpen] = useState(false);
   const reading = c.state === 'reading';
   const bad = c.state === 'error';
+  // Each is read about once a day. Two days with no read means these numbers stop at that day: say so, not a
+  // live dot.
   const stale =
     !reading && !bad && !SENDS.has(c.id) && Boolean(c.lastReadAt) && Date.now() - (c.lastReadAt ?? 0) > 2 * 86_400_000;
   return (
@@ -382,6 +412,7 @@ function Made({
   );
 }
 
+/** Every way to the chart that shows a tool's numbers: its line switched on, on dates that have it. */
 function SeeOnChart({ id, from, to }: { id: string; from: string; to: string }) {
   const { site } = useApp();
   return (
@@ -398,6 +429,7 @@ function SeeOnChart({ id, from, to }: { id: string; from: string; to: string }) 
   );
 }
 
+/** Numbers brought in a file (components/BringOld.tsx): how many, from when to when, and the way to them. */
 function Brought({ line, can, onRemove }: { line: OldLine; can: boolean; onRemove: () => void }) {
   const [open, setOpen] = useState(false);
   const when = `${shortDate(noon(line.from))} to ${shortDate(noon(line.to))}`;
@@ -437,6 +469,10 @@ function Brought({ line, can, onRemove }: { line: OldLine; can: boolean; onRemov
   );
 }
 
+/**
+ * Sales come another way: the payment company writes to us about each one. So they have a page of their own,
+ * in Money.
+ */
 function MoneyRow({ can }: { can: boolean }) {
   const { base } = useApp();
   const q = useData<{ integrations: Array<{ provider: string }>; providers: Array<{ id: string; name: string }> }>(
@@ -445,6 +481,7 @@ function MoneyRow({ can }: { can: boolean }) {
   const on = (q.data?.providers ?? [])
     .filter((p) => q.data!.integrations.some((i) => i.provider === p.id))
     .map((p) => p.name);
+  // Until we know whether one is connected, the line asks for nothing.
   const known = Boolean(q.data || q.error);
   return (
     <button
@@ -471,6 +508,7 @@ function MoneyRow({ can }: { can: boolean }) {
   );
 }
 
+/** The owner's own events, the ones worth money first and already ticked. A tap is all it takes. */
 function PickSome({
   c,
   can,
@@ -552,8 +590,10 @@ function PickSome({
   );
 }
 
+/** As many as the server takes from one PostHog project (connect/posthog.ts). */
 const MOST_EVENTS = 10;
 
+/** Copy one line for a form on another site. */
 function CopyLine({ label, value }: { label: string; value: string }) {
   const [done, setDone] = useState(false);
   return (
@@ -625,6 +665,8 @@ function MakeOurApps({ onDone }: { onDone: () => void }) {
       {open && (
         <div className="fade-in mt-5 grid grid-cols-1 gap-8 lg:grid-cols-2">
           {!d.github && (
+            // A plain form, because it leaves for GitHub. The server refuses to make the app under a person's
+            // name.
             <form action="/api/auth/apps/github/make" method="get" className="space-y-2.5">
               <div className="flex items-center gap-3 text-[17px] font-semibold">
                 <Logo id="github" size={24} /> GitHub
@@ -686,7 +728,7 @@ function MakeOurApps({ onDone }: { onDone: () => void }) {
                 </a>
                 , press Add application, and copy these two in. Tick Read for Projects, Auth and Database, nothing else.
               </p>
-              <CopyLine label="Website" value="https://ranktape.com" />
+              <CopyLine label="Website" value={window.location.origin} />
               <CopyLine label="Authorization callback" value={d.supabaseBack} />
               <input
                 value={id}
@@ -724,6 +766,7 @@ function MakeOurApps({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** `first`: the very first screen in Grow, where only what can be connected now has a place. */
 export function ConnectTab({ onData, first = false }: { onData?: (d: ConnectData) => void; first?: boolean }) {
   const { base, isAdmin, isOwner, isDemo, me, route } = useApp();
   const q = useData<ConnectData>(`${base}/connect`);
@@ -749,6 +792,7 @@ export function ConnectTab({ onData, first = false }: { onData?: (d: ConnectData
     if (d) onData?.(d);
   }, [d, onData]);
 
+  // The numbers change as they arrive, without anyone pressing anything.
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(soon.current), []);
   useLiveEvent<{ type: string; id?: string; done?: number; of?: number }>(base, 'grow', (m) => {
@@ -764,6 +808,7 @@ export function ConnectTab({ onData, first = false }: { onData?: (d: ConnectData
     return () => clearInterval(t);
   }, [reading]);
 
+  // Back from signing in: the platform may take a moment to say it's done.
   const back = route.params.connected;
   useEffect(() => {
     if (!back) return;
@@ -817,17 +862,25 @@ export function ConnectTab({ onData, first = false }: { onData?: (d: ConnectData
       </div>
     );
 
+  // A question comes first, and gets the width its answers need.
   const asking = d.platforms.filter((p) => p.state === 'choose');
   const made = d.platforms.filter((p) => p.state !== 'ready' && p.state !== 'off' && p.state !== 'choose');
+  // Without Composio, Google is asked once, in Get found above: a second button for the same yes would only
+  // confuse.
   const ready = d.platforms.filter((p) => p.state === 'ready' && (d.composio || p.own));
   const open = ready;
+  // Before the switch, the platforms it turns on are shown in it, not under Soon.
   const waiting = !d.composio && me?.owner ? d.platforms.filter((p) => p.state === 'off' && p.ready && !p.own) : [];
+  // Nor are the two whose app the server's owner still has to make: they stand in the box above
+  // (MakeOurApps).
   const toMake = (p: Connection) => Boolean(me?.owner) && !isDemo && (p.id === 'github' || p.id === 'supabase');
+  // PostHog connects today with its key (Settings, Other tools), so it isn't one for later.
   const later = first
     ? []
     : d.platforms.filter((p) => p.state === 'off' && p.id !== 'posthog' && !waiting.includes(p) && !toMake(p));
   const lines = olds.data?.old ?? [];
   const brought = lines.filter((l) => oldTool(l.id));
+  // A key and an admin can't bring a file, so they are shown no door they can't open.
   const mayBring = isOwner && !isDemo;
   const choose = (c: Connection, picked: string[]) =>
     void act(c.id, async () => {
@@ -839,6 +892,8 @@ export function ConnectTab({ onData, first = false }: { onData?: (d: ConnectData
         ),
       );
     });
+  // The first thing anyone asks before signing in somewhere: who sees this? And said before they meet it:
+  // where Composio carries the numbers, the platform's own page names it.
   const carried = open.some((p) => !p.own);
   const safe = `Only your team sees your connections. ${carried ? 'The sign-in page will name Composio: it carries your numbers here. Your password never leaves that page.' : 'Your password never comes to us.'}`;
   const has = made.length + brought.length > 0;
@@ -974,10 +1029,12 @@ export function ConnectTab({ onData, first = false }: { onData?: (d: ConnectData
   );
 }
 
+/** The very first thing in Grow, once: connect what you have, then see it. */
 export function FirstConnect({ onDone }: { onDone: () => void }) {
   const [d, setD] = useState<ConnectData | null>(null);
   const done = useRef(onDone);
   done.current = onDone;
+  // Nothing can be connected on this server yet, so there's nothing to ask.
   useEffect(() => {
     if (d && !d.on) done.current();
   }, [d]);

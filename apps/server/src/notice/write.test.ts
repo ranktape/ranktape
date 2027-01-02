@@ -2,6 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { words, type ChangeFacts } from './explain';
 import { SYSTEM, wordsFrom, writeWords, type Writer } from './write';
 
+/**
+ * The brain's words by a small AI model: shown only when code passes them, one more try when it doesn't, the
+ * template otherwise. The model here is a stand-in that answers what each test needs; the checker is the real
+ * one.
+ */
 const FACTS: ChangeFacts = {
   kind: 'change',
   metric: 'visits',
@@ -30,6 +35,7 @@ const GOOD = {
     'I think this is real. Tuesday had 41 visits, when a normal one has 55 to 86. Google sent 26 of the 29 missing visits; without Google, the day looks normal.',
   fix: TEMPLATE.fix,
 };
+/** A stand-in model that gives its answers in turn, and remembers what it was asked. */
 function model(...answers: Array<string | null | Error>): Writer & { asked: string[] } {
   const asked: string[] = [];
   const w = (async (_system: string, user: string) => {
@@ -90,6 +96,7 @@ describe('words a model wrote are shown only if they pass the check', () => {
     }
   });
 
+  // Google's rules for Search Console's data: it goes to no other company the owner didn't choose.
   test("a finding about Google's own numbers is never sent to the model: our words stand", async () => {
     const google: ChangeFacts = { ...FACTS, metric: 'google', top: null, spread: true };
     const template = words(google);

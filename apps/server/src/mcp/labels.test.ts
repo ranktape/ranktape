@@ -3,8 +3,13 @@ import { createApp } from '../app';
 import { TOOL_WORDS } from '../grow/activity';
 import { everyTool } from './listing';
 
+// Loading the app loads every route file, and each one adds its tools.
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
+/**
+ * Tools that remove or replace something the owner set up. An AI client may ask the owner before calling
+ * them.
+ */
 const DESTROYS = [
   'disconnect_payment',
   'connect_payment',
@@ -13,7 +18,13 @@ const DESTROYS = [
   'set_watch_areas',
 ];
 
+/**
+ * Tools that reach outside RankTape: they open web pages, ask search engines, or call Google or a payment
+ * company. What comes back can be written by anyone, so an AI client should treat it with care (prompt
+ * injection).
+ */
 const OPEN_WORLD = [
+  // check runs the site test (it opens the site and search boxes); draft opens the top pages for a search.
   'check',
   'draft',
   'look_at_rivals',
@@ -26,21 +37,31 @@ const OPEN_WORLD = [
   'start_site_research',
   'research_keywords',
   'get_page_brief',
+  // opens one live page of the site
   'check_tool_page',
+  // buys Google's results for one search through DataForSEO
   'check_google_now',
+  // buys Google's page and ChatGPT's answer for one search
   'see_search',
+  // asks Google's search box whether people type each search
   'open_spots',
   'test_payment',
   'connect_payment',
   'get_search_console',
   'connect_search_console',
+  // opens the owner's site (its files, home page and DNS) and asks Google to prove and add it
   'get_found',
   'run_checks',
+  // opens the page and the ones it is set among
   'blind_test',
   'finish_growth_task',
   'get_watch_areas',
+  // starts name searches on Hacker News, Reddit, Bluesky, GitHub, Stack Overflow and Google, and returns
+  // their text
   'get_mentions',
+  // asks DNS and domain registries about the name on other endings, and opens those homepages
   'get_name_domains',
+  // asks GitHub, npm, Bluesky, YouTube and other platforms about the name, and opens app-host pages
   'get_name_handles',
 ];
 

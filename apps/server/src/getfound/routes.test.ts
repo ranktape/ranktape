@@ -5,6 +5,7 @@ import { config } from '../config';
 import { createSite, db } from '../db/app';
 import { saveIntegration } from '../revenue/integrations';
 
+/** The screens' addresses for Get found: who may ask, and what Google's consent screen asks for. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const had = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET };
@@ -31,7 +32,7 @@ async function workspace(tag: string) {
     viewer.id,
     Date.now(),
   );
-  return { site, owner: `omh_s=${await createSession(owner.id)}`, viewer: `omh_s=${await createSession(viewer.id)}` };
+  return { site, owner: `rt_s=${await createSession(owner.id)}`, viewer: `rt_s=${await createSession(viewer.id)}` };
 }
 const ask = (cookie: string, method: string, path: string) =>
   app.request(path, {

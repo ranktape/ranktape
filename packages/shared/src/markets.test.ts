@@ -5,6 +5,7 @@ test('a market is a country, a language and Google’s own number for the place'
   expect(US).toMatchObject({ location: 2840, language: 'en' });
   expect(market('in')).toMatchObject({ location: 2356, language: 'en', name: 'India' });
   expect(market('IN', 'hi')).toMatchObject({ location: 2356, language: 'hi', languageName: 'Hindi' });
+  // Not spoken there in our data: the country's own, never a mix nobody can look up.
   expect(market('FR', 'en')).toMatchObject({ location: 2250, language: 'fr' });
   expect(market('XX')).toBeNull();
 });

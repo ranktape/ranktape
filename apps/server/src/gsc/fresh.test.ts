@@ -21,6 +21,11 @@ import {
   type Pair,
 } from './fresh';
 
+/**
+ * Search Console's fresh days (gsc/fresh.ts): which days are final, that a day Google is still counting never
+ * makes a verdict, and the "will probably end near" band.
+ */
+
 const DAY = 86_400_000;
 const days = (n: number, last: string) =>
   Array.from({ length: n }, (_, i) =>
@@ -36,7 +41,9 @@ describe('final or still counting', () => {
   test('without the line, only the days Google gives when asked for final data are final', () => {
     const isFinal = finalRule(undefined, ['2026-12-16', '2026-12-17']);
     expect(['2026-12-16', '2026-12-17', '2026-12-18'].map(isFinal)).toEqual([true, true, false]);
+    // Nothing to go on is never "final".
     expect(finalRule(null, null)('2020-01-01')).toBe(false);
+    // A line that isn't a date is not trusted.
     expect(finalRule('soon', ['2026-12-16'])('2026-12-17')).toBe(false);
   });
 });
@@ -61,6 +68,8 @@ describe('two spellings of one page', () => {
     ]);
   });
 });
+
+// a fresh day never makes a verdict
 
 const JUDGED = '2026-12-22';
 const GOOGLE_DAY = '2026-12-19';
@@ -94,6 +103,7 @@ function night(google: ReturnType<typeof googleSeries>): NightData {
   };
 }
 
+/** 150 final days of about 100 clicks from Google, then the judged day as Google gives it. */
 function googleRows(last: { n: number; fin: number }) {
   const r = rng(11);
   const D = days(150, GOOGLE_DAY);
@@ -116,6 +126,7 @@ describe('a day Google is still counting never makes a drop or a verdict', () =>
   });
 
   test('the same numbers taken as final would have been judged: the old code made these verdicts', async () => {
+    // The old read had no mark, so every row counted as final, and a day "was in" once it had a row.
     const drop = await think(night(googleSeries(googleRows({ n: 30, fin: 1 }), '2026-07-01', GOOGLE_DAY)));
     expect(drop.findings.map((f) => f.id)).toEqual([`google-down-${GOOGLE_DAY}`]);
     const rise = await think(night(googleSeries(googleRows({ n: 170, fin: 1 }), '2026-07-01', GOOGLE_DAY)));
@@ -124,21 +135,26 @@ describe('a day Google is still counting never makes a drop or a verdict', () =>
 
   test('a release result compares only final days, the same number on each side', () => {
     const since = Date.parse('2026-12-10T15:00:00Z');
+    // 7 days have passed, but Google has called only up to the 14th final: 5 days each side, never the fresh
+    // 15th and 16th.
     expect(searchSides(since, 7, '2026-12-14')).toEqual({
       before: ['2026-12-05', '2026-12-10'],
       after: ['2026-12-10', '2026-12-15'],
       days: 5,
     });
+    // All final: the whole 7 days, as before.
     expect(searchSides(since, 7, '2026-12-20')).toEqual({
       before: ['2026-12-03', '2026-12-10'],
       after: ['2026-12-10', '2026-12-17'],
       days: 7,
     });
+    // No final day after the moment yet: nothing to compare.
     expect(searchSides(since, 7, '2026-12-08').days).toBe(0);
     expect(searchSides(since, 7, null).days).toBe(0);
   });
 
   test('so a fresh day revised later can never move a release result', () => {
+    // Google's days as a table: final ones at 100 clicks, the two fresh ones half-counted at 50.
     const clicks = new Map(
       days(40, '2026-12-16').map((d) => [d, { n: d > '2026-12-14' ? 50 : 100, final: d <= '2026-12-14' }]),
     );
@@ -146,22 +162,30 @@ describe('a day Google is still counting never makes a drop or a verdict', () =>
       [...clicks].filter(([d, v]) => v.final && d >= from && d < to).reduce((a, [, v]) => a + v.n, 0);
     const g = searchSides(Date.parse('2026-12-10T15:00:00Z'), 7, '2026-12-14');
     expect([sum(g.before), sum(g.after)]).toEqual([500, 500]);
+    // The old windows: 7 days each side, the after side ending on two half-counted days: a 14% "drop" that
+    // isn't there.
     const old = (from: string, to: string) =>
       [...clicks].filter(([d]) => d >= from && d < to).reduce((a, [, v]) => a + v.n, 0);
     expect([old('2026-12-03', '2026-12-10'), old('2026-12-10', '2026-12-17')]).toEqual([700, 600]);
   });
 });
 
+// "yesterday will probably end near…"
+
 describe('how old a read is', () => {
   test("counted in whole days from the end of Google's day in Los Angeles", () => {
+    // 20 Dec ends at 08:00 UTC on the 21st (Los Angeles is 8 hours behind in December).
     expect(ageOf('2026-12-20', Date.parse('2026-12-21T07:00:00Z'))).toBe(-1);
     expect(ageOf('2026-12-20', Date.parse('2026-12-21T10:00:00Z'))).toBe(0);
     expect(ageOf('2026-12-20', Date.parse('2026-12-22T09:00:00Z'))).toBe(1);
+    // In July it is 7 hours behind.
     expect(ageOf('2026-07-20', Date.parse('2026-07-21T07:30:00Z'))).toBe(0);
   });
 });
 
 describe("a read's stamp", () => {
+  // Found by google-check on GitHub: after one site was read at a later time, every read of another site was
+  // stamped with that later time, so its days looked days older than they were and no forecast could be made.
   test('is when this site was read, whatever another site was read at', () => {
     const t = Date.parse('2026-12-21T12:00:00Z');
     expect(readStamp('stamp-a', t + 4 * 86_400_000)).toBe(t + 4 * 86_400_000);
@@ -176,6 +200,7 @@ describe("a read's stamp", () => {
 });
 
 describe('the band', () => {
+  // Seen at 19 clicks, so a growth of g means a final of 20g − 1.
   const pairs = (growth: number[]): Pair[] =>
     growth.map((g, i) => ({
       date: `2026-11-${String(i + 1).padStart(2, '0')}`,
@@ -191,12 +216,14 @@ describe('the band', () => {
 
   test('with 14 pairs: the smallest and largest growth, the middle in between', () => {
     const g = [1.3, 1.1, 1.5, 1.2, 1.4, 1.25, 1.35, 1.15, 1.45, 1.3, 1.2, 1.4, 1.6, 1.0];
+    // seen 40 clicks: (40 + 1) × growth − 1
     expect(band(pairs(g), 40)).toEqual({ likely: 52, low: 40, high: 65, pairs: 14 });
   });
 
   test('with 19 pairs: the 2nd smallest and 18th smallest (the 80% band, not the widest)', () => {
     const g = Array.from({ length: 19 }, (_, i) => 1 + i / 20);
     const b = band(pairs(g), 9)!;
+    // growth 1.05 and 1.85 at (9 + 1) − 1
     expect([b.low, b.high, b.pairs]).toEqual([9, 18, 19]);
   });
 
@@ -216,6 +243,8 @@ describe('the band', () => {
       ['2026-12-02', 12],
       ['2026-12-05', 2],
     ]);
+    // Dec 2 was already final at that read, Dec 3 has no final number yet, Dec 5 is not before the day asked
+    // about.
     expect(pairsAt(reads, finals, 0, '2026-12-05')).toEqual([{ date: '2026-12-01', seen: 7, final: 10 }]);
     expect(pairsAt(reads, finals, 1, '2026-12-05')).toEqual([{ date: '2026-12-01', seen: 9, final: 10 }]);
   });
@@ -232,6 +261,12 @@ describe('the band', () => {
   });
 });
 
+/**
+ * The replay: made-up sites whose day Google first shows us part-counted, then final. Google's real delays
+ * are not published; here the share of a day's clicks already counted at the first read is about 70% (between
+ * roughly 50% and 85%), moves from day to day, and drifts over the months. A band that is right about 80% of
+ * the time catches about 80% of the final days, whatever the shape.
+ */
 function replay(perDay: number, sites: number, length: number, seed: number) {
   const r = rng(seed);
   const z = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());

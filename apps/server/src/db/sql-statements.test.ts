@@ -4,6 +4,12 @@ import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { db, numbered } from './sql';
 
+/**
+ * Every SQL statement in the server's code must be valid on Postgres, including ones on paths no test runs:
+ * wrong columns, leftover SQLite syntax and parameters Postgres can't type all fail here instead of in
+ * production. Each statement is prepared against the real schema, never executed.
+ */
+
 const ROOT = join(import.meta.dir, '..');
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
@@ -20,6 +26,10 @@ interface Statement {
   sql: string;
 }
 
+/**
+ * The text of a string or template, following ${names} to constants in the same file. null when it can't be
+ * known.
+ */
 function textOf(node: ts.Node, consts: Map<string, ts.Node>, src: ts.SourceFile, depth = 0): string | null {
   if (depth > 6) return null;
   if (ts.isStringLiteralLike(node)) return node.text;
@@ -55,6 +65,8 @@ function statementsIn(file: string): { found: Statement[]; unknown: number } {
     ts.forEachChild(n, collect);
   };
   collect(src);
+  // A rule imported from another file of the server (SALE_ROW from analytics/money.ts): its plain text is
+  // followed too.
   for (const st of src.statements) {
     if (
       !ts.isImportDeclaration(st) ||
@@ -97,6 +109,7 @@ function statementsIn(file: string): { found: Statement[]; unknown: number } {
     ) {
       const method = n.expression.name.text;
       if (['get', 'all', 'run'].includes(method)) add(n.arguments[0]);
+      // db.together([[sql, ...values], …]): each write is checked on its own.
       else if (method === 'together' && ts.isArrayLiteralExpression(n.arguments[0])) {
         for (const w of n.arguments[0].elements) {
           if (ts.isArrayLiteralExpression(w) && w.elements[0]) add(w.elements[0]);
@@ -124,6 +137,7 @@ describe('SQL in the code', () => {
     for (const s of all) {
       const name = `sql_check_${i++}`;
       try {
+        // One transaction, so both steps use the same connection.
         await db.tx(async () => {
           await db.exec(`PREPARE ${name} AS ${numbered(s.sql)}`);
           await db.exec(`DEALLOCATE ${name}`);
@@ -133,7 +147,9 @@ describe('SQL in the code', () => {
       }
     }
     expect(failures).toEqual([]);
+    // Guards the check itself: it must really be reading the code.
     expect(all.length).toBeGreaterThan(200);
+    // Built at runtime (lists of placeholders, table names), so they can't be checked here. Keep this small.
     expect(unknown).toBeLessThan(25);
   }, 30_000);
 });

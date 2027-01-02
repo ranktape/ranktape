@@ -1,9 +1,15 @@
 import type { PageKind } from '@ranktape/engine';
 
+/**
+ * What the server sends for "See it live" (apps/server/src/grow/look.ts), and the words the screen puts to
+ * it.
+ */
 export interface Seen {
   place: number;
   url: string;
+  /** Google's own link, when it hides the page */
   door?: string;
+  /** how strong the website is, 0 to 100. null: the map of the web hasn't met it. Missing: not weighed */
   strength?: number | null;
   host: string;
   title: string;
@@ -15,6 +21,7 @@ export interface GoogleSide {
   at: number;
   place: number | null;
   results: Seen[];
+  /** Google's own AI answer. null: this search has none. Missing: a look from before we read it */
   answer?: { text: string; sources: string[]; named: boolean } | null;
   asks?: string[];
   you?: number | null;
@@ -40,6 +47,7 @@ export type Way =
   | { do: 'lead'; page: string }
   | { do: 'be-named'; page: string }
   | { do: 'be-on'; url: string; host: string; title: string; kind: PageKind; both: boolean };
+/** One search people type, and how many websites have made its page (0: two at the most. null: not counted). */
 export interface Near {
   search: string;
   sites: number | null;
@@ -85,6 +93,7 @@ export interface LooksView {
 const nth = (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`;
 
 export type Said = { text: string; good: boolean };
+/** Where the owner stands, in one or two words each: Google's results, Google's own AI answer, ChatGPT. */
 export const googleSays = (g: GoogleSide): Said =>
   g.place ? { text: `#${g.place}`, good: true } : { text: 'Not here', good: false };
 export const overviewSays = (g: GoogleSide): Said =>
@@ -98,6 +107,7 @@ export const aiSays = (a: AiSide): Said =>
     ? { text: a.position && a.position > 1 ? `Names you ${nth(a.position)}` : 'Names you', good: true }
     : { text: 'Not named', good: false };
 
+/** Page one as a ladder: each website's strength beside the owner's. Null when nobody was weighed. */
 export function ladder(g: GoogleSide): {
   steps: Array<{ host: string; place: number; strength: number; is: 'you' | 'under' | 'over' }>;
   you: number;
@@ -122,9 +132,11 @@ export const ladderSays = (l: NonNullable<ReturnType<typeof ladder>>): string =>
       ? 'Everybody else here is stronger'
       : 'Everybody here is stronger';
 
+/** How many websites have made that page, as short as it goes. */
 export const sitesSay = (n: number | null): string =>
   n === null ? '' : n === 0 ? 'almost nobody' : n < 10 ? `${n} websites` : `${n}+ websites`;
 
+/** The same search in the owner's own browser, so they can hold it against ours. */
 export const openReal = (
   org: 'Google' | 'ChatGPT',
   query: string,
@@ -141,6 +153,7 @@ const KIND_SAID: Partial<Record<PageKind, string>> = {
   video: 'a video',
 };
 
+/** What a page of somebody else's is, in two or three words. */
 export const kindSays = (kind: PageKind): string => KIND_SHORT[kind] ?? 'A page about this';
 const KIND_SHORT: Partial<Record<PageKind, string>> = {
   list: 'A list of products',
@@ -149,11 +162,13 @@ const KIND_SHORT: Partial<Record<PageKind, string>> = {
   video: 'A video',
 };
 
+/** Where that page was met: on Google's first page, in ChatGPT's answer, or both. */
 export const metOn = (l: Pick<Look, 'google' | 'ai'>, host: string): Array<'Google' | 'ChatGPT'> => [
   ...(l.google.state === 'here' && l.google.side.results.some((r) => r.host === host) ? (['Google'] as const) : []),
   ...(l.ai.state === 'here' && l.ai.side.sources.some((x) => x.host === host) ? (['ChatGPT'] as const) : []),
 ];
 
+/** One thing to do: a short order, and why. */
 export function waySays(w: Way, ai: boolean): { what: string; why: string } {
   switch (w.do) {
     case 'make':
@@ -179,6 +194,10 @@ export function waySays(w: Way, ai: boolean): { what: string; why: string } {
 
 const list = (xs: string[]) => xs.map((x) => `- ${x}`).join('\n');
 
+/**
+ * Everything on the screen, for the owner's own AI: what is there, what to do, in what order, and what to
+ * keep its hands off.
+ */
 export function lookPrompt(domain: string, cli: string, l: Look): string {
   const g = l.google.state === 'here' ? l.google.side : null;
   const a = l.ai.state === 'here' ? l.ai.side : null;

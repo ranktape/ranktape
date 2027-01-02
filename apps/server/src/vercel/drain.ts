@@ -8,6 +8,13 @@ import { RateLimiter } from '../lib/ratelimit';
 import { integrationFor, saveIntegration } from '../revenue/integrations';
 import { ask, linkOf, signatureOk, type VercelLink } from './client';
 
+/**
+ * AI reads straight from Vercel's own logs, with nothing added to the site. On Vercel Pro our connection
+ * makes one log drain for the site's project that sends only robots' lines (a filter on the user agent, so
+ * the owner's drain bill stays near nothing), and each one becomes a read like the ones a site's own server
+ * reports, with its real status code.
+ */
+
 const DAY = 86_400_000;
 
 export interface DrainState {
@@ -18,14 +25,24 @@ export interface DrainState {
   why?: string;
 }
 
-const drainSecret = (integrationId: string): string => hmac(config.appSecret, `vercel-drain:${integrationId}`);
+/** Each connection's own drain secret, worked out from this server's secret: never stored, never shown. */
+export const drainSecret = (integrationId: string): string => hmac(config.appSecret, `vercel-drain:${integrationId}`);
 const drainUrl = (integrationId: string): string => `${config.appUrl}/api/vercel/drain/${integrationId}`;
 
+/**
+ * Only production requests from the AI and search readers RankTape knows, plus "Test it" (OData, as Vercel's
+ * log drain reference writes it; the pattern is RE2, which has no lookarounds and none are used).
+ */
 const drainFilter = (): string =>
   `deployment/environment eq 'production' and matchesPattern(log/userAgent, '${`${readerPattern()}|RankTape-Check`.replace(/'/g, "''")}')`;
 
 const making = new Map<string, Promise<DrainState | null>>();
 
+/**
+ * The site's drain, made once its project is linked. Already on for this project: nothing to do. A new
+ * project: the old drain goes, a new one comes. One at a time per site, so two quick presses never make two
+ * drains.
+ */
 export function ensureDrain(siteId: string, now = Date.now()): Promise<DrainState | null> {
   const busy = making.get(siteId);
   if (busy) return busy;
@@ -88,6 +105,7 @@ async function dropDrain(link: VercelLink, id: string, siteId: string): Promise<
   }
 }
 
+/** Disconnecting removes the drain at Vercel too, so nothing keeps sending (and billing) for a site that left. */
 export async function removeDrain(siteId: string): Promise<void> {
   const i = await integrationFor(siteId, 'vercel');
   const was = i?.config.drain as DrainState | undefined;
@@ -96,9 +114,13 @@ export async function removeDrain(siteId: string): Promise<void> {
   if (link) await dropDrain(link, was.id, siteId);
 }
 
+/** A drain that couldn't be made is asked for again after a week. */
 export const drainDue = (d: DrainState | undefined, now = Date.now()): boolean =>
   !d || (d.state !== 'on' && now - d.at > 7 * DAY);
 
+// what Vercel sends
+
+/** One request's lines share its id: a read is counted once, however many lines (and deliveries) it comes in. */
 const seen = new Map<string, number>();
 const SEEN_MS = 30 * 60_000;
 const SEEN_MOST = 300_000;
@@ -108,6 +130,7 @@ function firstTime(key: string, now: number): boolean {
   if (at !== undefined && now - at < SEEN_MS) return false;
   seen.set(key, now);
   if (seen.size > SEEN_MOST) {
+    // Oldest first, in the order they were added.
     for (const [k, t] of seen) {
       if (seen.size <= SEEN_MOST * 0.9 && now - t < SEEN_MS) break;
       seen.delete(k);
@@ -116,12 +139,17 @@ function firstTime(key: string, now: number): boolean {
   return true;
 }
 
+/**
+ * Deliveries per connection: Vercel batches up to 1 MB, and only robots' lines come, so this only stops
+ * floods.
+ */
 const gate = new RateLimiter(600, 20);
 export const DRAIN_MAX_BYTES = 1_100_000;
 const MAX_LINES = 5_000;
 
 const str = (v: unknown, max = 600): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+/** A delivery is a JSON array, or one object per line (NDJSON). Null when it is neither. */
 function linesOf(raw: string): Array<Record<string, unknown>> | null {
   const t = raw.trim();
   if (!t) return [];
@@ -150,6 +178,13 @@ function linesOf(raw: string): Array<Record<string, unknown>> | null {
 
 type DrainResult = { status: 200 | 400 | 403 | 404 | 410 | 429; saved: number; note: string };
 
+/**
+ * One delivery from the site's drain. Its signature (HMAC-SHA1 with this connection's drain secret) is
+ * checked before anything is read, the database included. Each production line from a known AI or search
+ * reader, for the linked project, becomes a read: checked against the addresses its company publishes like
+ * every other read, so a robot at an address that isn't on its company's list is never counted as that
+ * company.
+ */
 export async function handleDrain(
   id: string,
   raw: string,
@@ -158,6 +193,8 @@ export async function handleDrain(
 ): Promise<DrainResult> {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return { status: 404, saved: 0, note: 'unknown drain' };
   if (!signatureOk(raw, signature, drainSecret(id))) return { status: 403, saved: 0, note: 'bad signature' };
+  // Signed with this id's secret, so it was ours. Disconnected since, or the site is gone: Vercel pauses a
+  // drain that keeps failing, which is what should happen.
   const row = await db.get<{ site_id: string; provider: string }>(
     'SELECT site_id, provider FROM integrations WHERE id = ?',
     id,
@@ -183,6 +220,7 @@ export async function handleDrain(
     const bot = detectBot(ua);
     if (!isReader(bot)) continue;
     const code = Number(p.statusCode);
+    // -1: Vercel refreshing a page in the background, not anyone reading it.
     if (code === -1) continue;
     const key = `${row.site_id}|${str(l.requestId, 120) || str(p.vercelId, 120) || str(l.id, 120)}`;
     if (key.endsWith('|') || !firstTime(key, now)) continue;

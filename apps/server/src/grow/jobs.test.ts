@@ -20,6 +20,7 @@ async function site(tag: string): Promise<Site> {
   return createSite({ domain: `job-${tag}-${stamp}.example.com`, teamId: team.id });
 }
 
+/** A one-page site with this title, and search boxes that have nothing to say. */
 const web =
   (title: string, slowMs = 0): Fetcher =>
   async (url) => {
@@ -78,10 +79,12 @@ describe('a test started from the dashboard', () => {
     Object.assign(testWeb, { fetcher: web('Xo: note app'), pauseMs: 0 });
     const real = await run(s);
     expect(real.fixes.length).toBeGreaterThan(1);
+    // The server answers 503 while it restarts. That says nothing about the pages.
     Object.assign(testWeb, { fetcher: down });
     await startWebTest(s);
     await tick();
     await idle();
+    // Tried again by itself before anyone is told.
     expect((await testJob(s.id))?.step).toBe('Trying again');
     expect(await shutOut(s.id)).toBeNull();
     await db.run('UPDATE jobs SET run_at = 0');
@@ -90,6 +93,7 @@ describe('a test started from the dashboard', () => {
     expect((await latestTest(s.id))!.report.id).toBe(real.id);
     expect((await listTests(s.id)).map((t) => t.score)).toEqual([real.score]);
     expect((await shutOut(s.id))?.why).toBe(`We couldn't open ${s.domain}`);
+    // A plain "no" (403) is somebody at the door, and that has its own words.
     Object.assign(testWeb, { fetcher: (async (url) => ({ ...(await down(url)), status: 403 })) as Fetcher });
     await startWebTest(s);
     await tick();
@@ -98,6 +102,7 @@ describe('a test started from the dashboard', () => {
     await tick();
     await idle();
     expect((await shutOut(s.id))?.why).toBe(`A firewall stopped us at ${s.domain}`);
+    // Back up: nothing went from 0 to anything, because there never was a 0.
     Object.assign(testWeb, { fetcher: web('Xo: note app') });
     await run(s);
     expect((await listTests(s.id)).map((t) => t.score)).toEqual([real.score, real.score]);
@@ -121,6 +126,7 @@ describe('a test started from the dashboard', () => {
     expect(shut.checks.find((c) => c.id === 'reachable')?.status).toBe('fail');
     Object.assign(testWeb, { fetcher: web('Xo: note app') });
     const real = await run(s);
+    // The "before" is the first reading of real pages, so before / after never starts from an empty 0.
     expect((await listTests(s.id)).map((t) => t.id)).toEqual([(await latestTest(s.id))!.id]);
     expect(real.score).toBeGreaterThan(0);
   });
@@ -129,8 +135,10 @@ describe('a test started from the dashboard', () => {
     const s = await site('kind');
     Object.assign(testWeb, { fetcher: web('Xo: note app'), pauseMs: 0 });
     expect((await run(s)).kind).toMatchObject({ text: 'note app', from: 'site' });
+    // The site changes its title: the next test reads it afresh.
     Object.assign(testWeb, { fetcher: web('Xo: website analytics') });
     expect((await run(s)).kind).toMatchObject({ text: 'website analytics', from: 'site' });
+    // The owner says it themselves, once. It holds from then on.
     expect((await run(s, { category: 'form builder' })).kind).toMatchObject({ text: 'form builder', from: 'you' });
     expect((await run(s)).kind).toMatchObject({ text: 'form builder', from: 'you' });
   });

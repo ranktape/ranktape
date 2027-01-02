@@ -1,7 +1,13 @@
 import type { Finding } from './components/FirstLook';
 
+/**
+ * What the first look found, in a few words and a number. The whole sentence (packages/engine/src/notes.ts,
+ * grow/first.ts) opens under it, so nothing is lost. A sentence this doesn't know is said whole: short is
+ * never worth being wrong.
+ */
 export interface Short {
   name: string;
+  /** what stands at the end of the line */
   value?: string;
   note?: string;
 }

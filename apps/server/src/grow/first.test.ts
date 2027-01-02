@@ -51,6 +51,7 @@ describe('reading a website by ourselves', () => {
     lookAt(s);
     expect(lookingAt(s.id)).toBe(true);
     for (let i = 0; i < 50 && lookingAt(s.id); i++) await Bun.sleep(10);
+    // The test first and alone: it is what the owner watches, and it asks the site as each AI reader too.
     expect(did).toEqual(['test', 'sitemap', 'doors']);
     expect(lookingAt(s.id)).toBe(false);
   });
@@ -76,6 +77,8 @@ describe('reading a website by ourselves', () => {
     expect(did).toEqual(['weekly', 'fresh soon']);
     expect(lookingAt(fresh.id)).toBe(false);
     expect(lookingAt(old.id)).toBe(true);
+    // The one still waiting its week's turn, opened by its owner: it moves to the front too, and is read
+    // once.
     lookAt(next, { now: true });
     for (let i = 0; i < 50 && lookingAt(next.id); i++) await Bun.sleep(10);
     expect(did).toEqual(['weekly', 'fresh soon', 'weekly2 soon']);

@@ -19,6 +19,11 @@ import { ReportView } from '../../components/ReportView';
 import { Button, Confirm, Modal, Seg, Spinner, Toggle, useCopy } from '../../components/ui';
 import { BTN_ICON, BTN_QUIET } from './trafficKit';
 
+/**
+ * Client report: pick a month, write a line on the page itself, take the link. The page below is exactly what
+ * the client opens; what is left out here is not in their page at all.
+ */
+
 interface Card {
   id: string;
   period: string;
@@ -54,6 +59,7 @@ const MONTHS = [
 ];
 const periodLabel = (p: string) => (p === '28d' ? 'Last 28 days' : MONTHS[Number(p.slice(5, 7)) - 1]!);
 
+/** What the client did with it, in a few words. */
 function reportState(r: Pick<Card, 'sent_at' | 'opens' | 'last_open_at' | 'yes' | 'steps' | 'says'>): string {
   const said = [
     r.yes ? `said go ahead to ${r.yes} of ${r.steps}` : '',
@@ -98,7 +104,7 @@ function From({
             maxLength={60}
             onChange={(e) => setName(e.target.value)}
             placeholder="North Studio"
-            className="omh-field h-12 w-full bg-hover px-4 text-[17px]"
+            className="rt-field h-12 w-full bg-hover px-4 text-[17px]"
           />
           <input
             aria-label="Website"
@@ -108,7 +114,7 @@ function From({
             placeholder="northstudio.com"
             autoCapitalize="none"
             spellCheck={false}
-            className="omh-field h-12 w-full bg-hover px-4 text-[17px]"
+            className="rt-field h-12 w-full bg-hover px-4 text-[17px]"
           />
           <p className="text-[15px] text-muted">
             Your website's own icon becomes the logo. All of this is kept for your next reports.

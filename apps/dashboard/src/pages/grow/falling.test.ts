@@ -19,6 +19,7 @@ const grain = (more: Partial<Grain> = {}): Grain => ({
   lying: false,
   ...more,
 });
+/** Runs one until it rests, at 60 pictures a second. Seconds it took. */
 const run = (g: Grain, pluck?: (x: number) => void): number => {
   let n = 0;
   while (step(g, 1 / 60, LOOK, pluck)) if (++n > 600) throw new Error('never rests');
@@ -30,9 +31,11 @@ describe('where a search sits', () => {
     for (const narrow of [false, true]) {
       expect([across(1, narrow), across(90, narrow), across(300, narrow), across(0, narrow)]).toEqual([0, 1, 1, 0]);
       expect(across(4, narrow) - across(1, narrow)).toBeGreaterThan(across(40, narrow) - across(21, narrow));
+      // Further down Google's list is always further right, over every edge.
       for (let p = 1; p < 90; p += 0.1) expect(across(p + 0.1, narrow)).toBeGreaterThan(across(p, narrow));
     }
     expect([upward(1, 1, 5000), upward(5000, 1, 5000), upward(7, 7, 900)]).toEqual([0, 1, 0]);
+    // Ten times as often is the same step up, wherever it is.
     expect(upward(1000, 10, 10_000) - upward(100, 10, 10_000)).toBeCloseTo(upward(100, 10, 10_000));
     for (const odd of [upward(0, 0, 0), upward(5, 5, 5), upward(1, 40, 3)]) expect(odd >= 0 && odd <= 1).toBe(true);
   });
@@ -67,6 +70,7 @@ describe('the heap', () => {
       Array.from({ length: 60 }, () => 300),
       PIT,
     );
+    // Row by row from the ground up, each is as wide as the one under it, or narrower.
     const rows = new Map<number, number>();
     for (const [, y] of at) rows.set(Math.round(y * 10), (rows.get(Math.round(y * 10)) ?? 0) + 1);
     const wide = [...rows].sort((a, b) => b[0] - a[0]).map(([, n]) => n);
@@ -131,6 +135,7 @@ describe('falling and coming back', () => {
 });
 
 test('the server’s bits are read in the dots’ own order', () => {
+  // 0b00000101, 0b00000010
   const on = btoa(String.fromCharCode(5, 2));
   expect(marked(on, 11).map(Number).join('')).toBe('10100000010');
   expect(marked('', 3)).toEqual([false, false, false]);

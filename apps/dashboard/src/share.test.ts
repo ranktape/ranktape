@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { sharing } from './share';
 
+/** A question the test answers when it chooses to. */
 function server() {
   const asked: string[] = [];
   const waiting: Array<{ key: string; answer: (v: string) => void; fail: (e: Error) => void }> = [];
@@ -21,6 +22,7 @@ describe('the same question asked at the same moment', () => {
     s.waiting[0]!.answer('27 visitors');
     s.waiting[1]!.answer('3 online');
     expect(await Promise.all(all)).toEqual(['27 visitors', '27 visitors', '27 visitors', '3 online']);
+    // Nothing is kept once the answer is here: asking again is a new trip.
     expect(shared.size()).toBe(0);
     void shared.ask('/overview');
     expect(s.asked).toEqual(['/overview', '/realtime', '/overview']);
@@ -30,6 +32,7 @@ describe('the same question asked at the same moment', () => {
     const s = server();
     const shared = sharing(s.run);
     const before = shared.ask('/overview');
+    // A visit arrives (or something is saved): what is on its way was asked before it.
     shared.changed();
     const after = shared.ask('/overview');
     const alsoAfter = shared.ask('/overview');
@@ -38,6 +41,7 @@ describe('the same question asked at the same moment', () => {
     s.waiting[1]!.answer('28 visitors');
     expect(await before).toBe('27 visitors');
     expect(await after).toBe('28 visitors');
+    // The two that asked after the change share the new trip.
     expect(await alsoAfter).toBe('28 visitors');
     expect(shared.size()).toBe(0);
   });
@@ -48,12 +52,14 @@ describe('the same question asked at the same moment', () => {
     const old = shared.ask('/overview');
     shared.changed();
     const fresh = shared.ask('/overview');
+    // The new one answers first, then the old one.
     s.waiting[1]!.answer('28 visitors');
     expect(await fresh).toBe('28 visitors');
     expect(shared.size()).toBe(0);
     const again = shared.ask('/overview');
     s.waiting[0]!.answer('27 visitors');
     await old;
+    // The old answer finishing must not close the question that is on its way now.
     expect(shared.size()).toBe(1);
     void shared.ask('/overview');
     expect(s.asked).toHaveLength(3);
@@ -78,6 +84,7 @@ describe('the same question asked at the same moment', () => {
 });
 
 describe('a question nobody waits for any more', () => {
+  /** Like server(), but each trip remembers whether it was called off. */
   function stoppable() {
     const trips: Array<{ key: string; signal: AbortSignal; answer: (v: string) => void }> = [];
     const run = (key: string, signal: AbortSignal) =>

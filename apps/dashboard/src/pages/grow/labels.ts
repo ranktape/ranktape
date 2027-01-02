@@ -1,3 +1,7 @@
+/**
+ * Where the names go on a chart of dots: beside their own dot, and never on another one, on another name or
+ * over the edge.
+ */
 export interface Dot {
   key: string;
   x: number;
@@ -16,6 +20,10 @@ const UP = 13;
 const DOT = 7;
 const SHORT = 30;
 
+/**
+ * `wanted` is in order of importance. A name that fits nowhere is left out: the dot says it when it is
+ * pointed at.
+ */
 export function placeLabels(wanted: Dot[], dots: Dot[], edge: { left: number; right: number }, most = 3): Label[] {
   const out: Label[] = [];
   const taken: Array<[number, number, number, number]> = [];

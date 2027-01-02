@@ -1,4 +1,18 @@
-export type LinkStyle = 'full' | 'short' | 'ref';
+/**
+ * What we know about each place people share links: how to tag the link so it lands in the right channel (in
+ * RankTape *and* in Google Analytics 4), which link style works there, and short, honest tips. This is what
+ * makes "type where you'll post → get the right link" work.
+ *
+ * GA4 note: utm_medium "social" → Organic Social, "email" → Email, "cpc" → Paid Search, "paid-social" → Paid
+ * Social, "video" → Organic Video, "referral" → Referral, "affiliate" → Affiliates.
+ */
+export type LinkStyle =
+  /** full URL with UTM tags (best where short links look spammy) */
+  | 'full'
+  /** our short link (counts every click; best for bios, print, chat apps) */
+  | 'short'
+  /** clean URL with just ?ref=… (communities that dislike tracking tags) */
+  | 'ref';
 
 interface Placement {
   id: string;
@@ -9,11 +23,13 @@ interface Placement {
 export interface Platform {
   id: string;
   name: string;
+  /** detection, run on lower-cased text */
   re: RegExp;
   source: string;
   medium: string;
   paidMedium?: string;
   style: LinkStyle;
+  /** does this place usually tell the website where the visitor came from? */
   sendsReferrer: 'yes' | 'sometimes' | 'no';
   placements?: Placement[];
   tips: string[];
@@ -34,6 +50,7 @@ export interface Platform {
 const P = (id: string, label: string, re: RegExp): Placement => ({ id, label, re });
 
 export const PLATFORMS: Platform[] = [
+  // ads first: "facebook ads" must not become organic Facebook
   {
     id: 'google-ads',
     name: 'Google Ads',
@@ -118,6 +135,7 @@ export const PLATFORMS: Platform[] = [
     tips: ['Microsoft Ads auto-tagging adds msclkid; keep it on.'],
   },
 
+  // communities
   {
     id: 'reddit',
     name: 'Reddit',
@@ -254,6 +272,7 @@ export const PLATFORMS: Platform[] = [
     tips: ['Stack Overflow requires you to disclose that it is your product.'],
   },
 
+  // social
   {
     id: 'x',
     name: 'X (Twitter)',
@@ -408,6 +427,7 @@ export const PLATFORMS: Platform[] = [
     ],
   },
 
+  // messaging
   {
     id: 'whatsapp',
     name: 'WhatsApp',
@@ -476,6 +496,7 @@ export const PLATFORMS: Platform[] = [
     tips: ['Short links save characters in text messages.'],
   },
 
+  // email
   {
     id: 'email-signature',
     name: 'Email signature',
@@ -519,6 +540,7 @@ export const PLATFORMS: Platform[] = [
     ],
   },
 
+  // launches & directories
   {
     id: 'producthunt',
     name: 'Product Hunt',
@@ -574,6 +596,7 @@ export const PLATFORMS: Platform[] = [
     ],
   },
 
+  // search & maps
   {
     id: 'google-business',
     name: 'Google Business Profile',
@@ -602,6 +625,7 @@ export const PLATFORMS: Platform[] = [
     tips: [],
   },
 
+  // offline & audio
   {
     id: 'qr',
     name: 'QR code / print',

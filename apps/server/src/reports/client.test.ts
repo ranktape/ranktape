@@ -8,6 +8,8 @@ const { sentForTests } = await import('../lib/email');
 const r = await import('./client');
 const { reportHead } = await import('./client-routes');
 
+/** The client report. */
+
 const facts = (over: Partial<ReportFacts> = {}): ReportFacts => ({
   v: 1,
   domain: 'acme.example',
@@ -190,6 +192,7 @@ test('two answers at the same moment are both kept, and stay news until somebody
       { id: 's2', title: 'Two', why: '' },
     ],
   });
+  // Both start from the same page: before, the second was written over the first.
   await Promise.all([r.reply(row, { step: 's1' }), r.reply(row, { step: 's2' }), r.reply(row, { says: 'Go!' })]);
   const kept = (await r.reportOf(site.id, row.id))!;
   expect(Object.keys(r.repliesOf(kept).yes).sort()).toEqual(['s1', 's2']);
@@ -225,7 +228,7 @@ test('over the web: the client opens it, says go ahead once, and the maker hears
   });
   const team = await createTeam('Studio', owner.id);
   const site = await createSite({ domain: 'acme.example', teamId: team.id });
-  const cookie = `omh_s=${await createSession(owner.id)}`;
+  const cookie = `rt_s=${await createSession(owner.id)}`;
   const read = (await createApiKey(team.id, 'Reads only', 'read', owner.id)).key;
   const row = await put(site.id);
   const call = (method: string, path: string, headers: Record<string, string> = {}, body?: unknown) =>
@@ -237,6 +240,7 @@ test('over the web: the client opens it, says go ahead once, and the maker hears
       }),
     );
   try {
+    // Nobody but the team lists or changes them, and a wrong link says nothing.
     expect((await call('GET', `/api/sites/${site.id}/client-reports`)).status).toBe(401);
     expect(
       (
@@ -250,6 +254,7 @@ test('over the web: the client opens it, says go ahead once, and the maker hears
     ).toBe(403);
     expect((await call('GET', '/api/report/a-link-that-was-never-made')).status).toBe(404);
 
+    // The maker's own look is not the client's.
     expect(
       ((await (await call('GET', `/api/report/${row.token}`, { cookie })).json()) as { maker: boolean }).maker,
     ).toBe(true);
@@ -271,6 +276,7 @@ test('over the web: the client opens it, says go ahead once, and the maker hears
     expect((await call('POST', `/api/report/${row.token}/reply`, {}, { step: 'not one of them' })).status).toBe(400);
     await call('POST', `/api/report/${row.token}/reply`, {}, { says: 'Can we do it before Diwali?' });
 
+    // An AI reading it doesn't count as the team having seen the answer; a person opening it does.
     expect(
       (await call('GET', `/api/sites/${site.id}/client-reports/${row.id}`, { authorization: `Bearer ${read}` })).status,
     ).toBe(200);
@@ -290,10 +296,12 @@ test('over the web: the client opens it, says go ahead once, and the maker hears
       sent_at: null,
     });
 
+    // The preview in a chat: the month, in words, with nothing a name could break out of.
     expect(await reportHead(row.token)).toContain('content="Acme, November 2026"');
     await r.writeOn(row, { by: { name: '"><script>x</script>', site: '' } });
     expect(await reportHead(row.token)).not.toContain('<script>');
 
+    // Closed: the link opens nothing from that moment.
     expect((await call('DELETE', `/api/sites/${site.id}/client-reports/${row.id}`, { cookie })).status).toBe(200);
     expect((await call('GET', `/api/report/${row.token}`)).status).toBe(404);
   } finally {

@@ -1,3 +1,12 @@
+/**
+ * RankTape live visitors widget: shows real, verified "people on this site right now".
+ *
+ * <script defer src="https://YOUR-RANKTAPE/js/live.js" data-key="pk_…"></script>
+ *
+ * Everything (text, colors, position, recent activity) is set in the RankTape dashboard, so you never edit
+ * this tag. Numbers come from RankTape's live data and can't be changed by the site. No cookies. Isolated
+ * styles (Shadow DOM). Respects reduced motion.
+ */
 interface Data {
   enabled: boolean;
   show?: boolean;
@@ -20,11 +29,11 @@ interface Data {
   if (!script || !key || !/^pk_[a-z0-9]+$/.test(key)) return;
   const api = new URL(script.src).origin + '/w/' + key + '/live.json';
   try {
-    if (sessionStorage.getItem('omh_live_closed')) return;
+    if (sessionStorage.getItem('rt_live_closed')) return;
   } catch {}
 
   const host = d.createElement('div');
-  host.setAttribute('data-omh-live', '');
+  host.setAttribute('data-rt-live', '');
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
 :host{all:initial}
@@ -74,6 +83,7 @@ interface Data {
     return Math.round(s / 86400) + ' d ago';
   }
 
+  /** Show the text with the number in bold, counting from the old number to the new one. */
   function setText(text: string, n: number): void {
     const from = shown;
     shown = n;
@@ -169,7 +179,7 @@ interface Data {
     box.classList.remove('on');
     clearTimeout(timer);
     try {
-      sessionStorage.setItem('omh_live_closed', '1');
+      sessionStorage.setItem('rt_live_closed', '1');
     } catch {}
   });
   d.addEventListener('visibilitychange', () => d.visibilityState === 'visible' && load());

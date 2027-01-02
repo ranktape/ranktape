@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tell } from '@ranktape/engine';
 
+/**
+ * A real browser, when you have one. It makes the test sharper, and nothing depends on it. We don't download
+ * one: that would turn a small test into a 300 MB install.
+ */
 export function findBrowser(): string | null {
   if (process.env.CHROME_PATH && existsSync(process.env.CHROME_PATH)) return process.env.CHROME_PATH;
   const paths: Record<string, string[]> = {
@@ -57,6 +61,7 @@ function run(browser: string, args: string[], timeoutMs: number): Promise<{ ok: 
       try {
         rmSync(profile, { recursive: true, force: true });
       } catch (e) {
+        // The computer clears temporary files in the end.
         tell('[browser] removing the temporary browser profile', profile, e);
       }
       resolve({ ok, out });

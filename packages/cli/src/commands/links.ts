@@ -36,15 +36,20 @@ import { bold, CliError, dim, flag, green, has, note, onOneLine, progress, say, 
 import type { Domain } from './domain';
 import { chosen, cut, draftFor, formFor, here, lastLook, ownersFacts, pageOne, slug } from './unanswered';
 
+/** Pages an AI looks through at once, and in all. */
 const A_TABLE = 9;
 const MOST = 27;
 const SHOWN = 8;
+/** A page that hasn't half of the question's words is about something else, or in another language. */
 const SAME_LANGUAGE = 0.5;
+/** Pages that link to nobody are shown only when fewer than this many others are left. */
 const ENOUGH = 3;
 const LETTERS = 3;
+/** Passages of one page for each need, the last time it is looked at. */
 const ONCE_MORE = 10;
 
 type Ask = (site: string, from: string) => Promise<Domain | null>;
+/** RankTape's free address, the one `ranktape domain` asks. A place it can't tell is left out, never guessed. */
 const askMap: Ask = async (site, from) => {
   const res = await patientFetch(
     `${defaultApp()}/api/strength?site=${encodeURIComponent(bareDomain(site))}&from=${encodeURIComponent(bareDomain(from))}`,
@@ -53,6 +58,11 @@ const askMap: Ask = async (site, from) => {
   return res?.ok ? ((await res.json().catch(() => null)) as Domain | null) : null;
 };
 
+/**
+ * ranktape links [1 | "the question"] [--page https://yoursite.com/the-page] [--site x] [--ai claude]
+ * [--json] Who has a reason to link to your page: the pages that write about it and leave out what yours
+ * says.
+ */
 export async function linksCommand(
   a: Args,
   fetcher: Fetcher = defaultFetcher,
@@ -78,6 +88,7 @@ export async function linksCommand(
     p.step('Finding pages that write about it');
     const outs = new Map<string, LinksOut>();
     const seen = (html: string, at: string) => void outs.set(at, linksOutOf(html, at));
+    // The page one itself, and the pages that stand for each thing it leaves out.
     const searches = [o.question, ...none.slice(0, 2).map((n) => n.ask)];
     const found = await pool(searches, 3, (q) =>
       pageOne(q, looked.site, taster, fetcher, seen).catch(
@@ -98,6 +109,7 @@ export async function linksCommand(
       throw new CliError('Only shops, tools and front pages stand there. None of them has a place for a source.');
 
     p.step('Reading what each of them leaves out', `${pages.length} pages`);
+    // What your page really says of it. Before there is a page: all of it, to see who would be waiting.
     const all = none.map((n): Need => ({ ask: n.ask, like: n.yours ?? '' }));
     const says = facts || draft || all.map((n) => n.like).join('\n');
     const yours = says.trim() ? notesFor(all, [{ url: '', markdown: says }], 4) : [];
@@ -112,6 +124,8 @@ export async function linksCommand(
     const [rivals, ...lacking] = await Promise.all([
       taster.ask(SORTER, sortPrompt(about, pages.slice(0, 26))).then((t) => readSorted(t, pages.length)),
       ...tables.map(async (table) => {
+        // The question itself stands first: a page with not one word near to the need is the one that leaves
+        // it out, and it must be on the table.
         const asked: Need[] = [{ ask: o.question, like: '' }, ...needs];
         const notes = notesFor(asked, table, 3);
         const said = await taster.ask(READER, readPrompt(o.question, asked, notes));
@@ -127,6 +141,8 @@ export async function linksCommand(
     const lacks = lacking.flat();
     const chances = pages.flatMap((x: Stands, i): LinkChance[] => {
       if (rivals.has(i) || !lacks[i]!.length) return [];
+      // Of the things it leaves out, the one its own words come nearest to: there the reader is waiting for
+      // it.
       const near = lacks[i]!.map((ask) => ({
         ask,
         spot: onOneLine(spotFor(needs.find((n) => n.ask === ask)!, x)),
@@ -153,10 +169,13 @@ export async function linksCommand(
       if (d?.link) worth.set(host, d.link as OneMore);
     });
     for (const c of chances) c.link = worth.get(bareDomain(c.url));
+    // One page of a website: two mails to the same people about the same thing are one too many.
     const each = bestChances(chances).filter(
       (c, i, all) => all.findIndex((x) => bareDomain(x.url) === bareDomain(c.url)) === i,
     );
     const linking = each.filter((c) => c.out.followed.length || c.out.held.length);
+    // "You leave this out" goes into a mail to a person, so it has to be true: each page alone, and nearly
+    // all it says about it.
     p.step('Reading each of them once more');
     const sure = await pool(
       (linking.length >= ENOUGH ? linking : each).slice(0, SHOWN + 4),

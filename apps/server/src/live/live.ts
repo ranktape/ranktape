@@ -10,16 +10,28 @@ import { withEarlier, type AskEarlier, type Earlier } from '../analytics/earlier
 import { chTime } from '../db/clickhouse';
 import { orElse } from '../lib/fellback';
 
+/**
+ * The realtime engine: who is on each site right now, where they are, what they're doing, and what they're
+ * probably worth. Feeds the globe, the live feed, the trust widget and alerts.
+ *
+ * "Online" is precise: the tracker pings every 30 s while the tab is visible and the person is active, and
+ * tells us when the tab is hidden or closed.
+ *   active = seen in the last 90 s · idle = tab hidden or quiet for 90 s–5 min · gone after 5 min,
+ *   or 8 s after the page closed without opening another page on the site. The screens hear of the closing at once.
+ */
 const ACTIVE_MS = 90_000;
 const ONLINE_MS = 5 * 60_000;
 const LEAVE_GRACE_MS = 8_000;
+/** Somebody whose next page took longer than that to open comes back as who they were, not as somebody new. */
 const BACK_MS = 30 * 60_000;
 const FEED_SIZE = 200;
+/** People kept for a possible return, per website: a rush of thousands never fills the memory. */
 const LEFT_SIZE = 500;
 
 type FeedKind = 'arrive' | 'page' | 'event' | 'revenue' | 'click' | 'rage' | 'dead' | 'hesitate' | 'error' | 'identify';
 
 export interface LiveVisitor {
+  /** public id (safe to show) */
   id: string;
   name: string;
   animal: string;
@@ -29,13 +41,19 @@ export interface LiveVisitor {
   city: string;
   lat: number | null;
   lon: number | null;
+  /** visitor's time zone, when known */
   tz: string;
   device: string;
   browser: string;
   os: string;
   channel: string;
   source: string;
+  /** how the source is known (channels.ts). With no source, "reopen": a tab left open, picked up again. */
   via: string;
+  /**
+   * Someone who arrived with no trail, once traced (a moment after they arrive): what first brought them, or
+   * null when this is their first visit. Left out until then, and when we can't tell.
+   */
   earlier?: Earlier | null;
   referrer: string;
   campaign: string;
@@ -47,14 +65,19 @@ export interface LiveVisitor {
   lastSeen: number;
   pageviews: number;
   events: number;
+  /** revenue in this visit */
   revenue: number;
+  /** estimated value (site currency) */
   value: number;
+  /** buying intent so far, 0–100 */
   intent: number;
   frustrated: boolean;
   hesitating: boolean;
   state: 'active' | 'idle';
+  /** the page was closed a moment ago; another one may still be opening */
   leaving: boolean;
   last: { kind: FeedKind; label: string; at: number };
+  /** the customer's own user id (identified visitors) */
   userId: string;
 }
 
@@ -62,6 +85,7 @@ export interface FeedItem {
   id: string;
   at: number;
   kind: FeedKind;
+  /** event name for event/revenue items */
   event?: string;
   visitor: string;
   name: string;
@@ -72,10 +96,12 @@ export interface FeedItem {
   currency?: string;
   country: string;
   city: string;
+  /** where on the Earth, as exactly as we ever show it (visitorPosition); null: not known */
   lat: number | null;
   lon: number | null;
   source: string;
   path: string;
+  /** how the visit arrived, e.g. ai_search */
   channel?: string;
 }
 
@@ -88,13 +114,16 @@ interface Entry {
   keyPage: boolean;
   copiedPrice: boolean;
   engagedMs: number;
+  /** angry-click bursts, clicks that did nothing, errors, pauses on buttons: judged by the rules in verdict.ts */
   rc: number;
   dc: number;
   er: number;
   hz: number;
+  /** arrived with no trail, and already asked about (see traceLive) */
   traced?: boolean;
 }
 
+/** A click as it happens, for the live page view. */
 export interface LiveClick {
   path: string;
   s: string;
@@ -120,7 +149,9 @@ export interface LiveStats {
   sources: Array<{ name: string; count: number }>;
   devices: Array<{ name: string; count: number }>;
   pages: Array<{ name: string; count: number }>;
+  /** tracked-link clicks in the last 30 minutes */
   clicks30m: number;
+  /** visitors in the last 30 minutes (including people who already left) */
   visitors30m: number;
 }
 
@@ -132,7 +163,9 @@ class SiteLive {
   listeners = new Set<Listener>();
   dirty = new Set<string>();
   gone: string[] = [];
+  /** people who left a moment ago, whole, for when their next page was only slow */
   left = new Map<string, { e: Entry; at: number }>();
+  /** recent visitor ids with last-seen time (30 min window), for "visitors in the last 30 min" */
   recent = new Map<string, number>();
   clicks: Array<{ at: number; linkId: string }> = [];
   pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -169,6 +202,7 @@ function keyPageRe(site: Site): RegExp {
 
 function intentOf(e: Entry, now: number): number {
   if (e.v.revenue > 0) return 100;
+  // A minute here only counts while they're really here: not while the page waits in a background tab.
   const minutes = (now - e.v.startedAt) / 60_000;
   return Math.min(
     100,
@@ -225,14 +259,17 @@ function feedFor(
   };
 }
 
+/** Websites with a hit since somebody last asked (robots/keepout.ts looks at their visits together). */
 let visited = new Set<string>();
 export function visitedSince(): Set<string> {
   const had = visited;
   visited = new Set();
   return had;
 }
+/** The visits that are open right now. */
 export const onlineSessions = (siteId: string): Set<string> =>
   new Set([...(sites.get(siteId)?.visitors.values() ?? [])].map((e) => e.sessionId));
+/** Visitors who turned out to be one robot: gone from the live view, its feed and its last half hour. */
 export function forgetVisitors(siteId: string, visitorIds: string[]): void {
   const s = sites.get(siteId);
   if (!s) return;
@@ -250,6 +287,7 @@ export function forgetVisitors(siteId: string, visitorIds: string[]): void {
   pushSoon(s);
 }
 
+/** Called for every accepted tracker hit. */
 export function onHit(h: HitOk, now = Date.now()): void {
   const s = siteLive(h.site.id);
   visited.add(h.site.id);
@@ -320,6 +358,8 @@ export function onHit(h: HitOk, now = Date.now()): void {
   e.leavingAt = null;
   v.leaving = false;
   v.userId = h.attrs.user_id || v.userId;
+  // Worked out only for a site someone is watching (or that asked: live/routes.ts, the AI tool); a model from
+  // before is still used. A visit's value only shows on the live screen.
   const model = s.listeners.size ? valueModel(h.site) : readyModel(h.site);
 
   switch (h.kind) {
@@ -430,6 +470,9 @@ export function onHit(h: HitOk, now = Date.now()): void {
   pushSoon(s);
 }
 
+// people with no trail, traced back
+
+/** Arrivals close together are asked about in one go, once their first page view has reached the database. */
 const TRACE_WAIT_MS = 1500;
 const SAVED_AFTER_MS = 1000;
 
@@ -444,11 +487,18 @@ function traceSoon(s: SiteLive, site: Site): void {
   s.traceTimer.unref?.();
 }
 
+/**
+ * Someone who arrives with no trail is often not new. What first brought them is looked up
+ * (analytics/earlier.ts) and sent to the screens that are open, so the live view says "came back, first from
+ * Google" and not just "Direct". Asked once per visit, and only while somebody is looking: when a live screen
+ * opens, and as people arrive while one is open.
+ */
 export async function traceLive(site: Site, ask?: AskEarlier, now = Date.now()): Promise<void> {
   const s = sites.get(site.id);
   if (!s) return;
   const open = [...s.visitors.values()].filter((e) => !e.traced && noTrail(e));
   const ready = open.filter((e) => now - e.v.startedAt >= SAVED_AFTER_MS);
+  // Too new to be in the database yet: looked at again in a moment.
   if (ready.length < open.length) traceSoon(s, site);
   if (!ready.length) return;
   for (const e of ready) e.traced = true;
@@ -469,6 +519,7 @@ export async function traceLive(site: Site, ask?: AskEarlier, now = Date.now()):
   const traced = await withEarlier(site, asked, now, now + 1, ask, now);
   traced.forEach((t, i) => {
     const e = ready[i]!;
+    // Gone, or on a new visit, while we were asking.
     if (!('earlier' in t) || s.visitors.get(e.visitorId) !== e) return;
     e.v.earlier = t.earlier;
     s.dirty.add(e.visitorId);
@@ -476,6 +527,7 @@ export async function traceLive(site: Site, ask?: AskEarlier, now = Date.now()):
   pushSoon(s);
 }
 
+/** A click on a tracked link (from the redirect). */
 export function onLinkClick(
   site: Site,
   info: {
@@ -509,6 +561,7 @@ export function onLinkClick(
   });
 }
 
+/** Revenue reported by a payment webhook (server side). Shows the buyer if they're still online. */
 export function onServerRevenue(
   site: Site,
   info: {
@@ -562,6 +615,8 @@ export function onServerRevenue(
   }
 }
 
+// reading
+
 function top(items: string[], n = 8): Array<{ name: string; count: number }> {
   const m = new Map<string, number>();
   for (const i of items) m.set(i, (m.get(i) ?? 0) + 1);
@@ -592,6 +647,10 @@ export function stats(siteId: string, now = Date.now()): LiveStats {
   };
 }
 
+/**
+ * The visit behind a face on the live Earth, for the team's own screens: the public id never shows the real
+ * one.
+ */
 export function liveVisitOf(
   siteId: string,
   publicId: string,
@@ -611,10 +670,12 @@ export function snapshot(siteId: string, opts: { feed?: number } = {}) {
   };
 }
 
+/** Up to n avatar colors of people online (no identifying data), for the widget. */
 export function onlineHues(siteId: string, n = 5): number[] {
   return [...siteLive(siteId).visitors.values()].slice(-n).map((e) => e.v.hue);
 }
 
+/** Where people online are right now, for RankTape Earth on a customer's website. */
 export function onlinePlaces(siteId: string): Array<{ lat: number; lon: number }> {
   const out: Array<{ lat: number; lon: number }> = [];
   for (const e of siteLive(siteId).visitors.values()) {
@@ -624,6 +685,7 @@ export function onlinePlaces(siteId: string): Array<{ lat: number; lon: number }
   return out;
 }
 
+/** People currently on a given path (for the "N people viewing this page" widget). */
 export function onlineOnPath(siteId: string, path: string): number {
   let n = 0;
   for (const e of siteLive(siteId).visitors.values()) if (e.v.path === path) n++;
@@ -647,6 +709,7 @@ export function subscribe(siteId: string, l: Listener): () => void {
   return () => s.listeners.delete(l);
 }
 
+/** Send something to everyone watching this site right now (the Grow tab's live agent room, for one). */
 export function publish(siteId: string, event: string, data: unknown): void {
   const s = sites.get(siteId);
   if (!s) return;
@@ -659,7 +722,11 @@ export function listenerCount(): number {
   return n;
 }
 
+// the clock: states, departures, pushes
+
+/** A few visits close together go out as one message. */
 const PUSH_WAIT_MS = 100;
+/** Counting everyone is the costly part of a message, so a busy site gets the totals once a second. */
 const STATS_GAP_MS = 1000;
 
 function pushSoon(s: SiteLive): void {
@@ -700,10 +767,12 @@ export function tick(now = Date.now()): void {
       }
     }
     pushChanges(s, now);
+    // Forget old history.
     const cutoff = now - 30 * 60_000;
     if (s.clicks.length && s.clicks[0]!.at < now - 60 * 60_000)
       s.clicks = s.clicks.filter((c) => c.at >= now - 60 * 60_000);
     for (const [id, t] of s.recent) if (t < cutoff) s.recent.delete(id);
+    // In the order they left: the first one that is recent ends the look.
     for (const [id, x] of s.left) {
       if (x.at > now - BACK_MS && s.left.size <= LEFT_SIZE) break;
       s.left.delete(id);
@@ -736,6 +805,8 @@ export function startLive({ save = true }: { save?: boolean } = {}): () => void 
   };
 }
 
+// survive restarts
+
 export async function saveLive(now = Date.now()): Promise<void> {
   const data: Record<string, { visitors: Entry[]; feed: FeedItem[]; clicks: SiteLive['clicks'] }> = {};
   for (const s of sites.values()) {
@@ -756,6 +827,7 @@ export async function restoreLive(now = Date.now()): Promise<number> {
     const s = siteLive(siteId);
     for (const e of d.visitors) {
       if (now - e.v.lastSeen < ONLINE_MS) {
+        // Saved by an older release, before the counts were kept.
         s.visitors.set(e.visitorId, {
           ...e,
           v: { ...e.v, via: e.v.via ?? '', leaving: e.v.leaving ?? false },
@@ -773,6 +845,8 @@ export async function restoreLive(now = Date.now()): Promise<number> {
   return n;
 }
 
+/** For tests. */
+/** A deleted site: its visitors, feed and listeners go now, and the next saved snapshot no longer has them. */
 export function forgetLive(siteId: string): void {
   sites.delete(siteId);
 }

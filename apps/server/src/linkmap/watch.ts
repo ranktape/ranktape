@@ -30,24 +30,42 @@ import { askMap, type KeptLinkMap } from './linkmap';
 import { mapName } from './open';
 import { tellLinks } from './tell';
 
+/**
+ * A domain's strength, kept fresh every day. The map of the web is renewed about once a month; a link that
+ * came yesterday isn't on it. We hear of new ones ourselves: somebody comes from a website the map doesn't
+ * know as one of theirs, a post names their address, the owner shows us a page. Each is opened and the link
+ * looked for, and only one we have seen is counted, by the same arithmetic the map uses. So the number moves
+ * the day a link does, and the next map checks us.
+ */
+
 const DAY = 86_400_000;
 const GIVERS = 30;
 const KEEP_FOUND = 200;
+/** Pages opened for one website in a day. */
 const LOOKS_A_DAY = 8;
+/** A link seen once is looked at again after a week. */
 const AGAIN_MS = 7 * DAY;
 const RIVALS = 8;
 const NEXT = 24;
+/**
+ * Inboxes, chats, editors, short addresses and phone apps (com.linkedin.android): somebody came from there,
+ * but there is no page of theirs to look at. A short address opens the owner's own page, which of course
+ * links to itself.
+ */
 const NOT_A_PAGE =
   /^com\.|(^|\.)(t\.co|lnkd\.in|bit\.ly|buff\.ly|ow\.ly|tinyurl\.com|is\.gd|rebrand\.ly|dub\.sh|l\.facebook\.com|lm\.facebook\.com|l\.instagram\.com|l\.threads\.(net|com)|out\.reddit\.com)$|(^|\.)(mail|webmail|email|outlook|teams|slack|zoom|discord|telegram|whatsapp|messenger|notion|docs|drive|calendar|office|sharepoint|atlassian|trello|asana|linear|figma|translate|webcache|localhost|ngrok|accounts?|login|auth|sso)\.|(^|\.)(lovable\.dev|lovable\.app|bolt\.new|replit\.com|v0\.app|v0\.dev|vercel\.com|netlify\.com|webflow\.com|framer\.com|cursor\.com|claude\.ai|stripe\.com|dodopayments\.com|polar\.sh|paypal\.com|canva\.com)$|^\d+\.\d+\.\d+\.\d+$/i;
 
 export interface Came {
   host: string;
+  /** the page they came from, when their browser said it */
   path: string;
   people: number;
   money: number;
+  /** a social network: only a post we know the address of can be looked at */
   social: boolean;
 }
 
+/** Websites somebody came from in 28 days, with the people and the money that came from each. */
 export async function whoSent(site: Site): Promise<Came[] | null> {
   const rows = await query<{ w_host: string; w_path: string; w_people: number; w_money: number; w_site: number }>(
     `SELECT referrer_host AS w_host, topKIf(1)(referrer_path, referrer_path NOT IN ('', '/'))[1] AS w_path,
@@ -67,8 +85,11 @@ export async function whoSent(site: Site): Promise<Came[] | null> {
   );
 }
 
+/** Is the link on this page? Null: we couldn't tell (closed to us, too slow), which is never read as "gone". */
 export async function lookAt(url: string, domain: string, fetcher: Fetcher): Promise<'there' | 'gone' | null> {
   const res = await fetcher(url, { timeoutMs: 12_000, maxBytes: 1_200_000 });
+  // Sent on to another website (a parked domain, a short address, the owner's own page): this isn't theirs
+  // any more.
   if (mapName(hostOf(res.url || url)) !== mapName(hostOf(url))) return null;
   if (res.status === 404 || res.status === 410) return 'gone';
   if (res.status !== 200) return null;
@@ -99,6 +120,7 @@ const hostOf = (url: string): string => {
   }
 };
 
+/** Everything that may be a new link, one for each website, the surest address first. */
 function candidates(
   came: Came[],
   posts: Array<{ url: string }>,
@@ -113,6 +135,7 @@ function candidates(
     if (!name.includes('.') || name === own || NOT_A_PAGE.test(host)) return;
     const had = known.get(name) ?? out.get(name);
     if (!had) return void out.set(name, { host: name, url, how, state, at: now, looked: null, place: null, share: 0 });
+    // The page itself beats "somewhere on that website".
     out.set(name, {
       ...had,
       url: had.url ?? url,
@@ -120,13 +143,16 @@ function candidates(
     });
   };
   for (const l of yours) if (l.live) add(hostOf(l.url), l.url, 'yours', 'there');
+  // The post came from the platform itself, with our address in it.
   for (const p of posts) add(hostOf(p.url), p.url, 'post', 'there');
   for (const c of came)
     if (c.path || !c.social) add(c.host, c.path ? `https://${c.host}${c.path}` : null, 'visit', 'came');
+  // A copy: what we kept last time is compared with today's, to tell what came and went (tell.ts).
   for (const [name, f] of known) if (!out.has(name)) out.set(name, { ...f });
   return [...out.values()];
 }
 
+/** Who makes it strong today: what the map says, and among them the links that came after it. */
 function withNew(base: KeptDomain['base'], least: number, found: FoundLink[]): Makers {
   const before = (base.score - least) / DAMPING;
   const all = before + found.reduce((a, f) => a + f.share, 0);
@@ -150,9 +176,23 @@ function withNew(base: KeptDomain['base'], least: number, found: FoundLink[]): M
   };
 }
 
+/** What the owner said about each place: done, not for me, my AI has it. */
 type States = Record<string, { state: RecommendState }>;
 const stateOf = (states: States, host: string): RecommendState => states[`map:${host}`]?.state ?? 'open';
 const aside = (states: States, host: string): boolean => ['done', 'skip'].includes(stateOf(states, host));
+
+/**
+ * Who to ask for a link next: those that link to a rival and not here, in the order worth asking (domain.ts,
+ * bestFirst).
+ */
+export function nextLinks(
+  book: Book,
+  d: Pick<KeptDomain, 'host' | 'base' | 'found'>,
+  map: KeptLinkMap | null,
+  states: States = {},
+): NextLink[] {
+  return nextOf(book, d, map, states).next;
+}
 
 function nextOf(
   book: Book,
@@ -175,6 +215,7 @@ function nextOf(
       ...(p.page ? { page: { url: p.page.url, title: p.page.title } } : {}),
       place: p.rank,
       rivals: p.rivals.map((h) => map.names[h] ?? h),
+      // The map said where each stands and how many it links to when it was read (answer.ts).
       then: after(book, d.base.score, [...more, shareOf(book, p.rank, p.gives)]),
     }));
   const first = next.slice(0, NEXT_FIRST);
@@ -187,7 +228,12 @@ function nextOf(
   };
 }
 
-async function workDomain(
+/**
+ * One website's strength, worked out again with what is known today. Null when this server has no book yet.
+ * `day`: the local day its news belongs to (YYYY-MM-DD): the one just judged when the night sends it, else
+ * today.
+ */
+export async function workDomain(
   site: Site,
   o: { now?: number; fetcher?: Fetcher; book?: Book | null; day?: string } = {},
 ): Promise<KeptDomain | null> {
@@ -197,6 +243,8 @@ async function workDomain(
   if (!book) return had;
   const fetcher = o.fetcher ?? engineFetcher;
   const own = mapName(site.domain);
+  // The map stands still for a month, and so does what it said about this website and its rivals: read once,
+  // not every day.
   const same = had && had.map === book.meta.map && had.host === own ? had : null;
   const [made, came, mentions, yours, rivals, map, states, who] = await Promise.all([
     same ? { facts: { ...same.base }, from: same.base.from, rest: same.base.rest } : madeOf(book, own, GIVERS),
@@ -209,6 +257,7 @@ async function workDomain(
     whoIs(site),
   ]);
 
+  // links younger than the map
   const known = new Map((had?.found ?? []).map((f) => [f.host, f]));
   let found = candidates(
     came ?? [],
@@ -218,6 +267,7 @@ async function workDomain(
     own,
     now,
   );
+  // One the map has by now is in the numbers already. Only those we haven't asked it about yet.
   const fresh = same ? found.filter((f) => !known.has(f.host)) : found;
   if (fresh.length) {
     const id = await book.find(own);
@@ -235,6 +285,7 @@ async function workDomain(
       if (worth.get(f.host)?.quiet) f.quiet = true;
     }
   }
+  // The front page is worth one look when only the website is known: many links stand there.
   const due = found
     .filter((f) => f.how !== 'post' && (f.looked === null || now - f.looked > AGAIN_MS))
     .sort((a, b) => (a.looked ?? 0) - (b.looked ?? 0))
@@ -247,6 +298,8 @@ async function workDomain(
       );
       f.looked = now;
       if (is === 'there') Object.assign(f, { state: 'there', url });
+      // Only a link we have seen can be gone. "Not on the front page" says nothing about the rest of the
+      // website.
       else if (is === 'gone' && f.state === 'there') f.state = 'gone';
     }),
   );
@@ -261,10 +314,12 @@ async function workDomain(
   };
   const more = there.map((f) => f.share);
   const links = base.links + there.length;
+  // A link from a website the map hasn't met is a link, and adds nothing we could count.
   const counted = more.some((s) => s > 0);
   const stands = counted ? after(book, base.score, more) : { place: base.place, strength: base.strength };
   const now_: KeptDomain['now'] = { ...stands, links, ...withNew(base, book.meta.base, there) };
 
+  // the maps before
   const newer = had && had.map !== book.meta.map ? had : null;
   const past = newer
     ? [
@@ -284,10 +339,12 @@ async function workDomain(
       ? moved({ place: last.place, strength: last.strength }, { strength: base.strength })
       : null;
 
+  // every place it has had: a day is added only when it moved
   const before = had?.host === own ? (had.places ?? [{ at: had.at, place: had.now.place }]) : [];
   const places =
     before.at(-1)?.place === stands.place ? before : [...before, { at: now, place: stands.place }].slice(-400);
 
+  // beside the rivals, and what to get next
   const beside = await Promise.all(
     rivals
       .filter((r) => mapName(r.host) !== own)
@@ -313,6 +370,7 @@ async function workDomain(
     of: book.meta.sites,
     base,
     now: now_,
+    // Gone ones stay a while: that they went is news. The rest by how much they bring.
     found: found
       .filter((f) => f.state !== 'gone' || now - (f.looked ?? f.at) < 60 * DAY)
       .sort((a, b) => b.at - a.at || b.share - a.share)
@@ -331,6 +389,7 @@ async function workDomain(
   await tellLinks(site, had, doc, o.day ?? localDateKey(new Date(now), site.timezone || 'UTC'), now).catch(
     orElse(0, '[domain] telling what came and went', site.domain),
   );
+  // New rivals, or a newer map: who links to them is asked again too.
   await askMap(site, now).catch(orElse(false, '[domain] asking who links to the rivals', site.domain));
   return doc;
 }
@@ -340,6 +399,7 @@ export const domainKept = (siteId: string): Promise<KeptDomain | null> =>
 
 const counts = (found: FoundLink[]) => found.filter((f) => f.state === 'there' && f.share > 0).map((f) => f.share);
 
+/** Where it would stand without the links that came after `since`. Null where that can't be worked out. */
 export function placeWithout(d: KeptDomain, since: number): number | null {
   const older = counts(d.found.filter((f) => f.at <= since));
   if (!older.length) return d.base.place;
@@ -347,6 +407,7 @@ export function placeWithout(d: KeptDomain, since: number): number | null {
   return book?.meta.map === d.map ? after(book, d.base.score, older).place : null;
 }
 
+/** The place it had a week ago. Null until it has been watched for a week: the first look is no gain. */
 export const weekAgo = (d: KeptDomain, now = Date.now()): number | null =>
   d.places?.filter((p) => p.at <= now - 7 * DAY).at(-1)?.place ?? null;
 
@@ -378,6 +439,10 @@ export async function linkFrom(
   };
 }
 
+/**
+ * What one more link would do to this domain as it stands today: somebody offers one, or the owner wonders.
+ * Null without a map.
+ */
 export async function oneMore(site: Site, from: string): Promise<OneLink | null> {
   const book = theBook();
   if (!book || site.domain.endsWith('.local')) return null;
@@ -390,8 +455,10 @@ export async function oneMore(site: Site, from: string): Promise<OneLink | null>
   );
 }
 
+/** A place with the job made of it: what to press, and words to start from. */
 export type NextJob = NextLink & { item: Recommend };
 
+/** What the screen shows. Missing or behind the map: worked out now, because somebody looks. */
 export async function domainView(site: Site, now = Date.now()): Promise<DomainView<NextJob>> {
   const book = theBook(now);
   const [kept, map, rivals, states] = await Promise.all([
@@ -404,6 +471,7 @@ export async function domainView(site: Site, now = Date.now()): Promise<DomainVi
   const jobs = (next: NextLink[], pitch: string): NextJob[] =>
     next.map((n) => ({ ...n, item: mapJob(n, pitch, stateOf(states, n.host)) }));
   if (!book || site.domain.endsWith('.local')) {
+    // One the night crew found selling its places since then is out, as on the Links screen.
     const sells = new Set((map?.places ?? []).filter((p) => p.paid || p.gone).map((p) => p.host));
     const next = (kept?.next ?? []).filter((n) => !aside(states, n.host) && !sells.has(n.host));
     return {
@@ -416,6 +484,7 @@ export async function domainView(site: Site, now = Date.now()): Promise<DomainVi
       looking: false,
     };
   }
+  // The address was changed: what is kept is about another website.
   const doc = kept?.host === mapName(site.domain) ? kept : null;
   let looking = false;
   if (!doc || doc.map !== book.meta.map) {
@@ -436,6 +505,7 @@ export async function domainView(site: Site, now = Date.now()): Promise<DomainVi
   };
 }
 
+// Sent once a day by night/send.ts (sendDomain), and by whoever opens the screen (domainView).
 defineJob('domain', {
   run: async (job: Job<{ day?: unknown }>) => {
     const site = job.siteId ? getSite(job.siteId) : null;

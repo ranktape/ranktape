@@ -4,6 +4,7 @@ import type { Site } from '../db/app';
 import { directSql, directSplit, readDirect } from './direct';
 import { resolvePeriod } from './period';
 
+/** Rows the way the query hands them back: the "by themselves" row of a group first, then its biggest. */
 const row = (
   g_kind: 'back' | 'link' | 'shared' | 'typed' | 'open',
   g_key: string,
@@ -87,12 +88,15 @@ describe('"Direct", explained', () => {
     expect(directInWords(readDirect([row('typed', '', 9, 9)]))).not.toHaveProperty(
       'pressed_a_link_that_hides_its_name',
     );
+    // The browser's word beats the guess by page, and never beats a tab that was already open.
     const sql = directSql('x');
     expect(sql.indexOf("'open', d.d_sent, 'link'")).toBeGreaterThan(0);
     expect(sql.indexOf("'link'")).toBeLessThan(sql.indexOf("'typed'"));
   });
 
   test('a tab that was already open is someone who came back, even with no earlier visit on record', () => {
+    // 20 came back on the record (6 of them to a tab still open); 5 more had the tab open but no record of
+    // before (a site that forgets visitors overnight). All 25 are returning people, and 11 never left.
     const split = readDirect([
       row('back', '', 8, 20, 4, 6),
       row('back', 'Google', 12, 20, 4, 6),
@@ -109,10 +113,12 @@ describe('"Direct", explained', () => {
       own: 8,
       open: 11,
     });
+    // nobody is counted twice, and nobody whose tab was open is called new
     expect(split.groups.map((g) => g.visits)).toEqual([25, 10, 5]);
     const words = directInWords(split) as any;
     expect(words.came_back.had_it_open.visits).toBe(11);
     expect(words.came_back.had_it_open.meaning).toContain('still open in a tab');
+    // an answer from before this was counted reads as before
     const old = readDirect([{ g_kind: 'back', g_key: 'Google', g_visits: 3, g_total: 3, g_kept_all: 1 }]);
     expect(old.groups[0]).toMatchObject({ visits: 3, open: 0 });
     expect((directInWords(old) as any).came_back.had_it_open).toBeUndefined();
@@ -159,8 +165,11 @@ describe('"Direct", explained', () => {
       .filter((a) => a !== 'd' && a !== 'h');
     expect(aliases.length).toBeGreaterThan(8);
     for (const a of aliases) expect(columns).not.toContain(a);
+    // and it gives up by itself on a site too large for it
     expect(sql).toContain('max_execution_time');
+    // only visits with no trail, and only this site's history
     expect(sql).toContain("channel = 'direct'");
+    // a visit cut in two by the edge of the period is one visit, and an open tab is told apart
     expect(sql).toContain('h.h_sid != d.d_sid');
     expect(sql).toContain("via = 'reopen'");
     expect(sql.match(/site_id = \{site:String\}/g)!.length).toBe(2);
@@ -185,9 +194,11 @@ describe('"Direct", explained', () => {
     expect(words.were_sent_a_link.pages).toEqual([{ page: '/blog/x', visits: 8 }]);
     expect(words.typed_the_address).toMatchObject({ visits: 7, share_pct: 18 });
     expect(words.caution).toBeUndefined();
+    // a site that forgets visitors overnight: the AI must not call them new
     expect((directInWords(readDirect([row('typed', '', 3, 3, 0)])) as any).caution).toContain(
       'Remember visitors for a year',
     );
+    // too large to answer: said, not guessed
     expect(directInWords(null)).toEqual({ note: expect.stringContaining('too large') });
   });
 
@@ -198,6 +209,8 @@ describe('"Direct", explained', () => {
     const run = async (sql: string, params: Record<string, unknown>) => {
       asked++;
       expect(sql).toContain("channel = 'direct'");
+      // the dashboard's own filter is kept; "source: Direct" is what we are explaining, so it is not applied
+      // twice
       expect(params.f_country).toBe('IN');
       expect(params.f_source).toBeUndefined();
       expect(String(params.hist)).toContain('2026-07');
@@ -215,6 +228,7 @@ describe('"Direct", explained', () => {
     expect(asked).toBe(1);
     await directSplit(site, p, f, run, 62_000);
     expect(asked).toBe(2);
+    // another filter is another question
     await directSplit(site, p, { source: 'Direct', country: 'US' }, async () => (asked++, []), 62_000);
     expect(asked).toBe(3);
   });

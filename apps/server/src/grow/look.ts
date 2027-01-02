@@ -35,12 +35,16 @@ import { library, whoIs } from './traffic';
 
 export const KEEP = 12;
 const MOST_TEXT = 9_000;
+/** Older than this isn't "now". Short of it, the same search asked twice, or by two people, is bought once. */
 const NOW_MS = 3 * 60_000;
 
 export interface Seen {
   place: number;
+  /** '' when Google hid the page */
   url: string;
+  /** Google's own link to it, for a person to press, when it hid the page */
   door?: string;
+  /** how strong the website is, 0 to 100. null: the map of the web hasn't met it */
   strength?: number | null;
   host: string;
   title: string;
@@ -52,18 +56,25 @@ export interface GoogleSide {
   at: number;
   place: number | null;
   results: Seen[];
+  /** Google's own AI answer on the page. null: this search has none */
   answer?: { text: string; sources: string[]; named: boolean } | null;
+  /** "People also ask" */
   asks?: string[];
+  /** how strong the owner's website is, beside the ones it stands against */
   you?: number | null;
 }
 export interface AiSide {
   at: number;
   text: string;
   named: boolean;
+  /** 1 = the first product it names */
   position: number | null;
   others: string[];
+  /** the pages it points to, in its order */
   sources: Array<{ url: string; host: string; title: string; who: 'you' | null; kind: PageKind }>;
+  /** the searches it ran before it answered, in its own words. null: it didn't say */
   searches: string[] | null;
+  /** how many pages it had in hand, and which of them is the owner's */
   read: number;
   readYou: string | null;
 }
@@ -76,14 +87,20 @@ export interface Look {
   at: number;
   google: Side<GoogleSide>;
   ai: Side<AiSide>;
+  /** where Google was opened from. */
   from?: { country: string; name: string; language: string };
+  /** what people type around it, the easiest first. Missing: still being asked, or an older look */
   near?: Near[];
+  /** the page to make. Missing: an older look, or none is needed */
   plan?: Side<Plan>;
+  /** websites with a list of products that sell one themselves */
   sellers?: string[];
 }
 
+/** One thing to do, best first. The screen has the words (pages/grow/lookSay.ts). */
 export type Way =
   | { do: 'make' }
+  /** place null: it isn't among the first ten, and still it is the page to work on, not a second one */
   | { do: 'better'; page: string; place: number | null }
   | { do: 'lead'; page: string }
   | { do: 'be-named'; page: string }
@@ -92,7 +109,7 @@ export type Way =
 const isYou = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 const short = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 
-function readGoogle(
+export function readGoogle(
   items: SerpItem[],
   domain: string,
   rivals: string[],
@@ -102,10 +119,12 @@ function readGoogle(
   const plain = items.filter((i) => i.type === 'organic').slice(0, 10);
   const results = plain.map((i, n): Seen => {
     const host = hostOf(i.url) || i.domain.replace(/^www\./, '');
+    // A rival is known by name: "Paste" is pasteapp.io, so only a whole name in the address counts.
     const rival = rivals.some(
       (r) => r.length > 3 && host.split('.')[0]!.replace(/-/g, '') === r.toLowerCase().replace(/[^a-z0-9]+/g, ''),
     );
     const you = isYou(host, domain);
+    // Google hides the address of the owner's page too, but we know their pages by their titles.
     const own = you && !i.url && host === domain ? pageByTitle(i.title, pages) : null;
     const url = i.url || (own ? `https://${domain}${own}` : '');
     return {
@@ -122,6 +141,7 @@ function readGoogle(
   return { at, place: results.find((r) => r.who === 'you')?.place ?? null, results };
 }
 
+/** The whole page: the results, Google's own answer, and what else people ask. */
 export function readPage(
   p: GooglePage,
   who: { names: string[]; domain: string; rivals: string[] },
@@ -171,21 +191,35 @@ export function readAi(
   };
 }
 
+/**
+ * Pages other people write or fill, where a product can stand: a list, a comparison, a talk. A rival's own
+ * page isn't one.
+ */
 const OPEN: ReadonlySet<PageKind> = new Set<PageKind>(['list', 'compare', 'talk', 'video']);
 
-function waysIn(l: Pick<Look, 'google' | 'ai' | 'plan' | 'sellers'>, domain = ''): Way[] {
+/**
+ * What would bring the owner onto both pages, best first and four at most.
+ *  1. Their own page: the first answer to a search is a page about it.
+ *  2. The pages both of them trust: a list or a talk that stands on Google and that ChatGPT read is worth two.
+ */
+export function waysIn(l: Pick<Look, 'google' | 'ai' | 'plan' | 'sellers'>, domain = ''): Way[] {
   const google = l.google.state === 'here' ? l.google.side : null;
   const ai = l.ai.state === 'here' ? l.ai.side : null;
   if (!google && !ai) return [];
   const out: Way[] = [];
   const mine = google?.results.find((r) => r.who === 'you');
   const page = mine?.url || ai?.readYou || ai?.sources.find((s) => s.who === 'you')?.url || '';
+  // Google hid which page of theirs it is: the one ChatGPT read for the same search is the best guess there
+  // is.
   if (mine && mine.place > 1) out.push({ do: 'better', page: page || `https://${mine.host}/`, place: mine.place });
   else if (mine) out.push({ do: 'lead', page: page || `https://${mine.host}/` });
   if (ai && !ai.named && page) out.push({ do: 'be-named', page });
+  // Only once Google has answered: before that nobody knows whether a page of theirs stands there.
   const near = l.plan?.state === 'here' ? l.plan.side.page : null;
   if (google && !mine && !page)
     out.push(near && domain ? { do: 'better', page: `https://${domain}${near}`, place: null } : { do: 'make' });
+  // "Top 8 alternatives" on the website of one of the eight: they won't put somebody else on it. Their home
+  // page shows a price list (`sellersOf`), or ChatGPT names them among the products.
   const known = new Set(l.sellers ?? []);
   const sellers = (ai?.others ?? []).map(squashName).filter((n) => n.length > 3);
   const sells = (host: string) => {
@@ -219,6 +253,7 @@ const cleanSearch = (raw: unknown): string =>
     .slice(0, 200);
 
 const read = (siteId: string) => library.read<Look[]>(siteId, 'looks', []);
+/** One side of one look, put in its place: the other side may arrive at the same moment. */
 const put = (site: Site, query: string, change: (l: Look) => Look): Promise<void> =>
   library
     .inTurn(site.id, async () => {
@@ -230,6 +265,10 @@ const put = (site: Site, query: string, change: (l: Look) => Look): Promise<void
     })
     .then(() => publish(site.id, 'grow', { type: 'look', query }));
 
+/**
+ * Why a side didn't come, in the owner's words. A cap says when it opens; anything else is on our side, and
+ * logged.
+ */
 function why(site: Site, side: string, e: unknown): string {
   if (e instanceof SpendCapped) return e.message;
   tell(`[look] ${side}`, site.domain, e);
@@ -238,18 +277,23 @@ function why(site: Site, side: string, e: unknown): string {
     : 'ChatGPT didn’t answer just now. Look again in a minute.';
 }
 
+/** Sides on their way, so a page that is opened again waits for them instead of buying them twice. */
 const LONGEST = 150_000;
 
 export interface LooksView {
+  /** bought data is connected on this server */
   on: boolean;
+  /** which Google the next look opens */
   from: Pick<LookMarket, 'country' | 'name' | 'language' | 'languageName'>;
   left: number;
   of: number;
   again: string;
+  /** what the owner is called, so the screen marks the same names `named` was decided by */
   names: string[];
   looks: Array<Look & { ways: Way[] }>;
 }
 
+/** A side that never came: the server was started again while it was asked. */
 const late = <T>(s: Side<T>, now: number): Side<T> =>
   s.state === 'asking' && now - s.since > LONGEST
     ? { state: 'failed', at: s.since, why: 'This look was cut off. Look again.' }
@@ -280,6 +324,10 @@ export async function looksView(site: Site, now = Date.now()): Promise<LooksView
   };
 }
 
+/**
+ * Look at one search now. Answers at once; everything follows on the live line. `wait`: for an AI that asked,
+ * which has no live line, so it gets the whole look in its answer.
+ */
 export async function lookNow(
   site: Site,
   raw: unknown,
@@ -307,6 +355,8 @@ export async function lookNow(
   const going = await library.inTurn(site.id, async () => {
     const all = await read(site.id);
     const had = all.find((l) => l.query.toLowerCase() === query.toLowerCase());
+    // Pressed twice, or by two people: the look on its way is theirs too. And one that came a moment ago is
+    // still how it is now, so it doesn't cost them another of the month's looks.
     const same = had?.from?.country === m.country && had.from.language === m.language;
     const going = had && [had.google, had.ai, had.plan].some((x) => x?.state === 'asking') && now - had.at < LONGEST;
     const whole = had && had.google.state === 'here' && had.ai.state === 'here' && now - had.at < NOW_MS;
@@ -320,6 +370,7 @@ export async function lookNow(
   if (!going) {
     if (site.team_id) count(site.team_id, 'looks', 1, new Date(now));
     const work = lookAround(site, query, m).then((came) => {
+      // Nothing came of it: it isn't one of the month's looks.
       if (site.team_id && !came) count(site.team_id, 'looks', -1, new Date(now));
     });
     if (opts.wait) await work;
@@ -333,6 +384,7 @@ export async function lookNow(
 
 type Who = Awaited<ReturnType<typeof whoIs>>;
 
+/** Both pages, and what to do about them. True when at least one page came. */
 async function lookAround(site: Site, query: string, m: LookMarket): Promise<boolean> {
   const [who, own] = await Promise.all([whoIs(site), ownOf(site)]);
   const ownName = isOwnName(query, who.names, site.domain);
@@ -345,6 +397,7 @@ async function lookAround(site: Site, query: string, m: LookMarket): Promise<boo
   return Boolean(g || a);
 }
 
+/** How strong each website on the page is, and the owner's. */
 async function weighed(side: GoogleSide, domain: string): Promise<GoogleSide> {
   try {
     const book = theBook();
@@ -371,6 +424,7 @@ async function googleSide(site: Site, query: string, m: LookMarket, who: Who, ow
   const told = { names: who.names, domain: site.domain, rivals: who.rivals };
   try {
     const got = await googlePage(ask, site.id).catch((e) => {
+      // Out of money is out of money for both pages. Anything else: the plain one may still answer.
       if (e instanceof SpendCapped) throw e;
       tell('[look] Google’s main page', site.domain, e);
       return null;
@@ -419,6 +473,7 @@ async function aiSide(site: Site, query: string, m: LookMarket, who: Who): Promi
   return ai.side;
 }
 
+/** A list or a comparison can stand on a seller's own website: looked up once, after the page is shown. */
 async function whoSells(
   site: Site,
   query: string,
@@ -431,10 +486,15 @@ async function whoSells(
     if (sellers.length)
       await put(site, query, (l) => ({ ...l, sellers: [...new Set([...(l.sellers ?? []), ...sellers])] }));
   } catch (e) {
+    // Without it a seller's list may stand among the places to ask: said here, and the look goes on.
     tell('[look] who sells on page one', site.domain, e);
   }
 }
 
+/**
+ * What to do: ready a moment after Google is, long before ChatGPT. The searches people type come first by
+ * themselves, so there is something to press while the pages are on their way.
+ */
 async function planSide(
   site: Site,
   query: string,
@@ -451,6 +511,7 @@ async function planSide(
   });
   const [typed, came] = await Promise.all([on.typed, on.google]);
   await early;
+  // Whoever stands on the page is a name too: "plausible analytics pricing" is Plausible's.
   const names = [
     ...who.names,
     ...who.rivals,
@@ -474,6 +535,10 @@ async function planSide(
   await put(site, query, (l) => ({ ...l, near: made.near, plan: { state: 'here', side: made.plan } }));
 }
 
+/**
+ * Real searches worth a look that the owner hasn't looked at: their own name, then what people type that few
+ * have made a page for.
+ */
 export async function ideasFor(site: Site): Promise<string[]> {
   const [who, looks, tracked, spots, profile] = await Promise.all([
     whoIs(site),

@@ -5,6 +5,14 @@ import { Lines } from '../../components/Lines';
 import { InfoTip } from '../../components/ui';
 import type { TrafficView } from './trafficTypes';
 
+/**
+ * What each page was told to rest on. When the owner's AI asks for a writing brief, RankTape reads the pages
+ * that rank for that search and keeps the strongest sources they point to: research, public bodies,
+ * standards, the maker's own documentation. They show here by themselves, so the owner can see what a page's
+ * facts should lead back to. Nothing here is made up: a search whose top pages name no source isn't listed.
+ */
+
+/** Where a source lives, short enough to read: its site and the page inside it. */
 function placeOf(s: Source): string {
   try {
     const full = `${s.host}${decodeURIComponent(new URL(s.url).pathname).replace(/\/$/, '')}`;
@@ -14,6 +22,10 @@ function placeOf(s: Source): string {
   }
 }
 
+/**
+ * A source's own name when we could read it, where it lives when we couldn't. Only ever a web address is
+ * opened.
+ */
 function SourceRow({ s }: { s: Source }) {
   const safe = /^https?:\/\//i.test(s.url);
   const name = s.title || placeOf(s);
@@ -42,6 +54,7 @@ function SourceRow({ s }: { s: Source }) {
   );
 }
 
+/** Where the owner's own page stands, in a few words. It is read again by itself each time the site goes live. */
 const yourLine = (n: number): string =>
   n === 0 ? 'Your page names no source yet' : `Your page names ${n} ${n === 1 ? 'source' : 'sources'}`;
 

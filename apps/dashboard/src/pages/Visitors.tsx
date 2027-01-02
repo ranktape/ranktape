@@ -21,9 +21,15 @@ import {
   type Verdict,
 } from '../components/verdict';
 
+/**
+ * Every visit, one line each: who and where, the page they came to, how long they looked, and what came of
+ * it. The visits that matter (bought, nearly bought, got stuck) say so in a word; the rest are one quiet
+ * picture, so the eye lands on the right ones. Press a line for the whole story.
+ */
 export default function Visitors() {
   const { base, route, site, pro } = useApp();
   const look = useLook();
+  // Half as many on a phone, then the next page: a list nobody gets to the end of isn't read.
   const page = usePhone() ? 25 : 50;
   const [offset, setOffset] = useState(0);
   const only = route.params.verdict as Verdict | undefined;

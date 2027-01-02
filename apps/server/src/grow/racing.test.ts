@@ -82,6 +82,7 @@ afterAll(async () => {
   await removeServerKey('dataforseo_password');
 });
 
+/** Named without the background read, so a test decides when that happens. */
 const withRival = async (domain = 'mine.example', settings: object = {}) => {
   const site = await createSite({ domain });
   await updateSite(site.id, { settings });
@@ -128,6 +129,7 @@ describe('what a rival is found for', () => {
         month: '2026-11',
       },
     ]);
+    // Somebody else with the same rival pays nothing.
     const again = await theirSearches({ host: 'rival.example', market: { location: 2840, language: 'en' } }, null);
     expect(again.from).toBe('pool');
     expect(asked).toHaveLength(1);
@@ -140,6 +142,7 @@ describe('what a rival is found for', () => {
     expect(await r.readRace(site, now + 20 * DAY)).toEqual({ read: [], stopped: null, until: 0 });
     const v = await r.raceView(site);
     expect(v.sides).toEqual({ theirs: 1, behind: 1, ahead: 0 });
+    // "rival login" is Rival's own name: not a race, and counted as left out.
     expect(v.names).toBe(1);
     const maker = v.rows.find((x) => x.q === 'invoice maker')!;
     expect(maker.you).toMatchObject({ place: 8, page: '/invoice-maker', from: 'seen' });
@@ -172,6 +175,7 @@ describe('a rival that only has a page on somebody else’s website', () => {
       'ditto-cp.sourceforge.io',
       'hluk.github.io',
     ]);
+    // What was read for it before isn't shown any more.
     await library.write(site.id, 'theirs', {
       market: '2840 en',
       hosts: {
@@ -270,6 +274,7 @@ describe('which Google', () => {
 
 describe("sent by the owner's AI", () => {
   test("a list from another tool joins the race under that tool's name, and makes the site a rival", async () => {
+    // Google shows this site for nothing yet.
     theirs = {};
     const site = await createSite({ domain: 'mine.example' });
     const got = await r.saveTheirs(site, {
@@ -302,8 +307,10 @@ describe("sent by the owner's AI", () => {
       wants: 'compare',
       rivals: [{ place: 3, from: 'seen' }],
     });
+    // A page on another site is not theirs: the place stays, the address goes.
     expect(v.rows.find((x) => x.q === 'evil page')!.rivals[0]!.page).toBe('');
     expect(v.sources).toContain('Ahrefs, 24 December (sent by your AI)');
+    // Their lists of pages were not read yet, and nothing says they were.
     expect((await gapsView(site)).read_at).toBeNull();
     expect(r.saveTheirs(site, { rival: 'other.example', rows: [{ keyword: 'x', place: 1 }] })).rejects.toThrow(
       'which tool',
@@ -346,6 +353,7 @@ test("what a search is worth: from this site's own clicks, never from searches f
     pages: [],
   });
   const rows = new Map((await r.raceView(site)).rows.map((x) => [x.q, x.worth]));
+  // 1,000 people a month. 10% press it at 3 (90% would, had "worthy" been counted), 2% do today.
   expect(rows.get('invoice maker')).toEqual({ place: 3, visits: 80, money: null });
   expect(rows.get('late fee calculator')).toEqual({ place: 3, visits: 100, money: null });
   const said = (await r.raceSaid(site)).searches.find((x) => x.search === 'late fee calculator') as {
@@ -366,7 +374,7 @@ test('over the web: the owner names rivals and moves country, a reader only read
   });
   const team = await createTeam('Race team', owner.id);
   const site = await createSite({ domain: 'mine.example', teamId: team.id });
-  const cookie = `omh_s=${await createSession(owner.id)}`;
+  const cookie = `rt_s=${await createSession(owner.id)}`;
   const read = (await createApiKey(team.id, 'Reads only', 'read', owner.id)).key;
   const call = (method: string, path: string, headers: Record<string, string>, body?: unknown) =>
     app.fetch(
@@ -406,6 +414,7 @@ test('over the web: the owner names rivals and moves country, a reader only read
       you: null,
       rivals: [{ site: 'rival.example', place: 4, on: '2026-11-22' }],
     });
+    // A search is taken on by somebody who works here, once, and only one that is on the list.
     expect((await call('POST', '/grow/race/took', { authorization: `Bearer ${read}` }, { q: 'x' })).status).toBe(403);
     expect((await call('POST', '/grow/race/took', { cookie }, {})).status).toBe(400);
     expect(await (await call('POST', '/grow/race/took', { cookie }, { q: 'never on the list' })).json()).toEqual({
@@ -431,6 +440,7 @@ test('a search that was taken on keeps the place it had that day, and says nothi
     { q: 'late fee calculator', at: day, was: null, now: null, came: 'early' },
     { q: 'invoice maker', at: day - 30 * DAY, was: 8, now: 8, came: 'same' },
   ]);
+  // Google says 3 now: another ruler than the supplier's 8, and far enough from it to be a climb.
   await library.write(site.id, 'search', {
     source: 'sent by your AI',
     at: day,

@@ -8,6 +8,14 @@ import { CountUp } from './kit';
 import { BrandIcon } from './logos';
 import { useCopy } from './ui';
 
+/**
+ * The first minute with RankTape. Someone typed their website: a machine reads it the way Google and ChatGPT
+ * do and prints what it sees, one line at a time, the moment the test knows it (server grow/first.ts, in a
+ * few words: firstSay.ts). A line opens on the whole sentence, and a gap on how to fix it. What we took the
+ * site for is said out loud, so the owner can put us right, and the searches follow. Its place among all
+ * websites comes first: the map of the web knows it before the site itself has answered.
+ */
+
 const PlaceTape = lazy(() => import('./PlaceTape'));
 
 export interface Finding {
@@ -32,12 +40,20 @@ export interface Look {
   unread?: boolean;
 }
 
+/**
+ * Nothing is running and there is no score: the look broke off. Said out loud, with a way to try again, never
+ * a light that runs forever.
+ */
 const stopped = (look: Look | null): boolean =>
   Boolean(look && !look.live && look.state !== 'reading' && look.score === null);
 
 const scoreWord = (score: number): string =>
   score >= 85 ? 'Easy to find' : score >= 65 ? 'Findable, with gaps' : 'Hard to find';
 
+/**
+ * The look as it happens: each finding fetched the second the test says it has one, and asked for now and
+ * then in case it didn't.
+ */
 export function useLook(base: string): { look: Look | null; now: Look['live']; reload: () => void } {
   const [reading, setReading] = useState(true);
   const q = useData<Look>(`${base}/grow/first`, reading ? 2000 : undefined);
@@ -57,6 +73,7 @@ export function useLook(base: string): { look: Look | null; now: Look['live']; r
   return { look, now: step ?? look?.live ?? null, reload: q.reload };
 }
 
+/** Findings come out one after another even when several arrive at once, so each is seen being printed. */
 function usePrinted(notes: Finding[], still: boolean): number {
   const [out, setOut] = useState(still ? notes.length : 0);
   useEffect(() => {
@@ -91,6 +108,7 @@ export function FirstLook({
   title?: string;
   mayEdit?: boolean;
 }) {
+  // Opened on a look that is already over: it lies there, printed. Nobody waits for news they have had.
   const [still] = useState(() => calm() || Boolean(look?.score !== null && look));
   const notes = look?.notes ?? [];
   const out = usePrinted(notes, still);
@@ -143,6 +161,7 @@ export function FirstLook({
   );
 }
 
+/** What it is doing this moment. A step stays long enough to be read. */
 function Step({ now, waiting }: { now: Look['live']; waiting: boolean }) {
   const [shown, setShown] = useState(now);
   const since = useRef(0);
@@ -166,6 +185,7 @@ function Step({ now, waiting }: { now: Look['live']; waiting: boolean }) {
   );
 }
 
+/** The look didn't finish (the site stopped answering, or a hiccup of ours). */
 function Broke({
   base,
   domain,
@@ -236,6 +256,10 @@ function Score({ look }: { look: Look }) {
 
 const READERS = ['Google', 'Bing', 'ChatGPT', 'Claude', 'Perplexity'];
 
+/**
+ * One finding, one line: its sign, a few words, its number. Pressed, it says the whole of it, and how to fix
+ * a red one.
+ */
 function Row({
   n,
   open,
@@ -251,6 +275,7 @@ function Row({
 }) {
   const { name, value, note } = firstSay(n);
   const doors = n.id === 'doors' && n.tone === 'good';
+  // "What do you offer?" has its own field under it, and a sentence said whole has nothing more to say.
   const more = Boolean(n.fix) || (name !== n.says && name !== 'What do you offer?');
   const line = (
     <>
@@ -309,6 +334,7 @@ function Row({
   );
 }
 
+/** What was really there: the headline in its own words, a search as people type it, a page's address. */
 function Seen({ n }: { n: Finding }) {
   if (!n.seen?.length) return null;
   if (n.id === 'home')
@@ -362,6 +388,7 @@ function Fix({ fix, domain }: { fix: NonNullable<Finding['fix']>; domain: string
   );
 }
 
+/** "Not right?": the owner says what the site is, in their own words, and its searches are looked up again. */
 function Kind({ base, look, onAsk }: { base: string; look: Look; onAsk: () => void }) {
   const unsure = !look.kind?.text;
   const [open, setOpen] = useState(unsure);
@@ -369,6 +396,7 @@ function Kind({ base, look, onAsk }: { base: string; look: Look; onAsk: () => vo
   const [asked, setAsked] = useState<{ text: string; at: number | null } | null>(null);
   const [error, setError] = useState('');
   const field = useRef<HTMLInputElement>(null);
+  // The new test is in: its own sentence says the rest.
   const waiting = asked && asked.at === look.at;
   useEffect(() => {
     if (asked && asked.at !== look.at) {

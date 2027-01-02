@@ -44,10 +44,26 @@ import {
   type Likely,
 } from './fresh';
 
+/**
+ * Google Search Console: the queries people typed before they found the site, joined with what those visits
+ * were worth. Read-only access (webmasters.readonly); the refresh token is stored encrypted. Data arrives
+ * with Google's usual 2-3 day delay, so recent days are re-synced daily.
+ */
 const GSC_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
+/** Asked for only when someone chooses to submit their sitemap from RankTape. */
 export const GSC_WRITE_SCOPE = 'https://www.googleapis.com/auth/webmasters';
+/** Proving a new address to Google for its owner. It can't take a proof away or read who owns what. */
 export const VERIFY_SCOPE = 'https://www.googleapis.com/auth/siteverification.verify_only';
+/**
+ * Reading a site's Google Analytics: its history from before RankTape (connect/ga4.ts). It can't change
+ * anything there.
+ */
 export const GA_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
+/**
+ * What Google is asked for, once: to read their searches, to put the map we keep for them in front of Google
+ * (getfound/map.ts), and to read their Analytics. Google's page lets them untick any of it; what they left
+ * ticked still works then.
+ */
 export const ONE_YES = [GSC_WRITE_SCOPE, VERIFY_SCOPE, GA_SCOPE];
 const API = 'https://www.googleapis.com/webmasters/v3';
 const DAY = 86_400_000;
@@ -70,12 +86,14 @@ async function accessToken(i: Integration, fetcher: Fetcher): Promise<string> {
   return t.access_token;
 }
 
+/** How this connection talks to Google: with its own token, or through Composio, which holds the login. */
 export async function askGoogle(i: Integration, fetcher: Fetcher = fetch): Promise<Ask> {
   if (i.config.via === 'composio')
     return asker(i.site_id, i.provider === 'ga4' ? 'google_analytics' : 'google_search_console', fetcher);
   return askWith(await accessToken(i, fetcher), fetcher);
 }
 
+/** Asking Google with a token in hand. */
 export function askWith(token: string, fetcher: Fetcher = fetch): Ask {
   return (url, init = {}) =>
     fetcher(url, {
@@ -101,6 +119,10 @@ export async function listProperties(token: string, fetcher: Fetcher = fetch): P
   return (j.siteEntry ?? []).filter((p) => p.permissionLevel !== 'siteUnverifiedUser');
 }
 
+/**
+ * What went wrong with a call to Google, as a short code the dashboard turns into words (a code, not text:
+ * anyone can write an address, so the page never shows words that came in one).
+ */
 type GoogleWhy = 'slow' | 'signin' | 'refused' | 'busy' | 'google' | 'answer' | 'unreachable';
 export function googleWhy(e: unknown): GoogleWhy {
   const m = e instanceof Error ? `${e.name} ${e.message}` : String(e);
@@ -114,6 +136,7 @@ export function googleWhy(e: unknown): GoogleWhy {
   return 'unreachable';
 }
 
+/** The same list, through a connection that doesn't hold a token of its own. */
 export async function listPropertiesWith(ask: Ask): Promise<GscProperty[]> {
   const res = await ask(`${API}/sites`);
   if (!res.ok) throw new Error(`Search Console returned ${res.status}`);
@@ -121,6 +144,7 @@ export async function listPropertiesWith(ask: Ask): Promise<GscProperty[]> {
   return (j.siteEntry ?? []).filter((p) => p.permissionLevel !== 'siteUnverifiedUser');
 }
 
+/** The property for a domain: the whole-domain property first, then the https/http URL prefixes. */
 export function matchProperty(domain: string, props: GscProperty[]): string | null {
   const d = domain.replace(/^www\./, '').replace(/:\d+$/, '');
   const urls = new Set(props.map((p) => p.siteUrl));
@@ -132,6 +156,12 @@ export function matchProperty(domain: string, props: GscProperty[]): string | nu
   return parent?.siteUrl ?? null;
 }
 
+/**
+ * The property of this exact site that this server's Google address was added to. It asks about each one by
+ * name instead of listing them: the list holds every customer's sites, and nothing should ever be able to mix
+ * those up. A parent domain's property doesn't count: running a page on someone's subdomain isn't a reason to
+ * see all of their searches.
+ */
 export async function findOwnProperty(domain: string, token: string, fetcher: Fetcher = fetch): Promise<string | null> {
   const d = domain.replace(/^www\./, '').replace(/:\d+$/, '');
   for (const want of [`sc-domain:${d}`, `https://${d}/`, `https://www.${d}/`, `http://${d}/`, `http://www.${d}/`]) {
@@ -151,6 +181,7 @@ type ServiceConnect =
   | { connected: true; property: string }
   | { connected: false; reason: 'prove_site' | 'not_added'; message: string };
 
+/** Connect a site through this server's Google address. */
 export async function connectByServiceAccount(
   site: Site,
   proven: () => Promise<boolean>,
@@ -189,6 +220,10 @@ export async function connectByServiceAccount(
   return { connected: true, property };
 }
 
+/**
+ * The site has a new address, and Google keeps the numbers of each address apart: read the new one, if this
+ * account can open it. Null when nothing changed.
+ */
 export async function followMove(site: Site, fetcher: Fetcher = fetch): Promise<string | null> {
   const i = await integrationFor(site.id, 'gsc');
   if (!i?.has_secret || !i.config.property || i.config.via === 'service') return null;
@@ -207,6 +242,7 @@ export async function followMove(site: Site, fetcher: Fetcher = fetch): Promise<
   return property;
 }
 
+/** "sc-domain:example.com" and "https://www.example.com/" are the same website. */
 const siteOfProperty = (p: string) =>
   p
     .replace(/^sc-domain:/, '')
@@ -214,12 +250,21 @@ const siteOfProperty = (p: string) =>
     .replace(/^www\./, '')
     .replace(/\/$/, '');
 
+/**
+ * Which property to read after signing in again. The owner's own pick stays while it is in their account and
+ * is the same website as the one we would take, or when we would take none.
+ */
 export function keepPick(match: string | null, held: Integration | null, props: GscProperty[]): string | null {
   const before = held?.config.property as string | null | undefined;
   if (!before || !props.some((p) => p.siteUrl === before)) return match;
   return !match || siteOfProperty(before) === siteOfProperty(match) ? before : match;
 }
 
+/**
+ * What another website's property brought goes before the next one is read, or its clicks would stay on every
+ * day the right one has none. The site's own days stay, those of an address it moved from too: the older ones
+ * can't be read again.
+ */
 export async function leaveOther(site: Site, next: string | null): Promise<void> {
   const before = (await integrationFor(site.id, 'gsc'))?.config.property as string | null | undefined;
   if (!before) return;
@@ -228,12 +273,15 @@ export async function leaveOther(site: Site, next: string | null): Promise<void>
   await deleteGscData(site.id);
 }
 
+/** The owner picks the property to read. */
 export async function pickProperty(site: Site, property: string, name = property): Promise<void> {
   await leaveOther(site, property);
   await saveIntegration(site.id, 'gsc', {
     config: { property, propertyName: name, initialSyncDone: false, lastSyncAt: 0 },
   });
 }
+
+// telling Google, and asking Google
 
 export async function gscState(
   site: Pick<Site, 'id'>,
@@ -262,6 +310,7 @@ export interface GoogleSitemap {
   warnings: number;
 }
 
+/** What Google says about a sitemap. Works with read-only access. */
 export async function googleSitemapInfo(
   site: Site,
   sitemapUrl: string,
@@ -289,6 +338,7 @@ export async function googleSitemapInfo(
   };
 }
 
+/** Submit a sitemap. Needs the wider permission, which we ask for only when someone presses the button. */
 export async function submitSitemap(site: Site, sitemapUrl: string, fetcher: Fetcher = fetch): Promise<void> {
   const { ask, property } = await gscAsk(site, fetcher);
   const res = await ask(`${API}/sites/${encodeURIComponent(property)}/sitemaps/${encodeURIComponent(sitemapUrl)}`, {
@@ -299,6 +349,7 @@ export async function submitSitemap(site: Site, sitemapUrl: string, fetcher: Fet
   if (!res.ok) throw new Error(`Google answered ${res.status}. Try again, or submit it in Search Console.`);
 }
 
+/** Does Google have this page? Google's own answer, from the URL Inspection API (2,000 a day per property). */
 export async function inspectUrl(
   site: Site,
   url: string,
@@ -317,6 +368,7 @@ export async function inspectUrl(
   return { indexed: status?.verdict === 'PASS', state: status?.coverageState ?? 'Unknown' };
 }
 
+/** "https://www.example.com/pricing/?x#y" → "example.com/pricing" (the form we join on). */
 export function normalizePage(url: string): string {
   try {
     const u = new URL(url);
@@ -337,6 +389,10 @@ interface ApiRow {
 
 interface Answer {
   rows?: ApiRow[];
+  /**
+   * "may be returned with your query results, providing context about the state of the data" (Los Angeles
+   * dates)
+   */
   metadata?: { first_incomplete_date?: string; first_incomplete_hour?: string };
 }
 
@@ -359,6 +415,10 @@ async function searchAnalytics(ask: Ask, property: string, body: Record<string, 
   return (await searchAnswer(ask, property, body)).rows ?? [];
 }
 
+/**
+ * How often people pressed a property's pages on Google in the last four weeks that are complete. One number,
+ * kept nowhere.
+ */
 export async function clicksLately(token: string, property: string, now = Date.now()): Promise<number> {
   const to = addDays(localDateKey(new Date(now), LA), -3);
   const [all] = await searchAnalytics(askWith(token), property, {
@@ -369,6 +429,10 @@ export async function clicksLately(token: string, property: string, now = Date.n
   return all?.clicks ?? 0;
 }
 
+/**
+ * Clicks by day, straight from Google, for days we don't hold (whyread.ts: the same weeks last year). Nothing
+ * is kept.
+ */
 export async function daysOnGoogle(
   i: Integration,
   from: string,
@@ -394,6 +458,10 @@ interface SearchLine {
   position: number;
 }
 
+/**
+ * Searches from one country, or on one kind of device, straight from Google: what we hold isn't kept apart by
+ * those. The 25,000 rows shown most. Nothing is kept.
+ */
 export async function liveSearches(
   i: Integration,
   o: { from: string; to: string; country?: string; device?: string },
@@ -429,13 +497,23 @@ export async function liveSearches(
 
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
+/** How far back a day still counting is read again, waiting for Google to call it final. */
 const SETTLE_DAYS = 30;
 
+/** The first read takes 90 days. After that the last 5, and after a gap every day nobody read as well. */
 function owed(i: Integration, now: number): number {
   const last = Number(i.config.lastSyncAt ?? 0);
   return i.config.initialSyncDone && last ? Math.max(5, Math.round((now - last) / DAY) + 4) : 90;
 }
 
+/**
+ * Pull data into our database. First sync: 90 days; then daily: the last 5 days, and any older day we hold
+ * that Google hadn't called final yet (up to SETTLE_DAYS back). Fresh days are asked for on purpose and
+ * marked: they show on the screens as "still counting" and never count as final (gsc/fresh.ts). Per day we
+ * keep query × page rows (capped) plus exact daily totals. Every row of one read carries its stamp, and a
+ * day's total row is written after its query rows, so a read that failed half way never mixes with the last
+ * finished one. `waits`: how long before asking again (patience.ts).
+ */
 export async function syncGsc(
   site: Site,
   opts: { days?: number; fetcher?: Fetcher; now?: number; waits?: number[] } = {},
@@ -448,7 +526,11 @@ export async function syncGsc(
   const asked = Math.min(Math.max(opts.days ?? owed(i, now), 1), 480);
   try {
     const ask = patient(await again(() => askGoogle(i, fetcher), opts.waits), opts.waits);
+    // The newest whole day in Los Angeles, where Google's days are.
     const end = addDays(localDateKey(new Date(now), LA), -1);
+    // Days we hold as still counting. If this read fails, this sync reads the usual days only (those days
+    // stay "still counting", which never counts as final), and Google's own answer, say a removed access,
+    // still reaches the owner.
     const settling = (
       await query<{ d: string }>(
         `SELECT toString(date) AS d FROM ${GSC} FINAL WHERE site_id = {site:String} AND query = '' AND page = '' AND final = 0 AND date >= {from:Date} AND date <= {to:Date} ORDER BY date`,
@@ -461,6 +543,8 @@ export async function syncGsc(
     const days = Math.min(480, Math.max(asked, settling.length ? daysFrom(settling[0]!, end) + 1 : 0));
     const start = addDays(end, -(days - 1));
     const read_at = chTime(readStamp(site.id, now));
+    // Exact totals for every day at once (no anonymized-query loss), with Google's line between final and
+    // fresh.
     const totalsAsk = { startDate: start, endDate: end, dimensions: ['date'], type: 'web', rowLimit: 25_000 };
     const answer = await searchAnswer(ask, property, { ...totalsAsk, dataState: 'all' });
     const firstIncomplete = answer.metadata?.first_incomplete_date ?? null;
@@ -486,6 +570,8 @@ export async function syncGsc(
           read_at,
         });
     }
+    // A day we held as still counting that Google now calls final and has nothing for: it ended at nothing.
+    // Its old rows stop counting with this read.
     for (const date of settling) {
       if (isFinal(date) && !totals.some((t) => t.date === date))
         totals.push({
@@ -502,6 +588,8 @@ export async function syncGsc(
           read_at,
         });
     }
+    // Another one picked, or the connection taken away, in the middle of this read: nothing more is asked or
+    // kept.
     const stillChosen = async () => {
       if ((await integrationFor(site.id, 'gsc'))?.config.property !== property) throw new Error(OTHER);
     };
@@ -544,8 +632,12 @@ export async function syncGsc(
       total += merged.length;
     }
     await stillChosen();
+    // Last: the totals, which make this read the one that counts, and the copy of what each day showed at
+    // this read.
     if (totals.length) {
       await insertRows(GSC, totals);
+      // Only the forecast learns from this copy: losing one read of it is logged, and the numbers above still
+      // count.
       await insertRows<GscReadRow>(
         GSC_READS,
         totals.map((t) => ({
@@ -581,6 +673,7 @@ export async function syncGsc(
     return { days, rows: total };
   } catch (e) {
     const msg = (e as Error).message;
+    // A key Google stopped knowing: the next read asks for a new one, and hears it when the access is gone.
     if (/returned 401/.test(msg)) tokenCache.delete(i.id);
     const signedOut = /invalid_grant/i.test(msg) || (i.config.via === 'composio' && /returned 401/.test(msg));
     const removed = i.config.via === 'service' && /cannot read that property|returned 404/.test(msg);
@@ -600,11 +693,17 @@ export async function syncGsc(
   }
 }
 
+/** The first day Google has these numbers for (its reference for searchanalytics.query). */
 export const AI_SINCE = '2026-05-18';
 
+/**
+ * Google's other places that answer with AI, as its report calls them (`type`). Each is counted apart from
+ * normal search.
+ */
 const AI_PLACES = { lens: 'webMultimodal', discover: 'discover' } as const;
 type AiPlace = keyof typeof AI_PLACES;
 
+/** One of Google's AI reports (`scope: "generativeAi"`): each day's total (page ''), then each day's pages. */
 async function readAi(
   site: Site,
   ask: Ask,
@@ -619,6 +718,8 @@ async function readAi(
     if (r.keys?.[0])
       rows.push({ site_id: site.id, date: r.keys[0], page: '', clicks: r.clicks, impressions: r.impressions });
   }
+  // Two spellings of one address ("/x" and "/x/") are one page here, so they are added up before they are
+  // kept.
   const pages = new Map<string, GscAiRow>();
   for (let start = 0; rows.length && start < 100_000; start += 25_000) {
     const batch = await searchAnalytics(ask, property, {
@@ -643,6 +744,12 @@ async function readAi(
   return [...rows, ...pages.values()];
 }
 
+/**
+ * What Google's AI answers did for the site: the same report asked again for them alone. Google gives clicks
+ * and times shown per page, and neither the searches nor a position. The first time everything since AI_SINCE
+ * is read (`from` is what the caller has already), then only the latest days. If Google refuses, the normal
+ * numbers are still good: it is logged, and tried again at the next sync. True when it was read.
+ */
 async function syncAi(site: Site, ask: Ask, property: string, from: string, to: string): Promise<boolean> {
   const startDate = from < AI_SINCE ? AI_SINCE : from;
   if (startDate > to) return false;
@@ -656,6 +763,10 @@ async function syncAi(site: Site, ask: Ask, property: string, from: string, to: 
   }
 }
 
+/**
+ * The same for photo searches and Discover. Most sites have neither, and then each is one small question a
+ * day.
+ */
 async function syncAiPlaces(site: Site, ask: Ask, property: string, from: string, to: string): Promise<boolean> {
   const startDate = from < AI_SINCE ? AI_SINCE : from;
   if (startDate > to) return false;
@@ -675,15 +786,21 @@ async function syncAiPlaces(site: Site, ask: Ask, property: string, from: string
   }
 }
 
+/** This many failing one after another is a bad hour at Google, or here: the others wait for the next round. */
 const BAD_HOUR = 8;
 
 let syncing = false;
+/**
+ * Daily refresh for every connected site (checked hourly). A read that failed is tried again at the next
+ * round.
+ */
 export async function syncAllGsc(now = Date.now()): Promise<number> {
   if (syncing) return 0;
   syncing = true;
   let n = 0;
   let bad = 0;
   try {
+    // In another order each time, so the same few that fail can't keep the others waiting.
     const rows = await db.all<{ site_id: string }>(
       "SELECT site_id FROM integrations WHERE provider = 'gsc' AND secret_enc IS NOT NULL ORDER BY random()",
     );
@@ -721,7 +838,16 @@ async function deleteGscData(siteId: string): Promise<void> {
     await command(`ALTER TABLE ${table} DELETE WHERE site_id = {site:String}`, { site: siteId });
 }
 
+/**
+ * Forget one Google connection, and give the access back to Google when it was the last one of that account.
+ *
+ * Google knows one yes for each person, not one for each website: giving any key back ends every key that
+ * person ever gave us. So while another connection still uses the same Google account, only this site's own
+ * copy of the key goes.
+ */
 export async function giveBack(i: Integration, fetcher: Fetcher = fetch): Promise<void> {
+  // Connected through our Google address: there's no token to revoke. The owner can remove the address in
+  // Search Console.
   const refresh =
     i.config.demo || i.config.via === 'service' || i.config.via === 'composio' ? null : await integrationSecret(i.id);
   await deleteIntegration(i.site_id, i.id);
@@ -744,9 +870,11 @@ interface Held {
   provider: string;
   status: string;
   config: string;
+  /** false: its settings could not be read, so it may be this account's */
   sure: boolean;
 }
 
+/** The connections that hold a key of this Google account. */
 async function heldBy(account: string): Promise<Held[]> {
   const rows = await db.all<Held>(
     "SELECT i.id, i.site_id, i.provider, i.status, i.config, s.team_id FROM integrations i LEFT JOIN sites s ON s.id = i.site_id WHERE i.provider IN ('gsc', 'ga4') AND i.secret_enc IS NOT NULL AND i.config LIKE ?",
@@ -763,8 +891,20 @@ async function heldBy(account: string): Promise<Held[]> {
   });
 }
 
+/**
+ * How many connections still hold a key of this account. One we can't read counts, so nobody's is ended by
+ * mistake.
+ */
 const othersOf = async (account: string): Promise<number> => (await heldBy(account)).length;
 
+/**
+ * One key for every website a Google account is connected to in a workspace: always the newest.
+ *
+ * Google keeps 100 live keys for each person and ends the oldest "without warning"
+ * (developers.google.com/identity/protocols/oauth2#expiration), and every sign-in makes one. It also means
+ * that signing in once brings back every website whose access had ended. A sign-in that left something
+ * unticked is not shared: the older keys may do more.
+ */
 export async function shareKey(site: Site, account: string | null, tokens: GoogleTokens): Promise<number> {
   const got = new Set((tokens.scope ?? '').split(/\s+/));
   if (!account || !site.team_id || !tokens.refresh_token || !ONE_YES.every((s) => got.has(s))) return 0;
@@ -773,6 +913,7 @@ export async function shareKey(site: Site, account: string | null, tokens: Googl
     if (!h.sure || h.team_id !== site.team_id || (await integrationSecret(h.id)) === tokens.refresh_token) continue;
     await saveIntegration(h.site_id, h.provider, { secret: tokens.refresh_token });
     tokenCache.delete(h.id);
+    // One that worked goes on as it was. One that had stopped is read at the next round, within the hour.
     if (h.status === 'ok') await setIntegrationStatus(h.id, 'ok');
     n++;
   }
@@ -784,6 +925,8 @@ export async function revokeGsc(siteId: string): Promise<void> {
   if (i) await giveBack(i);
 }
 
+/** Remove the Search Console connection and its data. */
+/** What has to leave their Search Console while we still can: the map's own address (getfound/map.ts). */
 export const beforeDisconnect: Array<(siteId: string) => Promise<void>> = [];
 
 export async function disconnectGsc(siteId: string): Promise<void> {
@@ -793,6 +936,9 @@ export async function disconnectGsc(siteId: string): Promise<void> {
   await deleteGscData(siteId);
 }
 
+// Insights
+
+/** Typical click-through rate by position (industry averages), used where the site lacks data. */
 const DEFAULT_CTR = [0, 0.28, 0.16, 0.11, 0.08, 0.06, 0.045, 0.035, 0.03, 0.025, 0.02];
 const expectedCtr = (curve: number[], pos: number) => curve[Math.min(Math.max(Math.round(pos), 1), 10)] ?? 0.01;
 
@@ -807,6 +953,11 @@ interface Agg {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * The GSC window: the requested length, ending on the last day Google called final. Both windows are whole,
+ * final days, so a day Google is still counting can never look like a drop at the end of one. `wanted` is the
+ * last day the period asked for, so the days after `to` up to it are the ones still counting.
+ */
 export async function searchWindow(site: Site, p: Period) {
   const [last] = await query<{ d: string }>(
     `SELECT toString(max(date)) AS d FROM ${GSC} FINAL WHERE site_id = {site:String} AND query = '' AND page = '' AND final = 1`,
@@ -832,10 +983,17 @@ export interface FreshDay {
   date: string;
   clicks: number;
   impressions: number;
+  /** when Google's numbers for it were read, ms */
   readAt: number;
+  /** where it will probably end, once this site has enough days to learn from; null before that */
   likely: Likely | null;
 }
 
+/**
+ * Days after the last final one, up to `to`, that Google is still counting: shown, never judged. Each with
+ * where it will probably end, learned from this site's own first reads and final numbers (gsc/fresh.ts). Two
+ * small reads.
+ */
 async function freshDays(site: Site, after: string, to: string): Promise<FreshDay[]> {
   if (to <= after) return [];
   const params = { site: site.id, after, to, from: addDays(after, -130) };
@@ -874,6 +1032,7 @@ async function freshDays(site: Site, after: string, to: string): Promise<FreshDa
   });
 }
 
+/** Revenue per visit for each landing page from organic search (our analytics), for money estimates. */
 export async function valuePerVisit(
   site: Site,
   from: string,
@@ -902,11 +1061,22 @@ export async function valuePerVisit(
 interface AiClicks {
   clicks: number;
   impressions: number;
+  /** % of the times shown in an AI answer that were clicked */
   ctr: number;
+  /**
+   * % of all clicks from Google that came through an AI answer. null for one page, where Google's total isn't
+   * known
+   */
   share: number | null;
+  /** the same number of days before. null when Google has no numbers that far back */
   previous: { clicks: number; impressions: number } | null;
   pages: AiPage[];
+  /**
+   * Google's other places that answer with AI. Not part of the numbers above, nor of the clicks from Google
+   * search
+   */
   places: Array<{ place: AiPlace; clicks: number; impressions: number; ctr: number; pages: AiPage[] }>;
+  /** the first day these numbers cover */
   since: string;
 }
 
@@ -915,9 +1085,14 @@ export interface AiPage {
   clicks: number;
   impressions: number;
   ctr: number;
+  /**
+   * the normal search that brings this page the most clicks: the best one to look at the answer for. Google
+   * never says which searches its answers came from
+   */
   try_search?: string;
 }
 
+/** Clicks from Google's AI answers in the same days. null: Google has not given any for this site. */
 export async function aiClicks(
   site: Site,
   w: { from: string; to: string; prevFrom: string; prevTo: string },
@@ -965,6 +1140,7 @@ export async function aiClicks(
         impressions: Number(r.imp),
         ctr: rate(Number(r.clk), Number(r.imp)),
       }));
+    // The place's own total for the whole site; for one page, that page's line.
     const total = mine.find((r) => r.page === page);
     return total?.impressions
       ? [
@@ -993,12 +1169,23 @@ export async function aiClicks(
 }
 
 export interface PageSearches {
+  /** the days Google's numbers cover (it shares them 2-3 days late) */
   from: string;
   to: string;
+  /** the searches that sent clicks to this page, most clicks first */
   rows: Array<{ query: string; clicks: number; impressions: number }>;
+  /**
+   * clicks to this page from Google's AI answers (AI Overviews and AI Mode); Google doesn't say which
+   * searches
+   */
   aiClicks: number;
 }
 
+/**
+ * The searches that brought people to one page, and the clicks from Google's AI answers, in the same days and
+ * with the same sums as gscInsights for that page (its topQueries and ai.clicks), in two reads instead of
+ * eight. For the lens on the owner's real page. null: no Search Console numbers for this site.
+ */
 export async function pageSearches(site: Site, p: Period, path: string, limit = 5): Promise<PageSearches | null> {
   const w = await searchWindow(site, p);
   if (!w) return null;
@@ -1049,6 +1236,8 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
   };
   const pageCond = opts.page ? ' AND page = {page:String}' : '';
 
+  // Every number here compares the window with the one before, so all of them read final days only, each from
+  // its newest read (rows Google stopped giving don't count).
   const [totals, rows, prevRows, curveRows, money, ai, stays, fresh] = await Promise.all([
     query<{ cur: number; clk: number; imp: number; pos: number }>(
       `SELECT date >= {from:Date} AS cur, sum(clicks) AS clk, sum(impressions) AS imp, sum(position * impressions) / greatest(sum(impressions), 1) AS pos
@@ -1067,6 +1256,7 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
        GROUP BY query ORDER BY imp DESC LIMIT 5000`,
       params,
     ),
+    // The site's own CTR by position (positions 1-10), where it has enough impressions.
     query<{ b: number; clk: number; imp: number }>(
       `SELECT toUInt8(least(greatest(round(position), 1), 10)) AS b, sum(clicks) AS clk, sum(impressions) AS imp
        FROM ${GSC} FINAL WHERE site_id = {site:String} AND query != '' AND date >= {prevFrom:Date} AND date <= {to:Date} AND ${FINAL_READ} GROUP BY b`,
@@ -1075,9 +1265,11 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
     valuePerVisit(site, w.from, w.to),
     aiClicks(site, w, String(params.page), limit),
     whoStays(site),
+    // The whole site's days Google is still counting, after the window: shown, never compared.
     opts.page ? Promise.resolve([]) : freshDays(site, w.to, w.wanted),
   ]);
 
+  // Days in the window Google changed after calling them final: shown as revised, with both numbers.
   const finalReads = await query<{ d: string; at: number; clk: number }>(
     `SELECT toString(date) AS d, toUnixTimestamp64Milli(read_at) AS at, clicks AS clk FROM ${GSC_READS} WHERE site_id = {site:String} AND final = 1 AND date >= {from:Date} AND date <= {to:Date} ORDER BY date, read_at`,
     params,
@@ -1095,6 +1287,7 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
     return v && v.visits >= 5 ? v.revenue / v.visits : 0;
   };
 
+  // Per query (all pages together) for trends; per query+page for actions.
   const byQuery = new Map<string, { clk: number; imp: number; posw: number; pages: Agg[] }>();
   for (const r of rows) {
     const q = byQuery.get(r.query) ?? { clk: 0, imp: 0, posw: 0, pages: [] };
@@ -1107,6 +1300,7 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
   const prevMap = new Map(prevRows.map((r) => [r.query, r]));
   const minImp = Math.max(20, Math.round(w.days * 3));
 
+  // The search to try for each page an AI answer linked to (AiPage.try_search).
   const best = new Map<string, Agg>();
   for (const r of rows) if (r.clk > (best.get(r.page)?.clk ?? 0)) best.set(r.page, r);
   for (const p of [...(ai?.pages ?? []), ...(ai?.places ?? []).flatMap((x) => x.pages)]) {
@@ -1114,6 +1308,9 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
     if (search) p.try_search = search;
   }
 
+  // Customers who first came from a search, by the page they landed on (revenue/stay.ts). A search's people
+  // land on its pages, so a search is shown with the customers of the page it sends the most clicks to: what
+  // they did, not a guess.
   const stayByPage = new Map<string, Stay>();
   for (const [path, s] of Object.entries(stays.search_paths))
     stayByPage.set(normalizePage(`https://${site.domain}${path}`), s);
@@ -1189,7 +1386,9 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
   return {
     available: true as const,
     window: { from: w.from, to: w.to, lastData: w.lastData, note: 'Google shares search data with a 2-3 day delay.' },
+    /** days after the window that Google is still counting: numbers to show, never to compare */
     fresh,
+    /** days in the window Google changed after calling them final, newest first */
     revised,
     totals: {
       clicks: cur.clk,
@@ -1203,6 +1402,10 @@ export async function gscInsights(site: Site, p: Period, opts: { page?: string; 
         position: r1(prev.pos),
       },
     },
+    /**
+     * Google's AI answers (AI Overviews and AI Mode). Already inside the totals above. Google doesn't say
+     * which searches.
+     */
     ai,
     currency: site.currency,
     topQueries: queries.sort((a, b) => b.clicks - a.clicks).slice(0, limit),

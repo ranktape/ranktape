@@ -13,6 +13,7 @@ export const useAddresses = (on = true) => {
   return useData<Addresses>(on ? `${base}/copies` : null, 300_000);
 };
 
+/** The address people used to open, and where they are now: the line runs from one to the other. */
 function Way({ from, to }: { from: string; to: string }) {
   const [seen, setSeen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -69,6 +70,10 @@ function Strip({
   );
 }
 
+/**
+ * A domain running the tag of a site that is still at its host's free address. Only its owner knows whose it
+ * is.
+ */
 export function AskMine({ a, onDone }: { a: OtherAddress; onDone: () => void }) {
   const { base, site } = useApp();
   const [busy, setBusy] = useState(false);
@@ -98,6 +103,10 @@ export function AskMine({ a, onDone }: { a: OtherAddress; onDone: () => void }) 
   );
 }
 
+/**
+ * The site's own address leads to its new one: visits there count already. One press makes it the site's
+ * address.
+ */
 export function Moved({ a, onHide }: { a: OtherAddress; onHide?: () => void }) {
   const { base, site, reloadSites } = useApp();
   const [busy, setBusy] = useState(false);
@@ -137,10 +146,11 @@ export function Moved({ a, onHide }: { a: OtherAddress; onHide?: () => void }) {
   );
 }
 
+/** On the first screen: said while it matters, one at a time, and only to people who can answer. */
 export function AddressStrip() {
   const { site } = useApp();
   const q = useAddresses();
-  const key = `omh_address_hidden_${site.id}`;
+  const key = `rt_address_hidden_${site.id}`;
   const [hidden, setHidden] = useState(() => localStorage.getItem(key) ?? '');
   const admin = site.role === 'owner' || site.role === 'admin';
   const ask = q.data?.maybe[0];

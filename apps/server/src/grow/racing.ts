@@ -36,13 +36,29 @@ import { latestTest } from './store';
 import { library, metricsOf, noteBought, rankings, readGaps, searchFor, type BoughtNote } from './traffic';
 import type { KeptSerp, PageCheck } from '@ranktape/engine';
 
+/**
+ * The race: you and up to five rivals, search by search (race.ts puts it together; this file reads and keeps
+ * it).
+ *
+ * Each rival's searches are read once a month for a site that is served, from what our data supplier saw on
+ * Google in the site's own country and language, and pooled: two sites with the same rival share one answer.
+ * A site whose bought data is off, or whose owner has Ahrefs or Semrush in their AI, can send a rival's
+ * searches instead. Both say whose numbers they are. A rival's keywords "in full" exist nowhere but at
+ * Google, and nothing here says otherwise.
+ */
+
 const DAY = 86_400_000;
 const READ_AGAIN_MS = 31 * DAY;
+/**
+ * Searches read for one site: what brings it the most first. 2.4 cents a site, yours read like theirs so the
+ * race is fair.
+ */
 const THEIR_ROWS = 100;
 export const LABS_SOURCE = 'Google, seen by DataForSEO';
 const MOST_SENT = 1000;
 
 interface TheirsDoc {
+  /** "2356 en": the Google these places belong to */
   market: string;
   hosts: Record<string, KeptTheirs>;
 }
@@ -50,6 +66,10 @@ interface TheirsDoc {
 const ownHost = (site: Pick<Site, 'domain'>) => site.domain.replace(/^www\./, '').toLowerCase();
 const keyOf = (m: Pick<SiteMarket, 'location' | 'language'>) => `${m.location} ${m.language}`;
 
+/**
+ * Who the site races: the ones somebody named, else the mapped rivals and the ones the last test found. Five
+ * at most.
+ */
 export async function rivalsOf(site: Site): Promise<Competitor[]> {
   const [gaps, latest, profile] = await Promise.all([
     library.read<SavedGaps | null>(site.id, 'gaps', null),
@@ -66,6 +86,7 @@ export async function rivalsOf(site: Site): Promise<Competitor[]> {
   return competitorsFor(site, null, [...mapped, ...found.filter((f) => !mapped.some((m) => m.host === f.host))]);
 }
 
+/** The mapped rivals that have no website of their own, by name: they can't be raced, and the screen says so. */
 async function homelessOf(site: Site): Promise<string[]> {
   const [gaps, profile] = await Promise.all([
     library.read<SavedGaps | null>(site.id, 'gaps', null),
@@ -79,9 +100,15 @@ async function homelessOf(site: Site): Promise<string[]> {
 
 async function theirsOf(site: Site, m: SiteMarket): Promise<TheirsDoc> {
   const doc = await library.read<TheirsDoc | null>(site.id, 'theirs', null);
+  // Places on another country's Google are not places on this one.
   return doc && doc.market === keyOf(m) ? doc : { market: keyOf(m), hosts: {} };
 }
 
+/**
+ * What the rivals are found for on this site's Google, as last read, and what the site itself was seen for.
+ * The site's own only when we bought it: a list its owner's AI sent may be Search Console's, and those
+ * searches never leave this server.
+ */
 export async function foundFor(
   site: Site,
 ): Promise<{ rivals: Array<Competitor & { rows: TheirSearch[] }>; own: TheirSearch[] }> {
@@ -93,6 +120,8 @@ export async function foundFor(
     own: mine?.source === LABS_SOURCE ? mine.rows : [],
   };
 }
+
+// reading
 
 const reading = new Set<string>();
 export const isReading = (siteId: string): boolean => reading.has(siteId);
@@ -138,15 +167,23 @@ export async function readRace(
   }
 }
 
+/** Start a read and answer at once: the screen is told when it ends. */
 export function startReading(site: Site): boolean {
   if (!dataforseoOn() || reading.has(site.id)) return false;
   void readRace(site).catch((e) => console.error('[race] read', site.domain, (e as Error).message));
   return true;
 }
 
+// which Google
+
+/**
+ * The site's Google, with what was bought for another one put away: a number of people or a place belongs to
+ * one country, so a site that moves starts clean. What the owner's own AI sent stays; it is theirs.
+ */
 export async function settleMarket(site: Site): Promise<SiteMarket> {
   const m = await marketOf(site);
   const note = await library.read<BoughtNote>(site.id, 'bought', {});
+  // Before a site had its own Google, everything was asked in the United States, in English.
   const was = note.market ?? (note.at ? '2840 en' : keyOf(m));
   if (was !== keyOf(m)) {
     const metrics = await library.read<KeywordMetric[]>(site.id, 'metrics', []);
@@ -179,10 +216,14 @@ export async function moveMarket(site: Site, country: string, language?: string)
   return m;
 }
 
+// who
+
+/** Name the rivals, by their websites. Kept in one place for every part of Grow, and read in the background. */
 export async function nameRivals(site: Site, hosts: unknown): Promise<{ rivals: Competitor[]; dropped: string[] }> {
   const latest = await latestTest(site.id);
   const { list, dropped } = cleanCompetitors(hosts, site, latest?.report ?? null);
   if (!list.length) throw new Error('Name each rival by its website, like acme.com. Your own site is not one.');
+  // A name somebody already gave them stays: "Contoso", not "Contoso.example".
   const known = new Map((await rivalsOf(site)).map((r) => [r.host, r.name]));
   const given = list.map((r) => ({ ...r, name: known.get(r.host) ?? r.name }));
   const before = await library.read<SavedGaps | null>(site.id, 'gaps', null);
@@ -195,6 +236,7 @@ export async function nameRivals(site: Site, hosts: unknown): Promise<{ rivals: 
   );
   startReading(site);
   publish(site.id, 'grow', { type: 'race' });
+  // Their lists of pages and their shops are read again too, so every part of Grow is about the same rivals.
   if (site.domain.endsWith('.local') || process.env.NODE_ENV === 'test') return { rivals: given, dropped };
   startLooking(site);
   void readGaps(site).catch((e) =>
@@ -202,6 +244,8 @@ export async function nameRivals(site: Site, hosts: unknown): Promise<{ rivals: 
   );
   return { rivals: given, dropped };
 }
+
+// sent by the owner's AI
 
 type Loose = Record<string, unknown>;
 const int = (x: unknown): number | null => {
@@ -220,6 +264,10 @@ const WANTS: Record<string, Wants> = {
   find: 'find',
 };
 
+/**
+ * A rival's searches from a tool the owner's AI has (Ahrefs, Semrush, a saved file). A row without a place is
+ * no row.
+ */
 export async function saveTheirs(
   site: Site,
   input: { rival?: unknown; source?: unknown; rows?: unknown; total?: unknown },
@@ -261,6 +309,7 @@ export async function saveTheirs(
           ? url
           : '',
       title: words(r.title, 200),
+      // A date in the future is a mistake, not news.
       seen: Number.isFinite(seen) && seen <= now ? seen : now,
       volume: int(r.volume ?? r.search_volume ?? r.searchVolume),
       cpc: int(r.cpc),
@@ -298,7 +347,14 @@ export async function saveTheirs(
   return { rival: host, saved: rows.length, left_out: sent.length - rows.length };
 }
 
+// what the screen and the AI read
+
+/** So many searches are weighed: the ones at the top of the list, where somebody looks. */
 const WEIGHED = 30;
+/**
+ * How strong the sites on page one are, for the searches worth a look that were read on Google. Null without
+ * the map of the web.
+ */
 async function strengthFor(site: Site, rows: RaceRow[], serps: KeptSerp[]): Promise<Map<string, number | null> | null> {
   const book = theBook();
   if (!book) return null;
@@ -322,16 +378,25 @@ async function strengthFor(site: Site, rows: RaceRow[], serps: KeptSerp[]): Prom
   }
 }
 
+/**
+ * What people who came from a search engine bought here: the visits of WORTH_DAYS, those with a sale in them,
+ * and the money that stayed.
+ */
 const SEARCH_MONEY_SQL = `SELECT count() AS came, countIf(bought > 0) AS buyers, sum(kept) AS stayed
   FROM (
     SELECT session_id, countIf(${OPENED_PAGE}) AS opened, countIf(${SALE}) AS bought, ${NET_REVENUE} AS kept
     FROM ${EVENTS} WHERE site_id = {site:String} AND channel = 'organic_search' AND ts >= now() - INTERVAL ${WORTH_DAYS} DAY
     GROUP BY session_id HAVING opened > 0)`;
+/** null: it couldn't be read just now, and then no money is said. */
 const searchMoney = async (site: Site): Promise<SearchMoney | null> => {
   const [r] = await query<{ came: number; buyers: number; stayed: number }>(SEARCH_MONEY_SQL, { site: site.id });
   return r ? { visits: Number(r.came), sales: Number(r.buyers), money: Number(r.stayed) } : null;
 };
 
+/**
+ * Each search you could climb, with what that would bring here and the page AI reads for the same question.
+ * People who typed your own name press it wherever it stands, so those searches say nothing about the others.
+ */
 function weigh(
   rows: RaceRow[],
   site: Site,
@@ -353,12 +418,17 @@ function weigh(
   );
 }
 
+/**
+ * Where the site is for a search today. Search Console knows every search the site was shown for, so what
+ * isn't in it wasn't found; without it, no row means nobody looked.
+ */
 function standOf(q: string, rows: RaceRow[], search: Awaited<ReturnType<typeof searchFor>>): Stand | undefined {
   const r = rows.find((x) => x.q === q);
   if (r?.you) return { place: r.you.place, from: r.you.from };
   return r || search?.queries.length ? { place: null, from: null } : undefined;
 }
 
+/** The owner takes a search on: its place today is kept, and MOVE_DAYS later the screen says what came of it. */
 export async function takeMove(site: Site, q: string, now = Date.now()): Promise<{ taken: boolean }> {
   const row = (await raceView(site)).rows.find((r) => r.q === q);
   if (!row) return { taken: false };
@@ -412,6 +482,7 @@ export async function raceView(site: Site): Promise<RaceView> {
     name,
     rivals,
     search,
+    // The owner's AI may have looked with another search engine: that is a place, but not one on Google.
     serps: Object.values(serps).filter((s) => /google/i.test(s.engine)),
     theirs: doc.hosts,
     metrics,
@@ -482,6 +553,7 @@ const FROM_WORDS = {
 } as const;
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 
+/** The race as an AI and the command line read it. */
 export async function raceSaid(
   site: Site,
   opts: { limit?: number; side?: Side; rival?: string; unsure?: boolean } = {},
@@ -541,7 +613,7 @@ export async function raceSaid(
     stopped: v.stopped,
     ...(v.waits.length
       ? {
-          waiting: `${v.waits.join(', ')}: the plan reads fewer rivals than the workspace named. save_competitor_keywords can send their searches.`,
+          waiting: `${v.waits.join(', ')}: RIVALS in .env lets fewer rivals be read than the workspace named. save_competitor_keywords can send their searches.`,
         }
       : {}),
     next:

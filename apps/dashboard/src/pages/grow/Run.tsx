@@ -10,6 +10,12 @@ import { timeAgo } from '../../format';
 import { useLiveEvent } from '../../live';
 import { useNow } from './shared';
 
+/**
+ * One press, and everything is looked at again. We read the pages and the competitors ourselves; the owner's
+ * own AI looks up where the site stands and what AI says, and each result shows the moment it arrives. The
+ * counts come from the server, made only from what really came in.
+ */
+
 interface Part {
   id: 'pages' | 'competitors' | 'google' | 'searches' | 'questions';
   label: string;
@@ -38,7 +44,7 @@ interface RunData {
   ask: { mcp: string; cli: string; either: string };
 }
 
-const APP_KEY = 'omh-run-app';
+const APP_KEY = 'rt-run-app';
 const BUTTON =
   'btn-ink inline-flex h-11 max-w-full items-center justify-center gap-2 rounded-xl px-5 text-[16px] font-medium disabled:opacity-40';
 
@@ -88,6 +94,10 @@ function Parts({ parts }: { parts: Part[] }) {
   );
 }
 
+/**
+ * The one press that starts the owner's AI on the run, for the app they use. Another app is one more press
+ * away.
+ */
 function StartAi({ ask, connected }: { ask: RunData['ask']; connected: AiApp | null }) {
   const [app, setApp] = useState<AiApp>(() => {
     try {
@@ -97,6 +107,8 @@ function StartAi({ ask, connected }: { ask: RunData['ask']; connected: AiApp | n
     }
   });
   const [pick, setPick] = useState(false);
+  // In a chat app the AI has our tools and nothing else; in an editor or a terminal it may have the command
+  // instead.
   const text = app === 'claude' || app === 'chatgpt' ? ask.mcp : ask.either;
   const w = startWay(app, text);
   const copy = () =>
@@ -106,6 +118,7 @@ function StartAi({ ask, connected }: { ask: RunData['ask']; connected: AiApp | n
     );
   const press = () => {
     copy();
+    // Not waited for: the new tab must open in the same breath as the press, or the browser blocks it.
     if (w.page) window.open(w.page, '_blank', 'noopener,noreferrer');
   };
   const choose = (a: AiApp) => {
@@ -149,6 +162,10 @@ function StartAi({ ask, connected }: { ask: RunData['ask']; connected: AiApp | n
   );
 }
 
+/**
+ * Before the first run: one quiet press beside the name of the loop. The run it starts has a card of its own
+ * (below).
+ */
 export function RunAll() {
   const { base, canEdit, isDemo, isShare } = useApp();
   const q = useData<RunData>(base && canEdit && !isShare && !isDemo ? `${base}/grow/run` : null);
@@ -177,10 +194,16 @@ export function RunAll() {
   );
 }
 
+/**
+ * `slim`: on a page that shows the results itself, a finished run is one line and the button. `first`: the
+ * invitation to a first run stands here, not beside the loop (RunAll).
+ */
 export function RunCard({ slim = false, first = true }: { slim?: boolean; first?: boolean } = {}) {
   const { base, canEdit, isDemo, isShare } = useApp();
   const can = Boolean(base) && !isShare && !isDemo;
   const [open, setOpen] = useState(false);
+  // The live line says when something arrived. Asking every few seconds as well is for a connection that
+  // holds it back.
   const q = useData<RunData>(can ? `${base}/grow/run` : null, open ? 8000 : undefined);
   const [busy, setBusy] = useState(false);
   const [looked, setLooked] = useState(false);
@@ -191,12 +214,15 @@ export function RunCard({ slim = false, first = true }: { slim?: boolean; first?
   const run = q.data?.run ?? null;
   const running = Boolean(run && !run.endedAt);
   useEffect(() => setOpen(running), [running]);
+  // Who is connected is looked at again every 10 s while a run waits for an AI and none is there: the press
+  // to start it shows by itself the moment one signs in.
   const [watch, setWatch] = useState(false);
   const who = useData<{ agents?: Agent[] }>(can && canEdit ? `${base}/agents` : null, watch ? 10_000 : undefined);
   const agent = who.data?.agents?.[0] ?? null;
   const waitsForAi = Boolean(running && run?.needsAi && !run.aiStarted && who.data && !agent);
   useEffect(() => setWatch(waitsForAi), [waitsForAi]);
 
+  // Each result that arrives says so on the live line: the card asks again a moment later.
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(soon.current), []);
   useLiveEvent<{ type: string }>(can ? base : null, 'grow', (m) => {
@@ -219,6 +245,7 @@ export function RunCard({ slim = false, first = true }: { slim?: boolean; first?
     setBusy(false);
   };
 
+  // Never run yet: one line, so the card above it stays the one to follow.
   if (!run) {
     if (!first) return null;
     return (

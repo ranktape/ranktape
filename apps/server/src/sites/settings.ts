@@ -13,6 +13,7 @@ const SETTING_KEYS: Array<keyof SiteSettings> = [
   'share',
 ];
 
+/** What an owner changes in Settings, checked. Throws with a sentence they can read. */
 export function cleanSettings(input: Record<string, unknown>, current: SiteSettings): SiteSettings {
   const next: SiteSettings = { ...current };
   for (const k of SETTING_KEYS) {
@@ -28,6 +29,7 @@ export function cleanSettings(input: Record<string, unknown>, current: SiteSetti
       next[k] = Boolean(v);
     } else if (k === 'keyPages') {
       const s = String(v ?? '').trim();
+      // Unchanged text is kept as it is, so saving another setting never fails on an older pattern.
       const problem = s === (current.keyPages ?? '') ? null : keyPagesProblem(s);
       if (problem) throw new HttpError(400, `Pages that show someone wants to buy: ${problem}`);
       next.keyPages = s || undefined;

@@ -9,19 +9,33 @@ import { dataforseoOn, googleResults, type SerpItem } from '../suppliers/datafor
 import { COMMON_HITS, findName, keeps, namesFor } from './match';
 import { mentionsOf, nameRows, saveRows, setOwnerNames, type Mention } from './store';
 
+/**
+ * Who says your name: every public post, repository, answer and page we can find that says the site's name,
+ * each with its exact link and the sentence that says it. Nothing is shown that its own text doesn't prove
+ * (match.ts).
+ *
+ * Free sources (Hacker News, Reddit, Bluesky, GitHub, Stack Overflow) go through the post finder's one polite
+ * worker, only when someone opens the card, at most every 12 hours per site and source.
+ */
+
 const DAY = 86_400_000;
 const GOOGLE_TTL = 7 * DAY;
 const GOOGLE_ID = 'name:google';
+/** Pages opened per Google search, to read the sentence when Google's own text doesn't show the name. */
 const OPEN_PAGES = 8;
+/** Google searches running at once, for the whole server. */
 const GOOGLE_AT_ONCE = 2;
 const UA = `RankTapeMentionFinder/1.0 (+${BOT_INFO_URL})`;
 
 interface SiteName {
   name: string;
+  /** the owner typed it (else we read it from the site) */
   owner: boolean;
+  /** an everyday word: only links and names written with a capital count */
   common: boolean;
 }
 
+/** The names a site is searched by, and which of them are everyday words. */
 export async function siteNames(site: Site): Promise<SiteName[]> {
   const rows = await nameRows(site.id);
   const owner = rows.filter((r) => r.owner).map((r) => r.name);
@@ -34,6 +48,7 @@ export async function siteNames(site: Site): Promise<SiteName[]> {
   return names.map((name) => ({ name, owner: owner.includes(name), common: (hits.get(name) ?? -1) > COMMON_HITS }));
 }
 
+/** The owner's own names (none: back to ours). Every name search starts again with them. */
 export async function changeNames(siteId: string, names: string[]): Promise<void> {
   await setOwnerNames(siteId, names);
   forgetNameSearches(siteId);
@@ -46,11 +61,13 @@ export interface SourceState extends FinderState {
 
 interface MentionsView {
   names: SiteName[];
+  /** newest first, without the ones the owner hid or that only say an everyday word */
   items: Mention[];
   hidden: Mention[];
+  /** said an everyday-word name in lower case: maybe not about you */
   unsure: number;
   sources: SourceState[];
-  google: { status: FinderStatus | 'off' | 'plan'; checked_at: number; refreshing: boolean; error: string };
+  google: { status: FinderStatus | 'off'; checked_at: number; refreshing: boolean; error: string };
 }
 
 const isOwn = (url: string, host: string) => {
@@ -62,7 +79,11 @@ const isOwn = (url: string, host: string) => {
   }
 };
 
-export async function mentionsView(site: Site, opts: { paid: boolean }, now = Date.now()): Promise<MentionsView> {
+/**
+ * What the card shows, and the searches it starts when they are stale. Never waits for the network: searches
+ * report `refreshing` and the screen asks again.
+ */
+export async function mentionsView(site: Site, now = Date.now()): Promise<MentionsView> {
   const names = await siteNames(site);
   const host = siteHost(site.domain);
   const list = names.map((n) => n.name);
@@ -74,7 +95,6 @@ export async function mentionsView(site: Site, opts: { paid: boolean }, now = Da
   const google = googleState(
     site,
     list,
-    opts.paid,
     lookups.find((l) => l.provider === GOOGLE_ID),
     now,
   );
@@ -98,18 +118,13 @@ export async function mentionsView(site: Site, opts: { paid: boolean }, now = Da
   return { names, items, hidden, unsure, sources, google };
 }
 
+// Google, through DataForSEO
+
 const googleRunning = new Set<string>();
 
-function googleState(
-  site: Site,
-  names: string[],
-  paid: boolean,
-  l: Lookup | undefined,
-  now: number,
-): MentionsView['google'] {
+function googleState(site: Site, names: string[], l: Lookup | undefined, now: number): MentionsView['google'] {
   const base = { checked_at: l?.checked_at ?? 0, error: l?.status === 'ok' ? '' : (l?.error ?? '') };
   if (!dataforseoOn()) return { status: 'off', refreshing: false, ...base };
-  if (!paid) return { status: 'plan', refreshing: false, ...base };
   if (!isPublicDomain(site.domain)) return { status: 'private', refreshing: false, ...base };
   const status: FinderStatus = !l ? 'searching' : l.status === 'ok' ? (l.found ? 'found' : 'none') : 'error';
   if (googleRunning.has(site.id)) return { status, refreshing: true, ...base };
@@ -122,6 +137,7 @@ function googleState(
 
 type Opener = (url: string) => Promise<string | null>;
 
+/** A page's readable text, or null when it doesn't open. Short time limit and size cap, public addresses only. */
 const openPage: Opener = async (url) => {
   try {
     const r = await safeFetch(url, {
@@ -137,7 +153,14 @@ const openPage: Opener = async (url) => {
   }
 };
 
-async function googleScan(
+/**
+ * Google's results for each name in quotes. The site's own pages are left out here, not with "-site:" in the
+ * search: DataForSEO charges five times as much for an operator, and the same plain question from any
+ * customer comes from the shared pool. 30 results, since a brand's own pages often fill the first ones. A
+ * result counts only when Google's own text or the page itself says the name; we open at most OPEN_PAGES
+ * pages per name to read the sentence.
+ */
+export async function googleScan(
   site: Site,
   names: string[],
   now = Date.now(),
@@ -151,6 +174,7 @@ async function googleScan(
   for (const name of names) {
     let items: SerpItem[];
     try {
+      // exact: a mention is kept with its own link, never its site's front page.
       items = (
         await googleResults({ keyword: `"${name}"`, location: 2840, language: 'en', depth: 30, exact: true }, site.id)
       ).value;

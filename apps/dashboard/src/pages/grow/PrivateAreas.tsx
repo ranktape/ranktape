@@ -9,6 +9,12 @@ import { Lines } from '../../components/Lines';
 import { IconButton, InfoTip, LiveDot, Spinner } from '../../components/ui';
 import { CopyPrompt, useNow } from './shared';
 
+/**
+ * The parts of the site only its owner opens (an admin area), beside the pages everyone sees: who opened each
+ * one lately, and what a stranger gets there. The full story, with every finding, is in Settings > Private
+ * pages.
+ */
+
 type Door = 'hidden' | 'locked' | 'sign-in' | 'open' | 'unknown';
 interface Area {
   path: string;
@@ -41,6 +47,7 @@ const DOOR: Record<Door, string> = {
   unknown: 'Not tried yet',
 };
 
+/** In it now: opened within this long. */
 const NOW_MS = 2 * 60_000;
 
 function tagAsk(domain: string, path: string): string {
@@ -54,6 +61,7 @@ function findAsk(domain: string): string {
   return `Find the address of ${domain}'s admin or staff area in its code: the pages only the owner opens, like /admin. Change nothing. Tell me the address, so I can add it in RankTape (Grow > Pages > Private areas).`;
 }
 
+/** Its card, for an owner only. */
 export function usePrivateAreas(): ReactNode {
   const { base, isAdmin, isDemo, isShare, site } = useApp();
   const can = isAdmin && !isDemo && !isShare;
@@ -62,6 +70,7 @@ export function usePrivateAreas(): ReactNode {
   const [typed, setTyped] = useState('');
   const [adding, setAdding] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  // Someone just opened one: the list is asked again (the ping itself says nothing about who).
   useLiveEvent<null>(can ? base : null, 'private', () => q.reload());
   if (!can || !q.data) return null;
   const v = q.data;
@@ -82,6 +91,7 @@ export function usePrivateAreas(): ReactNode {
   const door = (a: Area) =>
     `${a.check ? DOOR[a.check.door] : DOOR.unknown}${leaks(a) ? `. ${leaks(a)} ${leaks(a) === 1 ? 'thing gives' : 'things give'} it away` : ''}`;
   const inNow = (a: Area) => a.lastAt !== null && now - a.lastAt < NOW_MS;
+  // With one of them there is nothing to choose: its people are there at once.
   const shown = open ?? (v.areas.length === 1 ? v.areas[0]!.path : null);
 
   return (

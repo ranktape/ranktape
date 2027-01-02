@@ -6,6 +6,12 @@ import { kindSays, metOn, sitesSay, waySays, type Look, type Near, type Plan, ty
 import type { PaneDef } from '../../components/Panes';
 import { CopyPrompt } from './shared';
 
+/**
+ * What to do about a search, under the two pages it comes from: the page to make, drawn the way it would
+ * stand in a browser, easier searches to press, and the pages others wrote where the owner could stand too.
+ */
+
+/** Lines of a page nobody has written yet. */
 function Lines({ n, seed }: { n: number; seed: number }) {
   return (
     <span aria-hidden className="mt-2 block space-y-1.5">
@@ -20,6 +26,7 @@ function Lines({ n, seed }: { n: number; seed: number }) {
   );
 }
 
+/** The page as it would look, with the owner's own facts as the two gaps only they can fill. */
 function Drawn({ p, domain }: { p: Plan; domain: string }) {
   return (
     <div className="lk-page mt-3">
@@ -95,6 +102,7 @@ function Easier({ near, most, onLook }: { near: Near[]; most: number; onLook: ((
   );
 }
 
+/** What stands on other people's pages, and what is left on the owner's: a press opens the page. */
 function Ways({ l, ways, domain, give }: { l: Look; ways: Way[]; domain: string; give: ReactNode }) {
   const lead = ways[0]!.do === 'lead';
   return (
@@ -154,6 +162,7 @@ function Ways({ l, ways, domain, give }: { l: Look; ways: Way[]; domain: string;
   );
 }
 
+/** What to do about it, in up to three parts: the page to make, easier searches, and the pages others wrote. */
 export function lookPlan({
   l,
   domain,
@@ -171,6 +180,7 @@ export function lookPlan({
   const planning = l.plan?.state === 'asking';
   const first = l.google.state === 'here' && l.google.side.place === 1;
   const near = l.near ?? [];
+  // The drawn page says "make" and "better" itself, so the list keeps what stands on other people's pages.
   const drawn = Boolean(plan) && !first;
   const ways = l.ways.filter((w) => !(drawn && (w.do === 'make' || w.do === 'better')));
   const work = l.ways.some((w) => w.do !== 'lead');

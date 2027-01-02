@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { forPage } from './routes';
 
+/** Our script keeps a page the way people read its address. Both must reach the same page. */
 describe('the page an AI means', () => {
   const kept: Record<string, number> = {
     '/café': 7,

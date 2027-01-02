@@ -16,10 +16,12 @@ export interface Goal {
   kind: 'event' | 'page';
   match: string;
   value: number | null;
+  /** who made it: a person's id, or FOUND_BY */
   created_by: string | null;
   created_at: number;
 }
 
+/** A goal nobody made: the tag saw the moment happen (found.ts). */
 export const FOUND_BY = 'found';
 
 export async function listGoals(siteId: string): Promise<Goal[]> {
@@ -97,6 +99,7 @@ export async function deleteGoal(siteId: string, id: string): Promise<void> {
   await db.run('DELETE FROM goals WHERE site_id = ? AND id = ?', siteId, id);
 }
 
+/** SQL condition for a goal (with its own parameter names). */
 export function goalCondition(g: Pick<Goal, 'kind' | 'match'>, p: string, params: Record<string, unknown>): string {
   if (g.kind === 'page') {
     params[p] = globToRegex(g.match);
@@ -106,6 +109,7 @@ export function goalCondition(g: Pick<Goal, 'kind' | 'match'>, p: string, params
   return `(type IN ('event', 'revenue') AND name = {${p}:String})`;
 }
 
+/** Event-name goals with a value: used to give sites without payments a "value" number. */
 export async function valuedEventGoals(siteId: string): Promise<Array<{ name: string; value: number }>> {
   return (await listGoals(siteId))
     .filter((g) => g.kind === 'event' && g.value)
@@ -124,16 +128,26 @@ export interface GoalStat extends GoalHealth {
   total_value: number;
   revenue: number;
   top_channel: string;
+  /** it made itself, from something the tag saw (found.ts) */
   found?: true;
+  /**
+   * when asked to compare: how often it happened in the days these are held against (period.ts); null when
+   * they weren't all counted
+   */
   before?: number | null;
 }
 
+/** Is the goal working? Said on the Goals page, to the owner's AI, and by a goal's alert. */
 interface GoalHealth {
+  /** the last time it happened, within 90 days (ms), or null */
   last_at: number | null;
+  /** it happened every day and stopped in the last day, while visitors kept coming: something on the way broke */
   stopped: { last_week: number } | null;
+  /** never happened in 90 days: the real event or page it was probably meant to be ("sinnup" → "signup") */
   hint: Seen | null;
 }
 
+/** Event names that really happened in the last 90 days, most frequent first. */
 export async function seenEvents(site: Site): Promise<Seen[]> {
   const rows = await query<{ name: string; n: number }>(
     `SELECT name, count() AS n FROM ${EVENTS}
@@ -144,6 +158,7 @@ export async function seenEvents(site: Site): Promise<Seen[]> {
   return rows.map((r) => ({ name: r.name, count: Number(r.n) }));
 }
 
+/** Pages people really opened in the last 90 days, most visited first. */
 export async function seenPages(site: Site): Promise<Seen[]> {
   const rows = await query<{ p: string; n: number }>(
     `SELECT path AS p, count() AS n FROM ${EVENTS}
@@ -154,6 +169,10 @@ export async function seenPages(site: Site): Promise<Seen[]> {
   return rows.map((r) => ({ name: r.p, count: Number(r.n) }));
 }
 
+/**
+ * One look at 90 days for every goal: when it last happened, whether it just stopped, and for one that never
+ * did, what was meant.
+ */
 export async function goalHealth(
   site: Site,
   goals: Array<Pick<Goal, 'id' | 'kind' | 'match'>>,
@@ -184,6 +203,7 @@ export async function goalHealth(
   goals.forEach((g, i) => {
     const last = num(`l${i}`);
     const [today, weekAgo, twoWeeksAgo] = [num(`d${i}`), num(`w${i}`), num(`x${i}`)];
+    // The same day of the week, twice in a row, had it at least three times: an empty day now isn't chance.
     const stopped = last && !today && weekAgo >= 3 && twoWeeksAgo >= 3 && num('v') > 0 ? { last_week: weekAgo } : null;
     const hint = last
       ? null
@@ -197,6 +217,10 @@ export async function goalHealth(
   return out;
 }
 
+/**
+ * What a new or changed goal will see: has it ever happened, and if not, the real name it was probably meant
+ * to be.
+ */
 export async function checkGoal(
   site: Site,
   g: Pick<Goal, 'id' | 'kind' | 'match'>,
@@ -227,6 +251,9 @@ export async function goalStats(
   );
   const visitors = tot?.visitors ?? 0;
   if (!goals.length) return { visitors, goals: [] };
+  // People follow the one rule (counted.ts): someone who did a goal counts when they opened a page in these
+  // dates, as at the top of the dashboard. A signup from a tab left open since yesterday is still a
+  // completion.
   const seen = `SELECT visitor_id FROM ${EVENTS} WHERE ${where} AND ${OPENED_PAGE}`;
   const parts = goals.map((g, i) => {
     const cond = goalCondition(g, `g${i}`, params);
@@ -267,6 +294,10 @@ export async function goalStats(
   };
 }
 
+/**
+ * How often each goal happened in the days a period is held against. null: nobody was counting for all of
+ * them.
+ */
 async function doneBefore(site: Site, p: Period, f: Filters, goals: Goal[]): Promise<Map<string, number> | null> {
   if (!countedBefore(await firstVisitAt(site), p)) return null;
   const { where, params } = await scope(site, p.prevFrom, p.prevTo, f);
@@ -282,8 +313,10 @@ async function doneBefore(site: Site, p: Period, f: Filters, goals: Goal[]): Pro
   return new Map(rows.map((r) => [r.id, r.n]));
 }
 
+/** Pages that look like the end of something (thank you, success, welcome…): where people land after doing it. */
 const FINISH = '(?i)(thank|success|welcome|confirm|complete|done|receipt|order-?received|signed-?up|verified|onboard)';
 
+/** Events and finish-line pages seen recently that aren't goals yet: one tap makes one a goal. */
 export async function suggestGoals(
   site: Site,
 ): Promise<Array<{ name: string; count: number; kind: 'event' | 'page' }>> {

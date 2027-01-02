@@ -3,6 +3,11 @@ import { send, toast, type Me } from './api';
 import { DEMO_EMAIL } from './context';
 import { usePhone } from './media';
 
+/**
+ * Simple and Pro. Pro is every screen and card RankTape has, and what a computer starts on. Simple is the few
+ * numbers that matter, and what a phone starts on. The choice belongs to the person, once for their computers
+ * and once for their phones; the demo is one account for everybody, so there it stays in the browser.
+ */
 const KEY = { pc: 'rt-pro', phone: 'rt-pro-phone' } as const;
 type Device = keyof typeof KEY;
 const START: Record<Device, boolean> = { pc: true, phone: false };
@@ -14,6 +19,10 @@ const kept = (on: Device): boolean => {
     return START[on];
   }
 };
+/**
+ * Which of the two this person looks at on this device, and the way to change it: at once on the screen, then
+ * in their account.
+ */
 export function usePro(me: Me | null, reloadMe: () => void): [pro: boolean, setPro: (on: boolean) => void] {
   const device: Device = usePhone() ? 'phone' : 'pc';
   const [pressed, setPressed] = useState<Partial<Record<Device, boolean>>>({});

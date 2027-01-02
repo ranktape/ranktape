@@ -6,6 +6,12 @@ import { homeDir } from './project';
 import { forShell, note } from './ui';
 import { orElse, tell } from '@ranktape/engine';
 
+/**
+ * PDFs need 18 packages (26 MB). They used to come with every download, which made the first run of each new
+ * CLI take 16 seconds, even for `setup`, which makes no PDF. Now they're fetched once, the first time a PDF
+ * is really made.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function pdfMaker(): Promise<any> {
   const local = await import('pdfkit').catch(orElse(null, '[pdf] the PDF maker next to this CLI', 'this computer'));
   if (local) return local.default;
@@ -18,6 +24,7 @@ export async function pdfMaker(): Promise<any> {
   try {
     return load();
   } catch (e) {
+    // Not fetched yet: it is fetched below.
     tell('[pdf] the PDF maker fetched before', dir, e);
   }
   note('  Getting the PDF maker. First time only, about 15 seconds…');

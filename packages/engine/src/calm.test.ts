@@ -15,6 +15,7 @@ describe('a page that would hold up every reader', () => {
   test('is read in good time however it is broken, at the biggest size we open', () => {
     const slow: string[] = [];
     for (const [how, page] of Object.entries(brokenPages(1_000_000))) {
+      // A hundred thousand letters of the worst of these took 3.6 seconds; ten times that, minutes.
       const ms = took(() => parsePage(page, AT, base));
       if (ms > 2500) slow.push(`${how}: ${Math.round(ms)} ms`);
     }
@@ -66,6 +67,8 @@ describe('a page like any other is handed on exactly as it came', () => {
 });
 
 test('a long honest page is read at once, with every link where it stands', () => {
+  // An RFC, a long article: each link once had everything before it read again (4.9 seconds for one, 56 for
+  // another).
   const page = `<html><head><title>Long</title></head><body><nav><a href="/home">Home</a></nav><h1>Long</h1>${'<p>Words and <a href="/a">a link</a> and more <b>Words</b> after it, for a good while longer than that.</p>'.repeat(15_000)}<footer><a href="/end">End</a></footer></body></html>`;
   let f = parsePage('<p>x</p>', AT, base);
   expect(took(() => (f = parsePage(page, AT, base)))).toBeLessThan(2500);

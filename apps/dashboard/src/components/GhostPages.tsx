@@ -11,6 +11,10 @@ import { BrandIcon, hasBrand } from './logos';
 import { AskAiButton } from './setup';
 import { InfoTip, Short, Status } from './ui';
 
+/**
+ * Pages AI thinks you have. The dashed address isn't there; the line runs to the page it was meant to be. A
+ * dash with nothing at the end is a page people expect and don't find.
+ */
 export function GhostPages() {
   const { base, route, site, canEdit } = useApp();
   const q = useData<Ghosts>(`${base}/ai/ghosts?${statsQuery(route)}`, 300_000);

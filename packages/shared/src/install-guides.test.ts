@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { builderAsk, GUIDES, guideFor, stepsText, tagFor } from './install-guides';
 
-const TAG = '<script defer src="https://omh.example.com/js/omh.js" data-site="clipfen.com"></script>';
+const TAG = '<script defer src="https://rt.example.com/js/rt.js" data-site="clipfen.com"></script>';
 
 describe('where the tag goes, platform by platform', () => {
   test('each platform has steps, and each ends with the change live', () => {
@@ -10,6 +10,7 @@ describe('where the tag goes, platform by platform', () => {
       expect(steps.length).toBeGreaterThanOrEqual(2);
       for (const s of steps) expect(s.text.length).toBeGreaterThan(3);
     }
+    // The AI builders only show a change on the live site after publishing: the last step says so.
     for (const id of ['lovable', 'bolt', 'replit'] as const)
       expect(guideFor(id).steps('x.com').at(-1)!.text).toMatch(/Publish|Update/);
   });
@@ -29,7 +30,7 @@ describe('where the tag goes, platform by platform', () => {
 
   test('Next.js gets its own Script form; everyone else the tag as it is', () => {
     expect(tagFor('nextjs', TAG)).toContain(
-      '<Script src="https://omh.example.com/js/omh.js" data-site="clipfen.com" strategy="afterInteractive" />',
+      '<Script src="https://rt.example.com/js/rt.js" data-site="clipfen.com" strategy="afterInteractive" />',
     );
     expect(tagFor('webflow', TAG)).toBe(TAG);
     expect(tagFor('html', TAG, true)).toContain('data-attribution="true"');

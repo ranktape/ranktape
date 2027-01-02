@@ -13,6 +13,10 @@ import {
 import { placeNote } from '../../server/src/grow/first';
 import { firstSay } from './firstSay';
 
+/**
+ * Every sentence the engine can print, made by the engine itself: a new or changed one is found here, not by
+ * a customer.
+ */
 const page = (over: object = {}) => ({
   h1: ['Invoices that get paid'],
   title: 'Acme',

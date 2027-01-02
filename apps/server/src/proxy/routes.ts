@@ -6,6 +6,7 @@ import { limits } from '../lib/ratelimit';
 import { addTools, toolArgs } from '../mcp/server';
 import { checkDomain, proxyForSite, proxyView, removeDomain, setDomain } from './proxy';
 
+/** Setting up a site's own tracking domain. Team settings: never part of shared dashboards. */
 export const proxyRoutes = new Hono<AppEnv>();
 
 async function access(c: Ctx, min: 'viewer' | 'admin') {

@@ -1,5 +1,6 @@
 import type { Me, Site } from '../api';
 
+/** The screens inside Settings. The row at the top on big screens and the one menu on phones both read this. */
 export type SettingsTab =
   | 'site'
   | 'install'
@@ -13,9 +14,12 @@ export type SettingsTab =
   | 'notice'
   | 'widget'
   | 'team'
-  | 'billing'
   | 'account';
 
+/**
+ * What people open often is always in sight. The rest is in two bunches named for what an owner wants to do,
+ * so the row is eight words, not fourteen: each unfolds in place, the way Grow's bunches do.
+ */
 export const SETTINGS_BUNCHES: Array<{ title?: string; icon?: string; tabs: Array<[SettingsTab, string, string]> }> = [
   {
     tabs: [
@@ -52,7 +56,6 @@ export function settingsTabs(
   me: Me | null | undefined,
   site: Pick<Site, 'team_id'>,
 ): Array<[SettingsTab, string, string]> {
-  return SETTINGS_BUNCHES.flatMap((b) => b.tabs).filter(
-    ([t]) => (t !== 'account' || me?.user) && (t !== 'billing' || site.team_id),
-  );
+  // The server's own switches are in .env, not here.
+  return SETTINGS_BUNCHES.flatMap((b) => b.tabs).filter(([t]) => t !== 'account' || me?.user);
 }

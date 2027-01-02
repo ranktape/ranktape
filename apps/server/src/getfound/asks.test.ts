@@ -40,10 +40,12 @@ test('home first, then what people open, then the newest; ten a day, and none tw
   const first = paths(worthAsking(pages, {}, NOW));
   expect(first).toHaveLength(A_DAY);
   expect(first.slice(0, 3)).toEqual(['/', '/p29', '/p28']);
+  // Three asked for an hour ago: seven are left today, and not those three.
   const asked = { '/': NOW - 3_600_000, '/p29': NOW - 3_600_000, '/p28': NOW - 3_600_000 };
   const rest = paths(worthAsking(pages, asked, NOW));
   expect(rest).toHaveLength(A_DAY - 3);
   expect(rest).not.toContain('/');
+  // Tomorrow there are ten again, still without them; two weeks on they may come back.
   expect(worthAsking(pages, asked, NOW + DAY)).toHaveLength(A_DAY);
   expect(paths(worthAsking(pages, asked, NOW + DAY))).not.toContain('/');
   expect(paths(worthAsking(pages, asked, NOW + 15 * DAY))[0]).toBe('/');
@@ -80,6 +82,7 @@ test('each one opens Google on that very page, and a press is remembered', async
   expect(v.now[0]!.href).toBe(
     `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(`sc-domain:${site.domain}`)}&id=${encodeURIComponent(`https://${site.domain}${v.now[0]!.path}`)}`,
   );
+  // Two presses at the same moment are both kept.
   await Promise.all([noteAsked(site, '/a b', NOW), noteAsked(site, '/c', NOW)]);
   const after = await askView(site, pages, `sc-domain:${site.domain}`, `https://${site.domain}`, NOW);
   expect(after.now).toEqual([]);

@@ -7,6 +7,12 @@ import type { PageSearches } from '../gsc/gsc';
 import { pathOn, wordsMissing, writingCheck, writingReads, type WritingCheck } from './writing';
 import { stopwatch } from '../../../../packages/engine/src/broken.testing';
 
+/**
+ * check_writing: the open-source draft check, plus the searches that already bring the page clicks. The
+ * Search Console reader is a stand-in (tests never reach a real ClickHouse; mcp-check runs the real one on
+ * the demo site), so each test also sees exactly which page and period were asked for.
+ */
+
 const real = writingReads.searches;
 afterEach(() => {
   writingReads.searches = real;

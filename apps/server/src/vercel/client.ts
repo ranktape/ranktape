@@ -2,16 +2,25 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { config } from '../config';
 import { integrationSecret, type Integration } from '../revenue/integrations';
 
+/**
+ * Talking to Vercel as one installation of our integration: the install's code swapped for the installation's
+ * id, and an hour's token bought with it whenever a call needs one (Vercel's "short-lived access tokens").
+ * The token stays in this server's memory only.
+ */
+
 export const vercelOn = (): boolean =>
   Boolean(config.vercel.clientId && config.vercel.clientSecret && config.vercel.slug);
 export const VERCEL_REDIRECT = (): string => `${config.appUrl}/api/auth/vercel/callback`;
 export const VERCEL_WEBHOOK = (): string => `${config.appUrl}/api/vercel/webhook`;
 
+/** Vercel's own install page for our integration; it sends the owner back with the state we gave it. */
 export const installUrl = (state: string): string =>
   `${config.vercel.site}/integrations/${encodeURIComponent(config.vercel.slug)}/new?state=${encodeURIComponent(state)}`;
 
+/** How this module reaches Vercel (tests put a stand-in here). */
 export const vercelNet = { fetch: (input: string, init?: RequestInit): Promise<Response> => fetch(input, init) };
 
+/** The installation is gone on Vercel's side (uninstalled, or the team removed it). */
 export class VercelGone extends Error {}
 
 export interface VercelLink {
@@ -20,6 +29,7 @@ export interface VercelLink {
   userId: string;
 }
 
+/** Who owns the installation: the team, or the person for a personal account. Webhooks name the same. */
 export const ownerOf = (l: Pick<VercelLink, 'teamId' | 'userId'>): string => l.teamId ?? l.userId;
 
 const form = (o: Record<string, string>) => new URLSearchParams(o).toString();
@@ -29,6 +39,10 @@ async function errorCode(res: Response): Promise<string> {
   return typeof j.error === 'string' ? j.error : '';
 }
 
+/**
+ * The install's `code`, swapped once for the installation's id. The token in the same answer is not used or
+ * kept.
+ */
 export async function exchangeCode(code: string): Promise<VercelLink> {
   const res = await vercelNet.fetch(`${config.vercel.api}/v2/oauth/access_token`, {
     method: 'POST',
@@ -56,6 +70,7 @@ export async function exchangeCode(code: string): Promise<VercelLink> {
 const tokens = new Map<string, { token: string; exp: number }>();
 const asking = new Map<string, Promise<string>>();
 
+/** For tests, and for an installation that's gone. */
 export const forgetToken = (installation: string): void => void tokens.delete(installation);
 
 async function newToken(installation: string, now: number): Promise<string> {
@@ -78,6 +93,10 @@ async function newToken(installation: string, now: number): Promise<string> {
   return j.access_token;
 }
 
+/**
+ * An hour's token for one installation: kept in memory and used until a few minutes before it ends, one ask
+ * at a time.
+ */
 async function tokenFor(installation: string, now = Date.now()): Promise<string> {
   const hit = tokens.get(installation);
   if (hit && hit.exp - now > 5 * 60_000) return hit.token;
@@ -89,6 +108,7 @@ async function tokenFor(installation: string, now = Date.now()): Promise<string>
   return p;
 }
 
+/** One call to Vercel's API as an installation, on its team when it has one. */
 export async function ask<T>(
   link: VercelLink,
   path: string,
@@ -110,6 +130,7 @@ export async function ask<T>(
   return { status: res.status, body: (await res.json().catch(() => ({}))) as T };
 }
 
+/** The installation's id, from the encrypted row. */
 export async function linkOf(i: Integration): Promise<VercelLink | null> {
   const raw = await integrationSecret(i.id);
   if (!raw) return null;
@@ -127,6 +148,10 @@ export async function linkOf(i: Integration): Promise<VercelLink | null> {
   }
 }
 
+/**
+ * Vercel signs each delivery: HMAC-SHA1 of the raw body with our client secret, in hex, in
+ * x-vercel-signature.
+ */
 export function signatureOk(raw: string, header: string | undefined | null, secret: string): boolean {
   if (!secret || !header) return false;
   const want = Buffer.from(createHmac('sha1', secret).update(raw, 'utf8').digest('hex'));

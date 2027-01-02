@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
+// The router reads the address bar and history at load: a small stand-in browser, set up before it is
+// imported.
 const pushed: string[] = [];
 const replaced: string[] = [];
 let search = '?site=a.com';
@@ -31,12 +33,16 @@ const listeners: Record<string, () => void> = {};
 let r: typeof import('./router');
 beforeAll(async () => {
   r = await import('./router');
+  // Another test file may have loaded it before there was an address to read: the same start, whichever came
+  // first.
   r.navigate({ site: 'a.com', view: 'overview' });
 });
+// Other test files share this process: the stand-in browser goes when these are done.
 afterAll(() => {
   delete (globalThis as { window?: unknown }).window;
 });
 
+/** A screen's code that arrives when we say so. */
 function later() {
   let done!: () => void;
   let fail!: (e: Error) => void;
@@ -59,6 +65,7 @@ describe('moving to a screen whose code is still on its way', () => {
     ai.done();
     await tick();
     expect(r.getRoute().view).toBe('ai');
+    // The dashboard's week goes along, so both screens say the same numbers.
     expect(pushed).toEqual(['/?site=a.com&view=ai&period=7d']);
   });
 
@@ -75,6 +82,7 @@ describe('moving to a screen whose code is still on its way', () => {
     money.done();
     await tick();
     expect(r.getRoute().view).toBe('overview');
+    // the first two never became history entries; the third is a view change from 'ai', so it is one
     expect(pushed).toEqual(['/?site=a.com']);
   });
 
@@ -108,6 +116,10 @@ describe('moving to a screen whose code is still on its way', () => {
 });
 
 describe('coming back to the front door', () => {
+  // Somebody paid, or confirmed their email, and lands on "/?billing=done" before their websites are known.
+  // What the payment company left in the address is taken out, and nothing is left to say: the address is
+  // "/". It was "//", which a browser takes for another website, and the app fell over at the very moment
+  // somebody had paid.
   test('with nothing left in the address it is the page alone, never "//"', () => {
     r.navigate(
       { site: undefined, view: 'overview', period: '7d', filters: {}, params: { billing: 'done' } },

@@ -1,10 +1,27 @@
+/**
+ * What we can see: every column RankTape keeps about a website's visitors, and who can read it. The public
+ * page /what-we-can-see is drawn from this list, and seen.test.ts compares it with the tables themselves
+ * (db/clickhouse.ts and db/schema.ts): a column added to a visitor table, or a new table that holds visitors,
+ * fails the test until it is listed here with plain words. So the page can't fall behind the code.
+ *
+ * Every sentence says what the code does today, with the file that does it beside it.
+ */
+
+/**
+ * locked: only the site's owner can open it; we keep a box we can't open. counted: we read it to draw the
+ * owner's charts. No names, no IP addresses. sent: what the owner's own site or payment provider sends us
+ * about their people. We can read it.
+ */
 export type Who = 'locked' | 'counted' | 'sent';
 
 export interface Kept {
   id: string;
   who: Who;
+  /** what it is, in a few words */
   what: string;
+  /** how it is made safe, or what it really holds */
   how: string;
+  /** days before it is dropped by itself; left out when it stays until the owner deletes it */
   days?: number;
   clickhouse?: Record<string, string[]>;
   postgres?: Record<string, string[]>;
@@ -15,6 +32,7 @@ export const KEPT: Kept[] = [
     id: 'recordings',
     who: 'locked',
     what: 'Recordings of visits',
+    // packages/tracker/src/rec.ts, packages/shared/src/seal.ts, rec/rec.ts
     how: "Locked in the visitor's browser with the owner's key before it is sent. We keep the locked box and have no key that opens it.",
     days: 30,
     clickhouse: { recordings: ['box'] },
@@ -39,6 +57,7 @@ export const KEPT: Kept[] = [
     },
   },
   {
+    // ingest/loss.ts, the loss meter
     id: 'hit-number',
     who: 'counted',
     what: 'Which hits arrived',
@@ -47,6 +66,7 @@ export const KEPT: Kept[] = [
     clickhouse: { hit_numbers: ['site_id', 'ts', 'load_id', 'n'] },
   },
   {
+    // ingest/arrivals.ts, the flight recorder
     id: 'arrival',
     who: 'counted',
     what: 'How each visit arrived',
@@ -75,6 +95,7 @@ export const KEPT: Kept[] = [
     },
   },
   {
+    // robots/keepout.ts
     id: 'aside',
     who: 'counted',
     what: 'Visits that were one robot',
@@ -102,17 +123,10 @@ export const KEPT: Kept[] = [
     },
   },
   {
-    id: 'waiting',
-    who: 'counted',
-    what: 'Visits past the free plan',
-    how: 'The free plan counts 3,000 visitors a month. Visits after that wait, out of the numbers, as they came. A bigger plan lets them in; without one they are deleted after 30 days.',
-    days: 30,
-    clickhouse: { waiting: ['site_id', 'ts', 'came', 'visitor_id', 'session_id', 'type', 'was'] },
-  },
-  {
     id: 'visitor',
     who: 'counted',
     what: 'A random visitor number',
+    // ingest/collect.ts hashVisitor and cookielessVisitor, db/app.ts dailySalt, links/redirect.ts
     how: "Made from the IP address and browser with a key that changes every day and is deleted after two, so today's number can't be tied to yesterday's. The address isn't kept. With attribution mode on, a random number kept in the visitor's browser instead (never for browsers that send Global Privacy Control).",
     clickhouse: {
       events: ['visitor_id', 'session_id', 'pageview_id'],
@@ -156,6 +170,7 @@ export const KEPT: Kept[] = [
     id: 'place',
     who: 'counted',
     what: 'Rough place',
+    // lib/http.ts readGeo
     how: "Country, region and city, guessed from the IP address with a list we keep on our own server (by DB-IP), with that city's own map point. Never the address.",
     clickhouse: {
       events: ['country', 'region', 'city', 'lat', 'lon'],
@@ -230,6 +245,7 @@ export const KEPT: Kept[] = [
     id: 'private',
     who: 'counted',
     what: 'Who opens your private pages',
+    // private/private.ts whoOf, KEEP_MS
     how: "Place and device only, under a number made from the IP address and device with our own secret key, so the same person is recognised. The address isn't kept.",
     days: 180,
     postgres: {
@@ -257,6 +273,7 @@ export const KEPT: Kept[] = [
     id: 'events',
     who: 'sent',
     what: 'Event details your site sends',
+    // ingest/collect.ts: 30 details, 300 letters each
     how: 'Up to 30 details per event and its amount, as your site sends them.',
     clickhouse: { events: ['props', 'revenue', 'currency'] },
   },
@@ -288,12 +305,14 @@ export const KEPT: Kept[] = [
     id: 'accounts',
     who: 'sent',
     what: 'How many new accounts you got each day',
+    // connect/supabase.ts NEW_ACCOUNTS
     how: 'Only if you connect Supabase: a number for each day, counted inside your own database. No name, email or id leaves it.',
   },
   {
     id: 'payments',
     who: 'sent',
     what: 'Payments you connect',
+    // revenue/attribution.ts customerKey, emailHash
     how: "Amount, currency, product, the provider's customer number and the visit that brought it. A buyer's email is only ever kept hashed.",
     postgres: {
       payments: [
@@ -335,6 +354,7 @@ export const KEPT: Kept[] = [
   },
 ];
 
+/** What we never keep about a visitor. seen.test.ts checks no visitor table has a column for the first two. */
 export const NEVER = [
   'IP addresses',
   'the full browser string',
@@ -343,6 +363,10 @@ export const NEVER = [
   'names, unless your site sends them',
 ];
 
+/**
+ * Tables that hold no single visitor, and why. A table in neither list fails seen.test.ts, so a new one is
+ * decided on the day it is made.
+ */
 export const NOT_VISITORS: Record<string, string> = {
   bot_hits: 'search robots and AI crawlers reading pages, by name',
   gsc: "Google's own daily totals per search and page",

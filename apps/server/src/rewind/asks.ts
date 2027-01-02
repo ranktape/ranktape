@@ -2,9 +2,21 @@ import { NOT_ADVISED } from '../../../../packages/shared/src/rewind';
 import type { Front } from './front';
 import { against, KINDS, kindOf, type Kind } from './kinds';
 
+/**
+ * A visitor who has never heard of you comes with questions: what does it cost, is it for somebody like me,
+ * who makes this. A first page answers one when it says so ("$9 a month"), has a part for it ("Pricing"), or
+ * leads to a page for it. The same rules read today's websites and the old copies of the web, so one can be
+ * laid beside many (packages/shared/src/launches.ts). Changed one? READER in front.ts says what else has to
+ * happen.
+ */
 export const ASKED = (Object.keys(KINDS) as Kind[]).filter((k) => !NOT_ADVISED.has(k) || k === 'about');
 
 const IT = "(it|this|[\\p{L}\\p{N}][\\p{L}\\p{N}' .-]{0,28})";
+/**
+ * Headings that can hardly mean anything else, whole: "Simple, transparent pricing" is a price list, "Pricing
+ * as code" is something they sell. Most small sites are one long page, and this is all that names its parts.
+ * The questions are the ones people put in their list of questions.
+ */
 const HEADED: Array<[Kind, RegExp[]]> = [
   [
     'prices',
@@ -111,8 +123,13 @@ const HEADED: Array<[Kind, RegExp[]]> = [
     ],
   ],
 ];
+/** The longest of those has fewer words than this. */
 const A_HEADING = 14;
 
+/**
+ * What a link or a button is called when all it does is lead to one of them. As a heading most of these say
+ * too little.
+ */
 const NAMED: Array<[Kind, RegExp]> = [
   [
     'prices',
@@ -167,32 +184,47 @@ const tidy = (s: string): string =>
     .replace(/^[^\p{L}\p{N}]+/u, '')
     .replace(/\s+/g, ' ');
 
+/** What a part of a page is for, told from its heading. */
 export function headed(heading: string, site = ''): Kind | null {
   const said = tidy(heading);
+  // "Hi there! I’m Tom. I am a developer from the UK and I love …": the first words say it.
   if (/^(hi|hey|hello)\b.{0,16}\b(i'm|i am|my name is) /.test(said) || aboutIt(said, site)) return 'about';
   if (!said || said.split(' ').length >= A_HEADING) return null;
   if (/ (vs|versus)\.? /.test(said) && against(said.replace(/[^\p{L}\p{N}]+/gu, '-'), site)) return 'compare';
+  // "Simple pricing. No sales calls.": the first sentence names the part, the rest sells it.
   const first = tidy(said.split(/[.!] /)[0]!);
   return HEADED.find(([, list]) => list.some((re) => re.test(said) || re.test(first)))?.[0] ?? null;
 }
 
+/**
+ * Where a link or a button leads, told from its words alone: a menu may be buttons, and an address can say
+ * nothing.
+ */
 export function named(words: string, site = '', to = ''): Kind | null {
   const said = tidy(words);
   if (aboutIt(said, site)) return 'about';
   const kind = said && said.length <= 40 ? (NAMED.find(([, re]) => re.test(said))?.[0] ?? null) : null;
+  // "GitHub" may lead to the code of this, or to everything its maker ever did.
   return kind === 'api' && said.includes('github') && !REPOSITORY.test(to) ? null : kind;
 }
+/** "About Acme" on acme.com. "About the game" is about the game. */
 const aboutIt = (said: string, site: string): boolean =>
   said.startsWith('about ') && said.length < 40 && alike(said.slice(6), site);
 const REPOSITORY = /^(?:https?:)?\/\/(?:www\.)?(?:github|gitlab)\.com\/([\w.-]+)\/([\w.-]+)/i;
 
+/** A button that sells. With a price anywhere on the page, that is what it costs. */
 export const sells = (words: string): boolean =>
   /^(buy|order|pre-?order|purchase|add to (cart|basket|bag))\b/.test(tidy(words));
+/** The first price in a text. "$0.00" is an empty basket. */
 export function priceIn(text: string): string | null {
   for (const [price] of text.matchAll(PRICE)) if (/[1-9]/.test(price)) return price;
   return null;
 }
 
+/**
+ * Money a person would pay for something: "$45,000 a year" is somebody's salary. Where a coin is worth
+ * little, prices are longer.
+ */
 const MONEY =
   '(?:(?:[$€£]|USD |EUR |GBP )\\s?\\d{1,4}(?:[.,]\\d{1,2})?|(?:[₹¥₩₺]|INR |Rs\\.? ?)\\s?\\d{1,3}(?:[,.]?\\d{3})?)(?![\\d.,]{0,9}\\d)';
 const FOR_EACH =
@@ -200,6 +232,7 @@ const FOR_EACH =
 const PRICE = new RegExp(MONEY, 'giu');
 const CROWD =
   '(?:\\d[\\d,.]{0,9}(?:\\s?[km](?!\\p{L}))?\\+?(?: \\p{L}{3,14})?|thousands|hundreds|millions|teams?|people|companies|developers|designers|founders|makers|creators|engineers|professionals|startups|brands|businesses|students|teachers|freelancers|marketers|agencies|folks|leading|top|the (?:best|world))';
+/** Said in the middle of a text, where no heading names it. */
 const SAID: Array<[Kind, RegExp]> = [
   [
     'prices',
@@ -220,7 +253,9 @@ const SAID: Array<[Kind, RegExp]> = [
     ),
   ],
 ];
+/** The longest of those, so none is cut in two where one piece of text ends and the next begins. */
 export const A_SAYING = 90;
+/** What a piece of text says outright: each kind with the words that say it. */
 export function said(text: string, yet: (kind: Kind) => boolean): Array<[Kind, string]> {
   const out: Array<[Kind, string]> = [];
   for (const [kind, re] of SAID) {
@@ -231,6 +266,10 @@ export function said(text: string, yet: (kind: Kind) => boolean): Array<[Kind, s
   return out;
 }
 
+/**
+ * "Made with love by", with a link right after it: that is who makes it. "Website made by" is who made the
+ * website.
+ */
 const BY =
   /(?:^|[^\p{L}])(?:made|built|created|crafted|developed|coded|founded|run|brought to you|an? (?:[\w-]+ )?(?:product|project|tool|app|creation|experiment))\b(?: in [\p{L} ,]{2,24})?(?: with\b[^.]{1,30}?)?\s+(?:by|of)\s*$/iu;
 const OF_THE_SITE =
@@ -248,6 +287,7 @@ export function madeBy(before: string): boolean {
   );
 }
 
+/** Doors a small site leaves to others: its Discord, its public roadmap, a help centre somebody else runs. */
 const ELSEWHERE: Array<[Kind, RegExp]> = [
   [
     'community',
@@ -267,14 +307,20 @@ const ELSEWHERE: Array<[Kind, RegExp]> = [
   ],
   ['new', /^([\w-]+\.(headwayapp\.co|announcekit\.app|beamer\.com)|headwayapp\.co)\//],
 ];
+/**
+ * What a link to somebody else's address leads to, when it is one of those, or when its code lies there under
+ * its name.
+ */
 export function elsewhere(to: URL, site: string): Kind | null {
   if (!/^https?:$/.test(to.protocol)) return null;
   const at = `${to.hostname.toLowerCase()}${to.pathname}`;
+  // A program that writes back is nobody's meeting place.
   if (/^t\.me\/\w*bot$/i.test(at)) return null;
   const code = REPOSITORY.exec(to.href);
   if (code) return code.slice(1).some((name) => alike(name, site)) ? 'api' : null;
   return ELSEWHERE.find(([, re]) => re.test(at))?.[0] ?? null;
 }
+/** "koko-analytics" is kokoanalytics.com's. A short name has to be the very same. */
 function alike(name: string, site: string): boolean {
   const [a, b] = [name, site.split('.')[0]!].map((x) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')) as [
     string,
@@ -283,8 +329,13 @@ function alike(name: string, site: string): boolean {
   return a === b || (Math.min(a.length, b.length) >= 5 && (a.includes(b) || b.includes(a)));
 }
 
+/**
+ * The questions a first page answers, in the order of KINDS, each with what answers it: “$9 a month”, or
+ * "/pricing".
+ */
 export function proofOf(front: Pick<Front, 'links' | 'says'>, site: string): Map<Kind, string> {
   const by = new Map<Kind, string>();
+  // An address stands as it is, words stand in quotes.
   for (const [k, words] of front.says)
     if (!by.has(k)) by.set(k, /^#|^[\w.-]+\.[a-z]{2,}\//i.test(words) ? words : `“${words}”`);
   for (const p of front.links) {

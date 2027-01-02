@@ -16,6 +16,7 @@ const MOST_AT_ONCE = 3;
 let looking = 0;
 const inFlight = new Map<string, Promise<Found>>();
 
+/** How the screen reads the choice: never set means everything is counted, as before this screen existed. */
 const choiceOf = (w: { areas: unknown[]; roles: unknown[]; at: number } | undefined) => w ?? null;
 
 areaRoutes.get('/:site/areas', async (c) => {
@@ -29,6 +30,10 @@ areaRoutes.get('/:site/areas', async (c) => {
 
 const BUSY = 'We are looking at other websites right now. Try again in a minute.';
 
+/**
+ * Look at the website: the last look if it is under a minute old (10 seconds when asked again), one look at a
+ * time per site, and three sites at once.
+ */
 async function lookAt(site: Site, again: boolean): Promise<Found | 'busy'> {
   const last = await kvGet<Found>(foundKey(site.id));
   if (last && Date.now() - last.at < AGAIN_MS && !again) return last;
@@ -70,6 +75,8 @@ areaRoutes.put('/:site/areas', async (c) => {
   return c.json({ choice: next.settings.watch });
 });
 
+// for the owner's AI
+
 const OFF_MEANS =
   "Off: page views, time and clicks there aren't kept, and nothing there is recorded. Sign-ups and sales made there still count.";
 
@@ -87,6 +94,8 @@ addTools(({ tool, access }) => {
       const { site } = await access(a.site);
       let found = await kvGet<Found>(foundKey(site.id));
       if (a.look_again || !found) {
+        // Looking opens the website's pages, so it is for people who may change the settings, as on the
+        // screen.
         const { site: own } = await access(a.site, 'admin').catch(() => {
           throw new ToolError(
             found

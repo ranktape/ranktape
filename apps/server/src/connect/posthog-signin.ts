@@ -5,6 +5,12 @@ import { integrationFor, saveIntegration, setIntegrationStatus, type Integration
 import { MOST_EVENTS, POSTHOG_APP, eventNames, makeDestination, posthog, posthogHost, type Region } from './posthog';
 import { accessFor, hostOf, sealGrant, signinNet, type Grant } from './signin';
 
+/**
+ * PostHog in one press: sign in there, and we find the project that is this website by the addresses it
+ * lists, and the names of the events it knows. The owner taps the ones worth knowing (a sign-up, a payment),
+ * and our signed webhook is made for exactly those (posthog.ts). No project number, no key, no names to type.
+ */
+
 const say = (siteId: string) => publish(siteId, 'grow', { type: 'connect', id: 'posthog' });
 
 interface Whoami {
@@ -13,6 +19,7 @@ interface Whoami {
   current_team_id?: unknown;
 }
 
+/** Which of PostHog's two clouds the owner is on, and the projects they allowed (empty: all of theirs). */
 async function whereIs(access: string): Promise<{ region: Region; only: string[]; now: string | null }> {
   for (const region of ['us', 'eu'] as const) {
     const res = await signinNet.fetch(`${posthogHost(region)}/oauth/introspect/`, {
@@ -42,6 +49,7 @@ interface Project {
 const LOOK_AT = 20;
 
 async function projectsOf(region: Region, access: string, only: string[], now: string | null): Promise<Project[]> {
+  // A sign-in limited to some projects may not list them all, and doesn't need to: it says which.
   const ids = only.length
     ? only
     : (
@@ -75,6 +83,10 @@ async function projectsOf(region: Region, access: string, only: string[], now: s
   );
 }
 
+/**
+ * The project whose own addresses include this site (or a wildcard over it). One clear match, or the owner
+ * picks.
+ */
 export function matchProject(domain: string, projects: Project[]): Project | null {
   const want = hostOf(domain);
   const fits = projects.filter((p) =>
@@ -89,15 +101,18 @@ export function matchProject(domain: string, projects: Project[]): Project | nul
   return projects.length === 1 ? projects[0]! : null;
 }
 
+/** Words that say somebody did something worth money or a name: shown first, already ticked. */
 const WORTH =
   /sign[ _-]?up|signed[ _-]?up|register|account[ _-]?created|created[ _-]?account|subscri|purchase|paid|payment|checkout|order|trial|upgrade|book(ed|ing)|lead|contact/i;
 
 export interface Offer {
   id: string;
   name: string;
+  /** ticked before the owner looks */
   on: boolean;
 }
 
+/** The site's own events, the newest used first, without the ones PostHog makes by itself (they start with $). */
 export function offersFrom(names: string[]): Offer[] {
   const own = [...new Set(names)].filter((n) => n && !n.startsWith('$') && n.length <= 100);
   const worth = own.filter((n) => WORTH.test(n));
@@ -116,8 +131,11 @@ async function offersOf(region: Region, access: string, project: string): Promis
   return offersFrom((r.results ?? []).map((e) => String(e.name ?? '')));
 }
 
+/** Back from PostHog's page with a sign-in: keep it sealed, find the project, and offer its events. */
 export async function savePosthogSignIn(site: Site, grant: Grant, by: string): Promise<void> {
   const before = await integrationFor(site.id, 'posthog');
+  // Already sending: the owner only signed in again. The new sign-in replaces the old one and nothing else
+  // changes.
   if (before?.config.destination) {
     if (before.config.via === 'signin') await saveIntegration(site.id, 'posthog', { hidden: sealGrant(grant) });
     await setIntegrationStatus(before.id, 'ok');
@@ -143,6 +161,7 @@ export async function savePosthogSignIn(site: Site, grant: Grant, by: string): P
   say(site.id);
 }
 
+/** What the tile asks next: which project, then which events. Null once it is set up. */
 export function posthogAsks(
   i: Integration,
 ): { pick: 'one' | 'some'; choices: Array<{ id: string; name: string; on?: boolean }> } | null {
@@ -152,6 +171,7 @@ export function posthogAsks(
   return { pick: 'some', choices: (i.config.offers as Offer[] | undefined) ?? [] };
 }
 
+/** The owner tapped a project, or the events to send. */
 export async function choosePosthog(site: Site, picked: string[]): Promise<void> {
   const i = await integrationFor(site.id, 'posthog');
   if (!i || i.config.via !== 'signin' || i.config.destination) throw new Error('Connect PostHog again.');

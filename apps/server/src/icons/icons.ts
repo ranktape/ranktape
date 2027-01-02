@@ -12,6 +12,7 @@ export interface Icon {
   data: Uint8Array;
 }
 
+/** A plain public hostname, or null (no IPs, ports, paths, or private/test TLDs). */
 export function cleanDomain(input: string): string | null {
   const d = input
     .trim()
@@ -25,6 +26,7 @@ export function cleanDomain(input: string): string | null {
   return d;
 }
 
+/** The image type from the first bytes, or null if it isn't an image we serve. */
 function sniffImage(b: Uint8Array): string | null {
   if (b.length < 4) return null;
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
@@ -47,7 +49,11 @@ interface Candidate {
   score: number;
 }
 
-function iconLinks(html: string, base: string): Candidate[] {
+/**
+ * Icon links in a page, best first: big app icons beat a 16px favicon; Safari's one-color mask icon is
+ * skipped.
+ */
+export function iconLinks(html: string, base: string): Candidate[] {
   const out: Candidate[] = [];
   for (const m of html.slice(0, 300_000).matchAll(/<link\b[^>]*>/gi)) {
     const tag = m[0];
@@ -70,6 +76,7 @@ function iconLinks(html: string, base: string): Candidate[] {
     const px = Math.max(0, ...[...sizes.matchAll(/(\d+)\s*x\s*\d+/gi)].map((s) => Number(s[1])));
     const svg = /\.svg(\?|#|$)/i.test(url) || /image\/svg/i.test(tag);
     let score = apple ? Math.max(px, 180) : px || (svg ? 150 : 32);
+    // ~180-256px is ideal; much bigger files are slow for a 20px logo.
     if (score > 256) score = 256 - Math.min(100, (score - 256) / 20);
     out.push({ url, score });
   }
@@ -103,6 +110,7 @@ async function fetchIcon(domain: string): Promise<Icon | null> {
         const icon = await tryImage(c.url);
         if (icon) return icon;
       } catch (e) {
+        // The next one is tried.
         tell('[icons] fetching an icon', c.url, e);
       }
     }
@@ -114,6 +122,7 @@ async function fetchIcon(domain: string): Promise<Icon | null> {
 type Row = { type: string; data: Uint8Array | null; fetched_at: number };
 const inflight = new Map<string, Promise<Icon | null>>();
 
+/** The cached icon if it's still fresh, `null` if we know there is none, `undefined` if we need to look. */
 export async function cachedIcon(domain: string, now = Date.now()): Promise<Icon | null | undefined> {
   const row = await db.get<Row>('SELECT type, data, fetched_at FROM icons WHERE domain = ?', domain);
   if (!row) return undefined;
@@ -122,12 +131,14 @@ export async function cachedIcon(domain: string, now = Date.now()): Promise<Icon
   return row.data ? { type: row.type, data: new Uint8Array(row.data) } : null;
 }
 
+/** Fetch (once, even if many tabs ask at the same time), store, and return the icon. */
 export async function loadIcon(domain: string): Promise<Icon | null> {
   let p = inflight.get(domain);
   if (!p) {
     p = fetchIcon(domain)
       .catch(orElse(null, '[icons] finding the icon', domain))
       .then(async (icon) => {
+        // A failed save only means we fetch it again next time; the visitor still gets the icon.
         await db
           .run(
             'INSERT INTO icons (domain, type, data, fetched_at) VALUES (?, ?, ?, ?) ON CONFLICT (domain) DO UPDATE SET type = excluded.type, data = excluded.data, fetched_at = excluded.fetched_at',

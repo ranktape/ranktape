@@ -20,6 +20,12 @@ import { AppMark } from './WeekPictures';
 import type { AiMark } from '@ranktape/engine/traffic';
 import type { TrafficView } from './trafficTypes';
 
+/**
+ * AI answers: how many named you and who else they named, day by day; what buyers ask, and how each answer
+ * went; what ChatGPT searched before it answered; whether an AI would use your words; and the pages it leans
+ * on.
+ */
+
 const ASK_IN: Array<[string, string, (q: string) => string]> = [
   ['ChatGPT', 'ChatGPT', (q) => `https://chatgpt.com/?q=${encodeURIComponent(q)}`],
   ['Perplexity', 'Perplexity', (q) => `https://www.perplexity.ai/search?q=${encodeURIComponent(q)}`],
@@ -36,6 +42,7 @@ const WEEK = 7 * 86_400_000;
 type Ai = TrafficView['ai'];
 type Question = Ai['questions'][number];
 
+/** Solid told buyers to pick you, light named you, hollow left you out. */
 function MarkSquare({ mark, title, i }: { mark: AiMark; title?: string; i?: number }) {
   const look: CSSProperties =
     mark === 'recommended'
@@ -54,12 +61,14 @@ function MarkSquare({ mark, title, i }: { mark: AiMark; title?: string; i?: numb
   );
 }
 
+/** How many of the newest answers named you, everybody they named day by day, and each AI app by itself. */
 function Named({ v, shelf, canEdit }: { v: TrafficView; shelf: AiShelfData | null; canEdit: boolean }) {
   const { ai } = v;
   const asked = ai.now.asked > 0;
   const old = asked && Date.now() - ai.now.lastAt > WEEK;
   const prompt = `Ask these questions using your own web search, one at a time, the way a buyer would. After each answer run \`${v.cli} grow ai "<question>" --engine "<your name and search tool>" --named yes|no --recommended yes|no --others "<every other product named>" --sources "<urls cited>"\`. Say --recommended yes only if the answer told the buyer to pick ${v.domain}, not just named it. Add --note if it says something wrong about ${v.domain}, like an old price. Report only what you really got. Don't change anything on my site. If you can schedule tasks, repeat this every week, so a change shows up.\n\n${ai.questions.map((q) => `- ${q.question}`).join('\n')}`;
   const charted = Boolean(shelf?.days.length);
+  // You're always on the list, even at zero: that gap is the whole story.
   const names =
     asked && !charted
       ? [...(ai.names.some((n) => n.you) ? [] : [{ name: v.brand, count: 0, you: true }]), ...ai.names]
@@ -169,6 +178,7 @@ function Named({ v, shelf, canEdit }: { v: TrafficView; shelf: AiShelfData | nul
   );
 }
 
+/** What buyers ask an AI: a question on a line, and a square for each answer, the newest at the right. */
 function Asked({
   ai,
   shelf,
@@ -233,7 +243,7 @@ function Asked({
           )}
         </InfoTip>
         {shelf?.on && waiting > 0 && (
-          <span className="ml-auto text-[15px] text-muted" title={`Your plan watches ${shelf.max}`}>
+          <span className="ml-auto text-[15px] text-muted" title={`This server watches ${shelf.max}`}>
             {waiting} wait
           </span>
         )}
@@ -292,6 +302,10 @@ function Asked({
   );
 }
 
+/**
+ * The pages its answers lean on: a place to be on, one line for a website however many of its pages were
+ * used.
+ */
 function Leans({ ai, domain }: { ai: Ai; domain: string }) {
   const sites = [
     ...ai.sources
@@ -341,7 +355,10 @@ function Leans({ ai, domain }: { ai: Ai; domain: string }) {
 export function AiPart({ v, canEdit }: { v: TrafficView; canEdit: boolean }) {
   const { base } = useApp();
   const phone = usePhone();
+  // The watch (aiwatch/): which questions are asked, each AI once a week, and who the answers named, day by
+  // day.
   const shelf = useData<AiShelfData>(`${base}/ai-watch`);
+  // What ChatGPT searched before answering, and whether it found the site (atlas/atlas.ts).
   const atlas = useData<AtlasData>(`${base}/ai-atlas`).data;
   const searched = atlas?.measured ? <AiSearches atlas={atlas} /> : null;
   const leans = v.ai.sources.length > 0 ? <Leans ai={v.ai} domain={v.domain} /> : null;

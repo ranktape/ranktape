@@ -1,8 +1,18 @@
+/**
+ * Addresses that live in code. An app made with Lovable, Bolt or Vite has one HTML file, and its pages are
+ * lines like `<Route path="/pricing" element={<Pricing />} />`.
+ *
+ * Read here: React Router (in JSX, as objects, and its routes.ts), Wouter, Vue Router and TanStack Router.
+ * What can't be read for sure (`path={ROUTES.prices}`) makes the answer `sure: false`, and then nobody is
+ * stopped over it.
+ */
 export interface CodeRoute {
+  /** "/pricing". For one line that answers many addresses, the pattern it stands for. */
   address: string;
   many: RegExp | null;
   file: string;
   line: number;
+  /** the components it shows, and the files they are imported from, as written */
   shows: string[];
   sendsTo: string | null;
 }
@@ -11,6 +21,7 @@ export interface CodeRoutes {
   sure: boolean;
 }
 
+/** Words that stand in a file with addresses in it. The gate asks git for them. */
 export const ROUTE_WORDS = [
   '<Route',
   'createBrowserRouter',
@@ -21,6 +32,7 @@ export const ROUTE_WORDS = [
   'createFileRoute(',
   '@react-router/dev/routes',
 ];
+/** Frameworks where the file is the address. Whatever says `<Route` in there is something else. */
 const BY_FILE = /(^|\/)(next|astro|nuxt|svelte|gatsby|docusaurus|remix)[-.]config\.\w+$/;
 export const mayRoute = (path: string): boolean =>
   /\.(tsx|jsx|ts|js|mjs|vue)$/i.test(path) &&
@@ -28,6 +40,7 @@ export const mayRoute = (path: string): boolean =>
 export const filesDecide = (files: string[]): boolean => files.some((f) => BY_FILE.test(f));
 
 const blank = (s: string) => s.replace(/[^\n]/g, ' ');
+/** Where a string that opens here ends. An apostrophe in a sentence opens none: those end on their own line. */
 function stringEnd(text: string, from: number): number {
   const q = text[from]!;
   for (let i = from + 1; i < text.length; i++) {
@@ -37,6 +50,10 @@ function stringEnd(text: string, from: number): number {
   }
   return from;
 }
+/**
+ * The code without its comments, every line where it was. "/app/*" in a string is an address, not the start
+ * of one.
+ */
 function noComments(text: string): string {
   let out = '';
   for (let i = 0; i < text.length; i++) {
@@ -63,6 +80,7 @@ function join(parent: string, child: string): string {
 }
 const SPLAT = /(^|\/)(\*|\$|:\w+\(\.\*\)\*?|:\w+\*)$/;
 function made(address: string, rest: Omit<CodeRoute, 'address' | 'many'>): CodeRoute | null {
+  // The line that catches everything else is the page that says "not found".
   if (/^\/?(\*|\$|:\w+\(\.\*\)\*?)$/.test(address)) return null;
   const dynamic = /[:$*]/.test(address);
   const re = address
@@ -83,6 +101,7 @@ function made(address: string, rest: Omit<CodeRoute, 'address' | 'many'>): CodeR
   return { address, many: dynamic ? new RegExp(`^${re}/?$`, 'i') : null, ...rest };
 }
 
+/** From `<Route` to the end of that tag, over whatever stands inside its braces. */
 function tagEnd(text: string, from: number): number {
   let depth = 0;
   for (let i = from; i < text.length; i++) {
@@ -95,6 +114,7 @@ function tagEnd(text: string, from: number): number {
   return -1;
 }
 
+/** The components a piece of code shows, in capitals as React wants them, and the files it loads by itself. */
 const shown = (code: string): string[] => [
   ...new Set([
     ...[...code.matchAll(/<([A-Z]\w*)/g)].map((m) => m[1]!),
@@ -123,6 +143,8 @@ function inJsx(file: string, text: string): CodeRoutes {
     const own = path === null ? parent : join(parent, path);
     if (!closed) above.push(own);
     const inside = closed ? '' : text.slice(end + 1, text.indexOf('</Route>', end));
+    // With pages inside it, this one is only the frame around them, unless a page says it is the first
+    // (index).
     const frame = /<Route\b/.test(inside);
     if (path === null && !/(?:^|\s)index\b/.test(tag)) continue;
     if (frame && /<Route\b[^>]*\sindex\b/.test(inside)) continue;
@@ -190,12 +212,15 @@ function inObjects(file: string, text: string): CodeRoutes {
   return { routes, sure };
 }
 
+/** `createFileRoute('/blog/$slug')`: one address in each file. `_app` and `(shop)` are only folders. */
 function inTanstack(file: string, text: string): CodeRoute[] {
   return [...text.matchAll(/createFileRoute\(\s*["'`]([^"'`]+)["'`]/g)].flatMap((m) => {
     const address = `/${m[1]!
       .split('/')
       .filter((x) => x && !x.startsWith('_') && !/^\(.*\)$/.test(x))
       .join('/')}`;
+    // The page itself: when the file moves, this is what moved. `throw redirect({ to })` at the start sends
+    // everybody on.
     const code = text.slice(m.index);
     return (
       made(address, {
@@ -211,6 +236,7 @@ function inTanstack(file: string, text: string): CodeRoute[] {
   });
 }
 
+/** `route` in React Router's own routes.ts, with `index(…)`, `layout(…)` and `prefix(…)`. */
 function inRoutesFile(file: string, text: string): CodeRoutes {
   const routes: CodeRoute[] = [];
   let sure = true;
@@ -248,11 +274,13 @@ function inRoutesFile(file: string, text: string): CodeRoutes {
   return { routes, sure };
 }
 
+/** Every address these files name. */
 export function routesIn(files: Iterable<{ path: string; text: string }>): CodeRoutes {
   const routes: CodeRoute[] = [];
   let sure = true;
   for (const { path, text: raw } of files) {
     const text = noComments(raw);
+    // Everything after a # is one page to Google: such an app has no addresses at all.
     if (/\b(HashRouter|createHashRouter|createWebHashHistory|useHashLocation)\b/.test(text))
       return { routes: [], sure: false };
     const parts: CodeRoutes[] = [];
@@ -272,6 +300,7 @@ export function routesIn(files: Iterable<{ path: string; text: string }>): CodeR
   return { routes, sure };
 }
 
+/** The file a route's component comes from: `Pricing` through its import, or the path it is loaded by. */
 export function fileShown(route: CodeRoute, text: string, files: string[]): string | null {
   const from = route.shows.flatMap((name) => {
     if (/[./]/.test(name)) return [name];
@@ -289,5 +318,6 @@ export function fileShown(route: CodeRoute, text: string, files: string[]): stri
       }) ?? []
     );
   });
+  // <Layout><Pricing /></Layout>: the page is the one that lives with the pages.
   return found.find((f) => /(^|\/)(pages|views|routes|screens)\//i.test(f)) ?? found[found.length - 1] ?? null;
 }

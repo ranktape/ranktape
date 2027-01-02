@@ -5,6 +5,7 @@ import { InfoTip } from '../../components/ui';
 import { useApp } from '../../context';
 import { navigate, type View } from '../../router';
 
+/** What GET /:site/idea answers (apps/server/src/journey/idea.ts). */
 interface Question {
   id: string;
   title: string;
@@ -27,10 +28,17 @@ const VERDICT: Record<IdeaData['verdict']['kind'], { label: string; tone: string
   unknown: { label: 'Nothing to read yet', tone: 'bg-hover text-muted' },
 };
 
+/**
+ * The idea check (Grow → Research): before building more, six questions about the idea itself, each beside
+ * what this site's own numbers already say about it, and one line on whether getting found is the problem at
+ * all. The owner can write an answer under each; it is kept for the team. Questions adapted from gstack
+ * (MIT), credited.
+ */
 export function IdeaTab() {
   const { base, canEdit, isDemo, isShare } = useApp();
   const q = useData<IdeaData>(`${base}/idea`);
   const d = q.data;
+  /** the one question that is open; null until somebody presses, '' when all are closed */
   const [picked, setPicked] = useState<string | null>(null);
   if (!d) {
     if (q.error) return <div className="grid h-60 place-items-center text-[17px] text-muted">{q.error}</div>;
@@ -168,7 +176,7 @@ function Row({
             maxLength={2000}
             rows={4}
             placeholder={can ? 'Your answer: a name, a number, something you saw…' : 'Only the team can write here.'}
-            className="omh-field block w-full resize-y bg-hover px-4 py-3 text-[17px] leading-snug"
+            className="rt-field block w-full resize-y bg-hover px-4 py-3 text-[17px] leading-snug"
           />
           <span className="mt-1 block h-5 text-right text-[15px] text-muted" aria-live="polite">
             {state === 'saving' ? (

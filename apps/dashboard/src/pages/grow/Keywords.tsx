@@ -23,6 +23,7 @@ function buildPrompt(domain: string, k: Keyword): string {
   return `Build a page on ${domain} for the search "${k.text}"${k.suggestPage ? ` at ${k.suggestPage}` : ''}. Use my existing page template and components so the design doesn't change, and run the page locally only. Answer that one search in full in the first screen, using real details from my product. No filler, no made-up numbers or reviews. Add it to the sitemap and link to it from a related page. Don't deploy until I've looked at it.`;
 }
 
+/** What people really type, and whether you have a page for it. */
 export function KeywordsTab({ report }: { report: Report }) {
   const { site } = useApp();
   const [lens, setLens] = useState<Lens>('all');

@@ -8,6 +8,18 @@ import { localMidnight, localNow, resolvePeriod, type Period } from '../api/peri
 import { breakdown, overview, timeseries } from '../api/stats';
 import { insights } from '../api/insights';
 
+/**
+ * Yesterday on one A4 page, emailed every morning to paying customers (alerts kind "pdf_report").
+ *
+ * Built like the dashboard, on paper: one sentence first that says how it went, four numbers whose arrows
+ * only turn red or green for a change bigger than chance (the same rules as the dashboard, from
+ * @ranktape/shared), the last 30 days with yesterday marked, where people came from, what they opened, what
+ * AI assistants sent, and one thing worth a look. Colour means one thing each: green is the data, red and
+ * green arrows are a real change, and each says it in words too.
+ */
+
+// the numbers
+
 interface DayNumbers {
   visitors: number;
   pageviews: number;
@@ -19,13 +31,15 @@ interface DayNumbers {
   bounce_rate: number;
 }
 
-interface DailyData {
+export interface DailyData {
   domain: string;
   currency: string;
   dateLabel: string;
+  /** where "Open your dashboard" goes */
   url: string;
   now: DayNumbers;
   before: DayNumbers;
+  /** the 30 days that end with yesterday, oldest first */
   days: Array<{ day: string; visitors: number; revenue: number }>;
   sources: Array<{ name: string; visitors: number; revenue: number }>;
   pages: Array<{ name: string; visitors: number }>;
@@ -44,6 +58,7 @@ const pick = (t: Record<string, unknown>): DayNumbers => ({
   bounce_rate: Number(t.bounce_rate) || 0,
 });
 
+/** The 30 local days that end with yesterday. */
 function lastThirtyDays(tz: string, now: number): Period {
   const t = localNow(new Date(now), tz);
   return {
@@ -99,8 +114,11 @@ export async function gatherDaily(site: Site, url: string, now = Date.now()): Pr
   };
 }
 
+/** Nothing happened in the 30 days: no page worth sending. */
 export const nothingToSay = (d: DailyData): boolean =>
   !d.days.some((x) => x.visitors > 0 || x.revenue !== 0) && !d.now.visitors && !d.now.revenue;
+
+// words
 
 const whole = (n: number) => Math.round(n).toLocaleString('en');
 export function count(n: number): string {
@@ -122,6 +140,10 @@ export function money(n: number, cur: string): string {
 const pct = (now: number, before: number) => Math.round((Math.abs(now - before) / before) * 100);
 const seconds = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
 
+/**
+ * The first line: how yesterday went, as a person would say it. It only says "more" when the change beat
+ * chance.
+ */
 export function story(d: DailyData): string {
   const { now, before } = d;
   if (!now.visitors && !now.revenue) return 'Nobody visited yesterday.';
@@ -145,6 +167,7 @@ interface Tile {
   change: string;
 }
 
+/** Four numbers. A site that sells shows money; one that doesn't shows how people read it. */
 export function tiles(d: DailyData): Tile[] {
   const { now, before } = d;
   const sells = d.days.some((x) => x.revenue > 0) || now.revenue > 0 || before.revenue > 0;
@@ -197,9 +220,12 @@ export function tiles(d: DailyData): Tile[] {
   ];
 }
 
+// drawing
+
 type PdfMaker = typeof PDFKitDocument;
 let Maker: PdfMaker | null = null;
 
+// The dashboard's own colours (apps/dashboard/src/styles.css, light theme).
 const PAGE = '#f5f5f3';
 const CARD = '#ffffff';
 const INK = '#0b0d0c';
@@ -208,12 +234,14 @@ const MUTED = '#565b58';
 const FAINT = '#8a908c';
 const RULE = '#e6e8e5';
 const TRACK = '#edf1f6';
+// One meaning per colour, as on every screen: blue for people, gold for money.
 const D1 = '#2b6fd6';
 const D1_STRONG = '#1c57b0';
 const MONEY = '#33597f';
 const MONEY_SOFT = '#bccde2';
 const UP = '#157347';
 const DOWN = '#c8352b';
+/** The one coloured card: a pale mist blue, as on the dashboard. */
 const MIST = '#e7eef7';
 const INVERT = '#0e1412';
 const ON_INVERT = '#f2f5f3';
@@ -226,6 +254,7 @@ const CW = W - 2 * M;
 const FONTS = { r: 'Inter-Regular.ttf', m: 'Inter-Medium.ttf', s: 'Inter-SemiBold.ttf' } as const;
 type Weight = keyof typeof FONTS;
 
+/** The three fonts, read once (about 1.2 MB) rather than from disk for every page. */
 let fontData: Array<[Weight, Buffer]> | null = null;
 function fonts(): Array<[Weight, Buffer]> {
   if (fontData) return fontData;
@@ -251,6 +280,7 @@ class Page {
     this.doc.font('r');
   }
 
+  /** Characters the font can't draw become a dot, so nothing prints as an empty box. */
   private safe(s: string): string {
     const font = (this.doc as unknown as { _font: { font?: { hasGlyphForCodePoint?: (c: number) => boolean } } })._font
       ?.font;
@@ -302,6 +332,7 @@ class Page {
     return Math.min(height, this.doc.heightOfString(str, { width, lineGap }));
   }
 
+  /** Shorten one line to fit, with an ellipsis. */
   fit(s: string, width: number, tracking = 0): string {
     const w = (t: string) => this.doc.widthOfString(t, { characterSpacing: tracking });
     if (w(s) <= width) return s;
@@ -326,6 +357,7 @@ class Page {
     this.doc.roundedRect(x, y, w, h, 10).fill(CARD);
   }
 
+  /** A bar whose free end is rounded and whose base end is square, as on the dashboard. */
   bar(x: number, y: number, w: number, h: number, color: string, from: 'left' | 'bottom'): void {
     const r = Math.min(from === 'left' ? h / 2 : w / 2, 3);
     const d = this.doc;
@@ -353,6 +385,7 @@ class Page {
     }
   }
 
+  /** ▲ or ▼, drawn (not a character), so it looks the same in every PDF reader. */
   arrow(x: number, y: number, up: boolean, color: string): void {
     const s = 6.2;
     if (up)
@@ -382,7 +415,8 @@ class Page {
   }
 }
 
-function niceTop(n: number): number {
+/** Round a top value up to 1, 2 or 5 times a power of ten, for the chart's lines. */
+export function niceTop(n: number): number {
   if (n <= 0) return 4;
   if (n <= 10) return Math.max(2, Math.ceil(n / 2) * 2);
   const p = 10 ** Math.floor(Math.log10(n));
@@ -405,6 +439,7 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
   const doc = pg.doc;
   doc.rect(0, 0, W, H).fill(PAGE);
 
+  // The top: the mark, the site, the day.
   let y = M;
   const logo = 20 / 57;
   doc
@@ -421,8 +456,10 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
   pg.text(d.dateLabel, M, y, { size: 11, color: MUTED });
   y += 25;
 
+  // One sentence first.
   y += pg.text(story(d), M, y, { size: 14.5, weight: 'm', lines: 2, lineGap: 3, color: INK }) + 15;
 
+  // Four numbers.
   const gap = 8;
   const tw = (CW - gap * 3) / 4;
   for (const [i, t] of tiles(d).entries()) {
@@ -448,6 +485,7 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
   }
   y += 76 + 10;
 
+  // The last 30 days, yesterday marked.
   const sells = d.days.some((x) => x.revenue > 0);
   const ch = sells ? 206 : 172;
   pg.card(M, y, CW, ch);
@@ -490,11 +528,13 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
   }
   if (n) {
     const last = at(n - 1);
+    // The best day gets its number, unless it is yesterday, which always does.
     if (best !== n - 1 && d.days[best]!.visitors > 0) {
       const b = at(best);
       doc.circle(b.x, b.y, 3).fill(D1);
       const label = `Best: ${count(d.days[best]!.visitors)}, ${shortDay(d.days[best]!.day)}`;
       const lw = pg.width(label, 9, 'm', true);
+      // Beside the dot, on the side with room, on a card-coloured pill so no line runs through it.
       const right = b.x + 10 + lw < px + pw - 50;
       const lx = right ? b.x + 9 : b.x - 9 - lw;
       const ly = Math.max(y + 34, b.y - 6);
@@ -525,6 +565,7 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
       align: 'right',
     });
   }
+  // Money each day: its own small chart on the same days, never a second scale on the first.
   if (sells && n) {
     const my = py + ph + 38;
     const mh = 22;
@@ -555,6 +596,7 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
   }
   y += ch + 10;
 
+  // Where people came from, and what they opened.
   const half = (CW - 12) / 2;
   const rowsShown = Math.max(1, Math.min(5, Math.max(d.sources.length, d.pages.length)));
   const listH = 39 + rowsShown * 22 + 8;
@@ -597,6 +639,7 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
   );
   y += listH + 10;
 
+  // What AI assistants sent, and one thing worth a look.
   doc.font('m').fontSize(10.5);
   const titleH = d.insight
     ? Math.min(2 * 14.2, doc.heightOfString(d.insight.title, { width: half - 32, lineGap: 1.5 }))
@@ -658,13 +701,14 @@ export async function renderDailyPdf(d: DailyData): Promise<Uint8Array> {
     });
   }
 
+  // The way back to the dashboard.
   const fy = H - M - 28;
   const label = 'Open your dashboard';
   const bw = pg.width(label, 10.5, 's') + 28;
   doc.roundedRect(M, fy, bw, 30, 15).fill(INVERT);
   pg.text(label, M, fy + 9, { size: 10.5, weight: 's', color: ON_INVERT, width: bw, align: 'center' });
   doc.link(M, fy, bw, 30, d.url);
-  pg.text('Sent each morning on your plan. Switch it off in Alerts.', M + bw + 14, fy + 9.5, {
+  pg.text('Sent each morning. Switch it off in Alerts.', M + bw + 14, fy + 9.5, {
     size: 9.5,
     color: FAINT,
     width: CW - bw - 14,

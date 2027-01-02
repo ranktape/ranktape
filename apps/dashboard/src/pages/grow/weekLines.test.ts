@@ -31,6 +31,7 @@ describe("Google's line", () => {
   const to = dayNo('2026-12-24');
   const points = (d: string) =>
     [...d.matchAll(/[ML](-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+  /** Where on the line it leaves the middle. */
   const moves = (d: string) =>
     points(d)
       .filter(([, y]) => y !== 20)
@@ -65,6 +66,7 @@ describe("Google's line", () => {
     expect(
       needle([{ name: 'August 2026 spam update', start: '2026-08-20', end: '2026-08-28' }], from, to, 168, 20, 9),
     ).toBe('M0,20L168,20');
+    // One day long: a hair on twelve weeks, and still seen.
     expect(
       moves(needle([{ name: 'spam', start: '2026-11-10', end: '2026-11-10' }], from, to, 168, 20, 9)).length,
     ).toBeGreaterThan(1);

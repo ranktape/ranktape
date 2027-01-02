@@ -48,6 +48,7 @@ const GROUPS: Array<{ id: HandleRow['group']; say: string }> = [
   { id: 'host', say: 'App addresses' },
 ];
 
+/** The platform's name, and the handle when it isn't the plain name (Bluesky with the site's own domain). */
 const chipText = (r: HandleRow, name: string | null) => (r.name === name ? r.label : `${r.label} · ${r.name}`);
 
 function sentence(d: HandlesData): string {
@@ -61,6 +62,11 @@ function sentence(d: HandlesData): string {
   return s.charAt(0).toUpperCase() + s.slice(1) + '.';
 }
 
+/**
+ * Your name on platforms: GitHub, npm, Bluesky, YouTube and the hosts AI builders publish on, each asked
+ * through its own public door and each proving itself every day. "Yours" needs proof (the account links to
+ * the site); places behind a login are never guessed, only linked.
+ */
 export function HandlesCard() {
   const { base, canEdit } = useApp();
   const [live, setLive] = useState(true);
@@ -208,6 +214,7 @@ export function HandlesCard() {
   );
 }
 
+/** One account: what we know, its link, and the owner's say. */
 function Detail({
   row,
   canEdit,

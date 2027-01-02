@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FIRST_MAX, FIRST_ROUTES, addressesFor, readFirst, safeAddress, withRoute } from './first';
 
+/** The dashboard writes down which questions a screen asked, and asks them all at once the next time it opens. */
 describe('the questions a screen asked last time', () => {
   test('only a plain address of our own API may be asked again', () => {
     for (const ok of [
@@ -56,9 +57,11 @@ describe('the questions a screen asked last time', () => {
       ],
       later: ['/api/sites/s1/goals?period=30d', '/api/sites/s1/setup', '/api/sites/s1/breakdown?period=7d&dim=source'],
     });
+    // Another address, even of the same site, is another screen: nothing is guessed.
     expect(addressesFor(list, '/?site=a.com&view=sources')).toEqual({ now: [], later: [] });
     expect(addressesFor(list, '/')).toEqual({ now: [], later: [] });
     expect(addressesFor(null, '/')).toEqual({ now: [], later: [] });
+    // A site's own page called "overview-old" is not one of the numbers.
     expect(
       addressesFor(withRoute(null, '/', ['/api/sites/s1/overviews', '/api/sites/s1/watch/overview']), '/').now,
     ).toEqual([]);
@@ -73,12 +76,14 @@ describe('the questions a screen asked last time', () => {
       '/api/sites/s1/overview?period=30d',
     ]);
     expect(list.routes.map((r) => r.at)).toEqual(['/', '/?view=live']);
+    // asked twice is written once
     expect(list.routes[0]!.urls).toEqual(['/api/sites?v=0', '/api/sites/s1/overview?period=30d']);
     for (let i = 0; i < 9; i++) list = withRoute(list, `/?view=v${i}`, ['/api/sites?v=0']);
     expect(list.routes).toHaveLength(FIRST_ROUTES);
     expect(list.routes[0]!.at).toBe('/?view=v8');
     const many = Array.from({ length: 80 }, (_, i) => `/api/sites/s1/breakdown?dim=d${i}`);
     expect(withRoute(null, '/', many).routes[0]!.urls).toHaveLength(FIRST_MAX);
+    // what isn't ours is never written down in the first place
     expect(
       withRoute(null, '/', ['/api/sites?v=0', 'https://elsewhere.example/x', '/api/../x']).routes[0]!.urls,
     ).toEqual(['/api/sites?v=0']);
@@ -106,6 +111,7 @@ describe('the questions a screen asked last time', () => {
     );
     expect(read).toEqual({ routes: [{ at: '/', urls: ['/api/sites?v=0'] }] });
     expect(addressesFor(read, '/')).toEqual({ now: ['/api/sites?v=0'], later: [] });
+    // what was written by withRoute reads back the same
     const list = withRoute(null, '/?site=a.com', ['/api/sites?v=0', '/api/sites/s1/overview?period=7d']);
     expect(readFirst(JSON.stringify(list))).toEqual(list);
   });

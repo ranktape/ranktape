@@ -69,6 +69,7 @@ const answer = (text: string, type: string, status = 200): FetchResult => ({
   redirected: false,
 });
 
+/** A host that keeps copies, and a note of what it was asked for. */
 function host(copy: string | null, page = SHELL, at = `h${Math.random().toString(36).slice(2)}.example`) {
   const asked: Array<{ url: string; opts: FetchOpts }> = [];
   const fetcher: Fetcher = async (url, opts = {}) => {
@@ -102,8 +103,10 @@ describe('a page that arrives empty, and the copy its host keeps', () => {
     expect(page.text).toContain('Baked every night in our kitchen');
     expect(page.words).toBeGreaterThan(90);
     expect([page.images, page.lists > 0, page.tables]).toEqual([1, true, 1]);
+    // Its programs and icon are still there, so what the site is built with can still be told.
     expect(page.scripts.some((s) => s.includes('index-abc.js'))).toBe(true);
     expect(res.text).toContain('<div id="root"></div>');
+    // Lovable's own badge is not the site's words.
     expect(page.text).not.toContain('Edit with');
     expect(res.copy!.had).toBe(0);
     expect(res.copy!.words).toBeGreaterThan(90);

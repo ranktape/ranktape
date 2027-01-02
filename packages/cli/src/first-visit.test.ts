@@ -26,9 +26,10 @@ describe('waiting for the owner to approve', () => {
 
 describe("the first visit, from the owner's own browser", () => {
   const was = { home: process.env.RANKTAPE_HOME, ci: process.env.CI };
-  const home = mkdtempSync(join(tmpdir(), 'omh-tv-'));
+  const home = mkdtempSync(join(tmpdir(), 'rt-tv-'));
   beforeAll(() => {
     process.env.RANKTAPE_HOME = home;
+    // Never a real browser in a test.
     process.env.CI = '1';
   });
   afterAll(() => {
@@ -41,17 +42,17 @@ describe("the first visit, from the owner's own browser", () => {
       site: { id: 'site123abc', domain: 'clipfen.com' },
       tracking: { receiving: false, ever: false, online: 0, events_24h: 0, last_event_at: null },
       page: { online: true, has_tag: true, payments_seen: [], blocked_by_security_header: null },
-      test_visit: { url: 'https://clipfen.com/#omh-check=site123abc.x.0123456789abcdef', last: null },
+      test_visit: { url: 'https://clipfen.com/#rt-check=site123abc.x.0123456789abcdef', last: null },
       ...over,
     }) as never;
 
   test('the tag is live and no visit yet: the link to open, for the owner (no browser here)', () => {
     expect(sendTestVisit(parseArgs([]), status())).toEqual({
-      url: 'https://clipfen.com/#omh-check=site123abc.x.0123456789abcdef',
+      url: 'https://clipfen.com/#rt-check=site123abc.x.0123456789abcdef',
       opened: false,
     });
     expect(sendTestVisit(parseArgs(['--no-open']), status())).toEqual({
-      url: 'https://clipfen.com/#omh-check=site123abc.x.0123456789abcdef',
+      url: 'https://clipfen.com/#rt-check=site123abc.x.0123456789abcdef',
       opened: false,
     });
   });
@@ -76,9 +77,10 @@ describe("the first visit, from the owner's own browser", () => {
     const now = Date.now();
     writeFileSync(join(home, 'test-visits.json'), JSON.stringify({ site123abc: now - 60_000 }));
     expect(sendTestVisit(parseArgs([]), status(), now)).toEqual({
-      url: 'https://clipfen.com/#omh-check=site123abc.x.0123456789abcdef',
+      url: 'https://clipfen.com/#rt-check=site123abc.x.0123456789abcdef',
       opened: true,
     });
+    // Eleven minutes later it may open again.
     expect(sendTestVisit(parseArgs([]), status(), now + 11 * 60_000)!.opened).toBe(false);
   });
 });

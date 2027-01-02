@@ -1,5 +1,10 @@
 import { serverKey } from '../ops/keys';
 
+/**
+ * One login per platform, without us holding the login: a customer signs in on the platform's own page, and
+ * every later request goes out through Composio, which adds their login and keeps it fresh. Each site is its
+ * own Composio user, so one customer's connection can never answer for another's.
+ */
 const API = 'https://backend.composio.dev/api/v3.1';
 type Fetcher = typeof fetch;
 
@@ -19,6 +24,7 @@ async function api<T>(method: string, path: string, body: unknown, fetcher: Fetc
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+/** The page where the customer signs in to the platform. They come back to `back`. */
 export async function connectLink(
   siteId: string,
   toolkit: string,
@@ -31,6 +37,7 @@ export async function connectLink(
     { user_id: siteId, toolkits: { enable: [toolkit] }, manage_connections: { enable: true, callback_url: back } },
     fetcher,
   );
+  // Composio's own example names the way back on the link too, so the customer always lands back here.
   const link = await api<{ redirect_url?: string }>(
     'POST',
     `/tool_router/session/${s.session_id}/link`,
@@ -55,6 +62,7 @@ interface RawAccount {
   toolkit_slug?: string;
 }
 
+/** Every login this site has made. */
 export async function accountsOf(siteId: string, fetcher: Fetcher = fetch): Promise<ComposioAccount[]> {
   const j = await api<{ items?: RawAccount[] }>(
     'GET',
@@ -75,6 +83,7 @@ export async function removeAccount(id: string, fetcher: Fetcher = fetch): Promi
   await api('DELETE', `/connected_accounts/${encodeURIComponent(id)}`, null, fetcher);
 }
 
+/** Sessions take a moment to make, so each site and platform keeps one for a while. */
 const sessions = new Map<string, { id: string; until: number }>();
 
 async function proxySession(siteId: string, toolkit: string, fetcher: Fetcher, now = Date.now()): Promise<string> {
@@ -95,6 +104,7 @@ interface AskInit {
   method?: string;
   body?: string;
 }
+/** Ask a platform's own API something, as the customer who connected it. Answers like fetch does. */
 export type Ask = (url: string, init?: AskInit) => Promise<Response>;
 
 interface ProxyAnswer {
@@ -119,6 +129,7 @@ export function asker(siteId: string, toolkit: string, fetcher: Fetcher = fetch)
       },
       fetcher,
     ).catch((e: Error) => {
+      // A session can end early. The next try makes a new one.
       sessions.delete(`${siteId} ${toolkit}`);
       throw e;
     });

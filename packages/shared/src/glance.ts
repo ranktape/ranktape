@@ -1,3 +1,9 @@
+/**
+ * Every site of a person on one page (apps/server/src/sites/glance.ts works it out, pages/Sites.tsx draws
+ * it): how many people came, what Google sent, where its client report stands, and what needs somebody today,
+ * in one plain line.
+ */
+
 export type NeedKind =
   | 'quiet'
   | 'google_stopped'
@@ -21,6 +27,7 @@ export interface GlanceReport {
   sent_at: number | null;
   opens: number;
   last_open_at: number | null;
+  /** steps the client said go ahead to, and what they wrote that nobody has read yet */
   yes: number;
   unread: number;
 }
@@ -28,16 +35,26 @@ export interface GlanceReport {
 export interface Glance {
   id: string;
   visitors: number;
+  /** the 30 days before, up to this same hour */
   visitors_before: number;
   revenue: number;
   online: number;
+  /** the last visit in the last 30 days (null: none) */
   last_visit_at: number | null;
+  /** visitors per day, the last 30 days (oldest first) */
   days: number[];
+  /**
+   * visits from Google in its last 28 final days, against the 28 before; null when Search Console isn't
+   * connected
+   */
   google: { clicks: number; before: number; to: string } | null;
+  /** the newest client report */
   report: GlanceReport | null;
+  /** last month in the site's own days, and whether its report exists */
   month: string;
   month_made: boolean;
   paused: boolean;
+  /** what needs somebody, most pressing first; empty is fine */
   needs: Need[];
 }
 
@@ -59,13 +76,16 @@ const MONTHS = [
 ];
 export const monthWord = (month: string): string => MONTHS[Number(month.slice(5, 7)) - 1] ?? month;
 
+/** Enough on both sides that a gap this size isn't luck: about three times what chance alone moves a count. */
 export function reallyFell(now: number, before: number, by: number): boolean {
   return before >= 30 && now <= before * (1 - by) && (before - now) / Math.sqrt(before + now) >= 3;
 }
 
+/** A change worth a glance: more than the ups and downs a count this size has by itself. */
 export const moved = (now: number, before: number): boolean =>
   before >= 30 && Math.abs(now - before) / Math.sqrt(now + before) >= 2;
 
+/** What can wait least comes first. */
 const PRESSING: NeedKind[] = [
   'quiet',
   'google_stopped',
@@ -81,6 +101,10 @@ export const pressing = (needs: Need[]): number => (needs[0] ? PRESSING.indexOf(
 const fell = (now: number, before: number) => Math.round((1 - now / before) * 100);
 const nice = (n: number) => Math.round(n).toLocaleString('en-US');
 
+/**
+ * What needs a person, for one site. Each line is a fact with its reason, and nothing is said on thin
+ * numbers: a small site has quiet days, and that is not news.
+ */
 export function needsOf(
   g: Omit<Glance, 'needs'> & { sent_before: boolean; said: string | null; new_yes: number; created_at: number },
   now: number,
@@ -89,6 +113,7 @@ export function needsOf(
   const add = (kind: NeedKind, text: string) => out.push({ kind, text });
   if (g.last_visit_at) {
     const gone = now - g.last_visit_at;
+    // The days before it went quiet say what is usual; the day it went quiet is only a part of one.
     const quietDays = Math.floor(gone / DAY) + 1;
     const usual = g.days.slice(0, Math.max(0, g.days.length - quietDays)).slice(-14);
     const mean = usual.length ? usual.reduce((a, b) => a + b, 0) / usual.length : 0;

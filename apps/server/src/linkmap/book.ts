@@ -3,8 +3,10 @@ import { open as openFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { backwards } from './read';
 
+/** Names packed together, and websites between two marks in links.idx. */
 export const TOGETHER = 256;
 export const LINKS_TOGETHER = 64;
+/** The links kept for one website. More than this link only to giants, and these are the ones that count most. */
 export const KEEP = 10_000;
 export const DAMPING = 0.85;
 export const PARTS = [
@@ -23,12 +25,18 @@ export interface Meta {
   sites: number;
   links: number;
   keep: number;
+  /** when it was made, and in how many seconds */
   at: number;
   tookS: number;
+  /** what a website has with no link at all */
   base: number;
+  /** what places are worth: [place, score], best first, close enough together to read between */
   marks: Array<[number, number]>;
 }
 
+// small numbers
+
+/** A count in 2 bytes: exact to 4,095, then to within a tenth of a percent. */
 export function packCount(n: number): number {
   let e = 0;
   while (n > 4095) {
@@ -37,13 +45,14 @@ export function packCount(n: number): number {
   }
   return (e << 12) | n;
 }
-const unpackCount = (p: number): number => (p & 4095) * 2 ** (p >> 12);
+export const unpackCount = (p: number): number => (p & 4095) * 2 ** (p >> 12);
 
+/** What a link carries, as one of 4,096 steps of a twelfth of a percent of its size... from 2^-54 to 2^-4. */
 const LOW = -54;
 const STEPS = 4095 / 50;
 export const packShare = (share: number): number =>
   share > 0 ? Math.max(0, Math.min(4095, Math.round((Math.log2(share) - LOW) * STEPS))) : 0;
-const unpackShare = (code: number): number => 2 ** (LOW + code / STEPS);
+export const unpackShare = (code: number): number => 2 ** (LOW + code / STEPS);
 
 export class Scale {
   constructor(
@@ -52,6 +61,7 @@ export class Scale {
     readonly sites: number,
   ) {}
 
+  /** The score a place has. */
   scoreAt(place: number): number {
     const m = this.marks;
     if (place <= m[0]![0]) return m[0]![1];
@@ -69,6 +79,7 @@ export class Scale {
     return s0 * (s1 / s0) ** t;
   }
 
+  /** The place a score would have. */
   placeAt(score: number): number {
     const m = this.marks;
     if (score >= m[0]![1]) return m[0]![0];
@@ -87,13 +98,20 @@ export class Scale {
     return Math.max(1, Math.round(p0 * (p1 / p0) ** t));
   }
 
+  /**
+   * Domain strength, 0 to 100: how far up the way from the last place to the first. Each ten times fewer
+   * websites ahead is about 12 points, at the bottom as at the top.
+   */
   strengthOf(place: number): number {
     return Math.round(1000 * (1 - Math.log10(Math.max(1, place)) / Math.log10(this.sites))) / 10;
   }
 }
 
+// reading
+
 export interface Link {
   id: number;
+  /** what it adds to the score, before the 0.85 */
   share: number;
 }
 
@@ -117,6 +135,7 @@ export class Book {
     const meta = JSON.parse(readFileSync(join(dir, 'meta.json'), 'utf8')) as Meta;
     const idx = readFileSync(join(dir, 'names.idx'));
     const blocks = Math.ceil(meta.sites / TOGETHER);
+    // Copied out of the file's buffer, so the numbers sit where the processor wants them.
     const numbers = new Uint32Array(idx.buffer.slice(idx.byteOffset, idx.byteOffset + (blocks + 1) * 8));
     return new Book(
       dir,
@@ -164,6 +183,7 @@ export class Book {
       .split('\n');
   }
 
+  /** The number of a website on this map, or null when the map has never met it. */
   async find(host: string): Promise<number | null> {
     const name = backwards(host);
     const b = new TextEncoder().encode(name);
@@ -179,6 +199,7 @@ export class Book {
     return at < 0 ? null : lo * TOGETHER + at;
   }
 
+  /** The names of these websites, as people write them. */
   async names(ids: number[]): Promise<Map<number, string>> {
     const blocks = new Map<number, number[]>();
     for (const id of ids) {
@@ -187,6 +208,7 @@ export class Book {
     }
     const out = new Map<number, string>();
     const list = [...blocks];
+    // Eight at a time: a shared disk answers these quicker together, and nobody else waits for all of them.
     for (let i = 0; i < list.length; i += 8)
       await Promise.all(
         list.slice(i, i + 8).map(async ([n, want]) => {
@@ -197,6 +219,10 @@ export class Book {
     return out;
   }
 
+  /**
+   * The same small number for many websites. Near ones are read together, so a long list is one walk through
+   * the file.
+   */
   private async numbers(name: string, width: 2 | 4, ids: number[]): Promise<Map<number, number>> {
     const sorted = [...new Set(ids)].sort((a, b) => a - b);
     const out = new Map<number, number>();
@@ -224,6 +250,7 @@ export class Book {
   places = (ids: number[]) => this.numbers('place.bin', 4, ids);
   gives = (ids: number[]) => this.numbers('gives.bin', 2, ids);
 
+  /** Who links to this website: how many, and the ones kept, those that add most first. */
   async links(id: number): Promise<{ count: number; kept: Link[] }> {
     const mark = Math.floor(id / LINKS_TOGETHER);
     const at = new Float64Array((await this.read('links.idx', mark * 8, 16)).slice().buffer);
@@ -252,9 +279,12 @@ export class Book {
   }
 }
 
+// the one in use
+
 const bookHome = (): string => process.env.LINKBOOK_DIR || join(process.env.DATA_DIR || '.data', 'linkbook');
 
-function booksIn(home = bookHome()): Array<{ dir: string; meta: Meta }> {
+/** Whole books on the disk, newest map first. */
+export function booksIn(home = bookHome()): Array<{ dir: string; meta: Meta }> {
   if (!existsSync(home)) return [];
   const out: Array<{ dir: string; meta: Meta }> = [];
   for (const name of readdirSync(home)) {
@@ -276,6 +306,7 @@ export function theBook(now = Date.now()): Book | null {
   if (newest && newest.dir !== current?.dir) {
     const old = current;
     current = Book.open(newest.dir);
+    // Whoever is still reading the old one gets to finish.
     if (old)
       setTimeout(
         () => void old.close().catch((e) => console.error('[linkbook] closing the old book', (e as Error).message)),
@@ -285,11 +316,22 @@ export function theBook(now = Date.now()): Book | null {
   return newest ? current : (current = null);
 }
 
+/** Tests, and a book that was just made. */
+export function bookAgain(b: Book | null = null): void {
+  current = b;
+  looked = b ? Date.now() + 1e12 : 0;
+}
+
+/**
+ * For the health page: which map is in use, and how many days ago the book of it was made. A new map comes
+ * about once a month.
+ */
 export function bookAge(now = Date.now()): { map: string; days: number } | null {
   try {
     const book = theBook(now);
     return book && { map: book.meta.map, days: Math.floor((now - book.meta.at) / 86_400_000) };
   } catch (e) {
+    // A book that can't be opened is a matter of its own; the health page still answers for everything else.
     console.error('[linkbook] the book did not open', (e as Error).message);
     return null;
   }

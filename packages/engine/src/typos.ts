@@ -1,8 +1,13 @@
 import { compactName, words } from './text';
 
+/**
+ * How people really get a name wrong. Not every possible typo: the ones that happen. Dropped letters, swapped
+ * letters, spelling by sound, spaces, and number words written as numbers.
+ */
 export interface Variant {
   text: string;
   how: string;
+  /** 0-1: rough likelihood, used only to pick which ones to test first */
   likely: number;
 }
 
@@ -35,6 +40,7 @@ const NEAR: Record<string, string> = {
   m: 'nj',
 };
 
+/** Spelling by sound: what someone who only heard the name would type. */
 const SOUNDS: Array<[RegExp, string, string]> = [
   [/ph/g, 'f', 'spelled by sound'],
   [/f/g, 'ph', 'spelled by sound'],
@@ -78,6 +84,7 @@ const NUMBER_WORDS: Record<string, string> = {
 };
 const DIGIT_WORDS = Object.fromEntries(Object.entries(NUMBER_WORDS).map(([w, d]) => [d, w]));
 
+/** Common short words, to see where a name splits into two ("clipfen" → "clip fen"). */
 const COMMON = new Set(
   'air app ask bank base bit blue book box buy cal call card care cart cash chat clip cloud code coin cool copy cut data day deal desk dev doc dot easy edit email fast file find fit flow form free fun gen get go good grow hub idea in info jet just key kit lab land last lead learn life lift light line link list live local log look loop mail make map mark market meet mind mint more my name net new next note now one open pad page paste path pay pen pick pin pixel plan play plus pod post pro push quick read real rent rev ring road run safe sale save scan seo send shop show sign site sky slot smart snap social soft spot stack star start store sum super swift sync tab tag talk task team tech ten test text time tip tool top track trip true type up view wall way web well wise word work write zen zip'.split(
     ' ',
@@ -107,6 +114,7 @@ export function spellingVariants(written: string, limit = 30): Variant[] {
   };
   if (name.length < 3) return [];
 
+  // Words and numbers: "clipfen" → "clip fen", "clip-fen", "clip10", "clipfen10".
   for (const s of splits(name, written)) {
     add(s, 'written as two words', 0.9);
     add(s.replace(' ', '-'), 'written with a hyphen', 0.55);
@@ -122,6 +130,8 @@ export function spellingVariants(written: string, limit = 30): Variant[] {
   if (trailing && DIGIT_WORDS[trailing[2]!])
     add(trailing[1]! + DIGIT_WORDS[trailing[2]!], 'digit written as a word', 0.8);
 
+  // A letter left out. Most often one of two consonants side by side ("clipfen" → "clipen", "cliten"),
+  // because the word still sounds right. Dropping a vowel rarely does.
   const isVowel = (c: string | undefined) => c !== undefined && 'aeiouy'.includes(c);
   for (let i = 0; i < name.length; i++) {
     const ch = name[i]!;
@@ -134,19 +144,23 @@ export function spellingVariants(written: string, limit = 30): Variant[] {
     if (i === name.length - 1) likely -= 0.1;
     add(name.slice(0, i) + name.slice(i + 1), doubled ? 'double letter written once' : 'a letter left out', likely);
   }
+  // Two letters swapped.
   for (let i = 0; i < name.length - 1; i++) {
     if (name[i] === name[i + 1]) continue;
     add(name.slice(0, i) + name[i + 1] + name[i] + name.slice(i + 2), 'two letters swapped', i === 0 ? 0.25 : 0.5);
   }
+  // Spelled by sound.
   for (const [from, to, how] of SOUNDS) {
     if (from.test(name)) add(name.replace(from, to), how, 0.7);
     from.lastIndex = 0;
   }
+  // A letter doubled.
   for (let i = 1; i < name.length; i++) {
     const ch = name[i]!;
     if ('aeiou'.includes(ch) || ch === name[i - 1] || ch === name[i + 1]) continue;
     add(name.slice(0, i) + ch + name.slice(i), 'a letter typed twice', 0.3);
   }
+  // Fingers next to the right key.
   for (let i = 1; i < name.length; i++) {
     const near = NEAR[name[i]!];
     if (near) for (const k of near.slice(0, 2)) add(name.slice(0, i) + k + name.slice(i + 1), 'a nearby key', 0.22);
@@ -156,6 +170,7 @@ export function spellingVariants(written: string, limit = 30): Variant[] {
   return [...found.values()].sort((a, b) => b.likely - a.likely).slice(0, limit);
 }
 
+/** Is the name itself hard? 0 easy, 100 hard. With reasons a person would recognise. */
 export function spellRisk(written: string): { risk: number; notes: string[] } {
   const name = compactName(written);
   const notes: string[] = [];

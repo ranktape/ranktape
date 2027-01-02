@@ -10,23 +10,35 @@ import {
   verifyStripe,
 } from './verify';
 
+/**
+ * Payment providers: check the webhook signature, then turn the provider's event into our PaymentEvent.
+ * Attribution comes from the "rt_ref" value the site passes into the payment (metadata / notes / custom
+ * data), from the customer id (renewals), or from the email.
+ */
 type PaymentKind = 'payment' | 'renewal' | 'refund' | 'link';
 
 export interface PaymentEvent {
   kind: PaymentKind;
+  /** unique per provider transaction (refunds use their own id) */
   txId: string;
+  /** major units (29.99), always positive; refunds are subtracted by us */
   amount: number;
   currency: string;
   at: number;
   customerId?: string;
   email?: string;
+  /** ranktape.ref() value: v_<visitor> or p_<pageview> (also accepts a raw visitor id) */
   ref?: string;
   product?: string;
   subscriptionId?: string;
+  /** Shopify-style landing page + referrer, when no ref was passed */
   landingUrl?: string;
   referrer?: string;
+  /** other ids this payment can have in the address of the page the buyer returns to */
   returnIds?: string[];
+  /** refunds: the payment(s) this refund belongs to, so it is subtracted from the same source */
   originalTxIds?: string[];
+  /** refunds: amount is the running refunded total for the original payment (we record the difference) */
   cumulative?: boolean;
 }
 
@@ -36,13 +48,18 @@ export interface Provider {
   verify(headers: Headers, raw: string, secret: string, now: number): boolean;
   sign(raw: string, secret: string, now: number): Record<string, string>;
   parse(body: unknown, headers: Headers, now: number): PaymentEvent[];
+  /** the header its signature comes in: missing means the webhook was saved without a secret */
   signedBy: string;
+  /** the name of the event, as the provider's own webhook settings call it */
   eventOf(body: unknown, headers: Headers): string | undefined;
+  /** what the customer must do in the provider's dashboard */
   setup: {
     events: string[];
     secretLabel: string;
     refHow: string;
+    /** events parse() also reads, if the owner picked one of them instead */
     alsoRead?: string[];
+    /** where the owner fixes a wrong secret, in the provider's own words */
     secretFix?: string;
   };
 }
@@ -54,7 +71,11 @@ const refFrom = (...vals: unknown[]): string | undefined => {
   return undefined;
 };
 const meta = (m: J | undefined | null) =>
-  m && typeof m === 'object' ? refFrom(m.omh_ref, m.omh_vid, m.ranktape_ref) : undefined;
+  m && typeof m === 'object' ? refFrom(m.rt_ref, m.rt_vid, m.ranktape_ref) : undefined;
+/**
+ * Polar keeps one place for "your own reference" on a link (reference_id). Ours when it has our shape; the
+ * owner may use it too.
+ */
 const ourReference = (v: unknown): string | undefined =>
   typeof v === 'string' && /^[pv]_[A-Za-z0-9]{8,40}$/.test(v) ? v : undefined;
 const str = (v: unknown) => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : undefined);
@@ -182,6 +203,8 @@ export const PROVIDERS: Provider[] = [
           ];
         }
         case 'payment_intent.succeeded': {
+          // Only payments made outside Checkout/Invoices that carry our ref (Checkout ones are deduped by
+          // id).
           const ref = meta(o.metadata);
           if (!ref || o.invoice) return [];
           return [
@@ -209,6 +232,8 @@ export const PROVIDERS: Provider[] = [
     eventOf: (b) => str((b as J)?.event),
     setup: {
       events: ['payment.captured', 'subscription.charged', 'refund.processed'],
+      // order.paid comes at the same moment as payment.captured, for the same payment: it's counted once
+      // (pay:<id>).
       alsoRead: ['order.paid', 'refund.created'],
       secretLabel: 'Webhook secret',
       refHow: 'Add notes: { ranktape_ref: ranktape.ref() } when you create the order or subscription.',
@@ -562,7 +587,7 @@ export const PROVIDERS: Provider[] = [
       const topic = h.get('x-shopify-topic');
       if (topic === 'orders/paid') {
         const cur = String(b.currency || 'USD').toUpperCase();
-        const attr = (b.note_attributes ?? []).find((a: J) => a?.name === 'omh_ref')?.value;
+        const attr = (b.note_attributes ?? []).find((a: J) => a?.name === 'rt_ref')?.value;
         return [
           {
             kind: 'payment',
@@ -600,19 +625,20 @@ export const PROVIDERS: Provider[] = [
     verify: (h, raw, secret) => verifyHmacBase64(h.get('x-wc-webhook-signature'), raw, secret),
     sign: (raw, secret) => ({ 'x-wc-webhook-signature': hmac(secret, raw, 'base64') }),
     signedBy: 'x-wc-webhook-signature',
+    // WooCommerce names its topics "order.updated"; its settings page calls that one "Order updated".
     eventOf: (_b, h) => h.get('x-wc-webhook-topic') ?? undefined,
     setup: {
       events: ['Order updated'],
       alsoRead: ['order.updated', 'order.created'],
       secretLabel: 'Webhook secret',
-      refHow: 'Install the RankTape WordPress plugin: it saves omh_ref on every order automatically.',
+      refHow: 'Install the RankTape WordPress plugin: it saves rt_ref on every order automatically.',
     },
     parse(b: J, _h, now) {
       if (!b || typeof b !== 'object' || !b.id) return [];
       const cur = String(b.currency || 'USD').toUpperCase();
       const out: PaymentEvent[] = [];
       if (b.status === 'processing' || b.status === 'completed') {
-        const ref = refFrom((b.meta_data ?? []).find((m: J) => m?.key === 'omh_ref' || m?.key === '_omh_ref')?.value);
+        const ref = refFrom((b.meta_data ?? []).find((m: J) => m?.key === 'rt_ref' || m?.key === '_rt_ref')?.value);
         out.push({
           kind: 'payment',
           txId: `order:${b.id}`,
@@ -644,12 +670,22 @@ export function providerById(id: string): Provider | undefined {
   return PROVIDERS.find((p) => p.id === id);
 }
 
+/**
+ * API keys people paste by mistake where the webhook's secret goes. RankTape never needs one in the
+ * dashboard, so it's turned away instead of being stored as if it were the secret.
+ */
 export function looksLikeApiKey(value: string): boolean {
   return /^(sk|rk|pk)_(live|test)_|^rzp_(live|test)_|^pdl_(live|sdbx)_apikey|^polar_(oat|pat)_|^cfsk_|^shp(at|ca|pa)_|^c[ks]_[0-9a-f]{40}$|^eyJ[\w-]+\.eyJ/.test(
     value.trim(),
   );
 }
 
+/**
+ * Test-mode deliveries prove the connection works but never count as revenue. These companies say so in the
+ * event itself. The rest (Razorpay, Paddle, Polar, Dodo, Cashfree) send test events that look like live ones,
+ * from a separate test webhook: those are told apart by the secret they're signed with (integrations.ts, the
+ * test secret).
+ */
 export function isTestEvent(providerId: string, b: unknown): boolean {
   if (!b || typeof b !== 'object') return false;
   const o = b as J;
@@ -665,10 +701,19 @@ export function isTestEvent(providerId: string, b: unknown): boolean {
   }
 }
 
+/** Providers where the site owner chooses the webhook secret, so we can generate a strong one for them. */
 export const OWNER_CHOSEN_SECRET = new Set(['razorpay', 'lemonsqueezy', 'woocommerce']);
 
+/**
+ * Providers whose test events look exactly like live ones and come from a separate test webhook. We make a
+ * second secret for that webhook, so the signature says which mode sent it.
+ */
 export const TEST_SECRET_WE_MAKE = new Set(['razorpay']);
 
+/**
+ * Is this an event we read, whether or not it turned out to be a sale (a free order, a subscription's first
+ * charge)?
+ */
 export function readsEvent(p: Provider, event: string | undefined): boolean {
   if (!event) return true;
   const e = event.toLowerCase();

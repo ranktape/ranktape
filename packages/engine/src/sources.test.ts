@@ -318,6 +318,7 @@ describe('who is behind an address', () => {
         links: [main('https://developers.acme.com/docs/api/search'), main('https://www.rfc-editor.org/rfc/rfc9110')],
       },
     ];
+    // Only the outside page counts for acme's documentation: one organisation, so it isn't kept.
     expect(pickSources({ pages, ownDomain: 'mine.example' }).map((x) => [x.url, x.citedBy])).toEqual([
       ['https://www.rfc-editor.org/rfc/rfc9110', 2],
     ]);
@@ -392,6 +393,7 @@ describe('a site that only looks like documentation', () => {
       { url: 'https://a.example/x', links: [main(doc)] },
       { url: 'https://www.a.example/y', links: [main(doc)] },
     ];
+    // Two pages, one organisation: not enough.
     expect(pickSources({ pages: one, ownDomain: 'mine.example' })).toEqual([]);
     const two = [
       { url: 'https://a.example/x', links: [main(doc)] },
@@ -548,10 +550,12 @@ describe('words from other websites', () => {
     ).toBe('Accept a payment');
     expect(titleOf('\n\n#   Spaced   out  \n')).toBe('Spaced out');
     expect(titleOf(`# ${'x'.repeat(500)}`).length).toBeLessThanOrEqual(140);
+    // Not a name: a second-level heading, text that doesn't start with one, or a web page with no title.
     expect(titleOf('## Index\n# Later')).toBe('');
     expect(titleOf('Some words\n# A heading further down')).toBe('');
     expect(titleOf('# <script>alert(1)</script>')).toBe('');
     expect(titleOf('# Heading\n<html><body>a web page after all</body></html>')).toBe('');
+    // Text about code is still text.
     expect(titleOf('# Buttons\n\nUse `<button>` for actions.')).toBe('Buttons');
     expect(titleOf('<html><body><h1># not a title</h1></body></html>')).toBe('');
   });

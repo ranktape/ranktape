@@ -1,6 +1,12 @@
 import type { Proof } from '@ranktape/shared/src/road';
 import { mapName } from './open';
 
+/**
+ * The page behind the first step of a road, where the start lets anybody look it up: Hacker News and
+ * Wikipedia both say which of their pages link to a website. So the step that surprises people can be opened
+ * and read. Only the website the start links to is named to them, never who asked or for whom. No answer in
+ * time is no proof, and the road still stands.
+ */
 const WAIT = 2500;
 const kept = new Map<string, { at: number; proof: Proof | null }>();
 const KEPT = 2000;

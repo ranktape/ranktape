@@ -19,6 +19,7 @@ beforeAll(async () => {
   key = (await createApiKey(teamId, 'eras', 'read', user.id)).key;
 });
 
+/** Every request the newest app sends, and what came back. */
 async function newestApp(path = '/mcp?tools=all') {
   const seen: Array<{ method: string; status: number; type: string }> = [];
   const client = new Client({ name: 'newest', version: '1' }, { versionNegotiation: { mode: 'auto' } });
@@ -61,6 +62,7 @@ describe('the newest AI apps (28 July 2026)', () => {
     expect(client.getNegotiatedProtocolVersion()).toBe(NEW);
     expect(client.getServerVersion()?.name).toBe('RankTape');
     expect(client.getInstructions()).toContain('RankTape');
+    // Our lists only change with a release, so no app is invited to hold a line open and wait for a change.
     const can = client.getServerCapabilities()!;
     expect([can.tools?.listChanged, can.prompts?.listChanged, can.resources?.listChanged]).toEqual([
       false,
@@ -73,6 +75,7 @@ describe('the newest AI apps (28 July 2026)', () => {
     const r = await client.callTool({ name: 'list_sites', arguments: {} });
     expect(r.isError).toBeFalsy();
     expect((r.content as Array<{ text: string }>)[0]!.text).toContain('eras.example');
+    // Not one greeting, and one plain answer to each request: nothing is held open.
     expect(seen.map((s) => s.method)).toEqual(['server/discover', 'tools/list', 'tools/call']);
     expect(seen.every((s) => s.status === 200 && s.type.includes('application/json'))).toBe(true);
     await client.close();
@@ -110,6 +113,7 @@ describe('the newest AI apps (28 July 2026)', () => {
 
   test('a skill only names tools we have', async () => {
     const { client } = await newestApp();
+    // These are parts of an answer the skills point at, not tools.
     const known = new Set([...(await client.listTools()).tools.map((t) => t.name), 'how', 'unread', 'how_to_install']);
     for (const n of readdirSync(SKILLS_FOLDER).filter((x) => !x.startsWith('.'))) {
       const named = [

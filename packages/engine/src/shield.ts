@@ -2,11 +2,15 @@ import { CLAIMS, claimOf, type Claim } from './rulebook';
 
 export interface Never {
   id: string;
+  /** what it is, in a few plain words */
   name: string;
+  /** the rules that forbid it */
   claims: string[];
+  /** does this step say it? */
   says: (step: string) => boolean;
 }
 
+// One or a few words in between, so "buy 50 cheap backlinks" reads like "buy backlinks".
 const W = (n: number) => `(?:[\\w'’,-]+\\s+){0,${n}}`;
 const any =
   (...res: RegExp[]) =>
@@ -86,6 +90,7 @@ export const NEVER: Never[] = [
         `\\b(split\\w*|spread\\w*|divid\\w*|scatter\\w*|distribut\\w*)\\s+(?!${W(3)}(guest|links?|backlinks?)\\b)${W(3)}(articles?|pages?|content|posts?|blog|tools?|sites?|websites?|keywords)\\s+${W(3)}(across|over|among|between|onto|into)\\s+${W(3)}(domains?|domain names?|(new|own|separate|different|more)\\s+(web)?sites?)\\b`,
         'i',
       ),
+      // "build 5 more websites for the same keywords", "a second site to rank twice"
       new RegExp(
         `\\b(mak\\w*|build\\w*|creat\\w*|launch\\w*|set(ting)? up|buy\\w*|register\\w*|open\\w*)\\s+${W(3)}(\\d+|two|three|four|five|ten|several|many|multiple|more|second|another|extra)\\s+${W(2)}(domains?|domain names?|websites?|sites?)\\s+${W(6)}(to rank|rank (twice|for)|ranking (twice|for)|(the )?same (keywords?|search(es)?|content|pages?|product|thing)|more (keywords|searches))\\b`,
         'i',
@@ -136,9 +141,14 @@ for (const n of NEVER)
 export interface Refusal {
   id: string;
   name: string;
+  /** the written rules behind it, each with its page and words */
   rules: Claim[];
 }
 
+/**
+ * What in a planned step the Shield refuses, with the written rules behind each. Empty: none of them is
+ * named.
+ */
 export function shieldCheck(step: string): Refusal[] {
   const s = step.replace(/\s+/g, ' ').slice(0, 2000);
   return NEVER.filter((n) => n.says(s)).map((n) => ({
@@ -148,10 +158,12 @@ export function shieldCheck(step: string): Refusal[] {
   }));
 }
 
+/** A place's own written rules (a launch place's id, like 'hackernews'). Empty: none we can quote and check. */
 export function placeRules(place: string): Claim[] {
   return CLAIMS.filter((c) => c.topic === 'shield' && c.place === place);
 }
 
+/** Every place with written rules in the Shield. */
 export const SHIELD_PLACES: string[] = [
   ...new Set(CLAIMS.filter((c) => c.topic === 'shield' && c.place).map((c) => c.place!)),
 ];

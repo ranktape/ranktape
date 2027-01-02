@@ -67,13 +67,15 @@ describe('what a connected AI or a key may not do', () => {
     expect(((await hush.json()) as { error: string }).error).toContain(
       'Only a signed-in person can say a page was removed on purpose',
     );
-    const cookie = `omh_s=${await createSession(o.user.id)}`;
+    // the owner, signed in, can
+    const cookie = `rt_s=${await createSession(o.user.id)}`;
     const mine = await app.request(`/api/sites/${o.site.id}/grow/risks/dismiss`, {
       method: 'POST',
       headers: { Cookie: cookie, Origin: config.appOrigin, 'Content-Type': 'application/json' },
       body: '{}',
     });
     expect(mine.status).toBe(200);
+    // a stranger's key sees nothing
     const other = await owner('alarm-other');
     expect((await asKey(other.key, 'GET', `/api/sites/${o.site.id}/grow/risks`)).status).toBeGreaterThanOrEqual(403);
   });

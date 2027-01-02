@@ -40,6 +40,12 @@ import { askHidden, bold, canAsk, CliError, dim, flag, green, has, note, red, sa
 import { canOpenBrowser, DEFAULT_OPTIONS, openBrowser, signIn, type SetupOptions } from './connect';
 import { orElse, tell } from '@ranktape/engine';
 
+/**
+ * Everything needed to connect a project to RankTape, in one command an AI agent (or a person) can run:
+ *   ranktape setup        → sign in once, put the tag in the code, connect payments, confirm it works
+ * Each step also shows up live in the owner's dashboard.
+ */
+
 interface SetupStatus {
   site: { id: string; domain: string };
   tag: string;
@@ -65,13 +71,19 @@ interface SetupStatus {
   }>;
   server_is_public: boolean;
   next: 'install' | 'payments' | 'done';
+  /** what's left, saved on the server until it's really done (newer servers) */
   todo?: Array<{ key: string; who: 'owner' | 'ai'; text: string; action?: string }>;
+  /** the same, worded for an AI */
   next_steps?: string[];
+  /** where Grow's loop stands (map, check, fix, measure) and the one next move, in command-line words */
   grow_loop?: { at: string; next: string };
+  /** what the owner lets their AI do here (newer servers) */
   options?: SetupOptions;
+  /** the link that sends the owner's own test visit, and what happened to the last one (newer servers) */
   test_visit?: { url: string; last: { at: number; outcome: string; host: string; path: string } | null };
 }
 
+/** Something still to do, shown in the owner's dashboard until it's done. */
 interface TodoIn {
   key: string;
   who: 'owner' | 'ai';
@@ -105,8 +117,13 @@ const tick = (s: string, detail = '') => note(`  ${green('✓')} ${s}${detail ? 
 const warn = (s: string, detail = '') => note(`  ${yellow('!')} ${s}${detail ? dim(`  ${detail}`) : ''}`);
 const fail = (s: string, detail = '') => note(`  ${red('✗')} ${s}${detail ? dim(`  ${detail}`) : ''}`);
 
+/** What's on its way to the dashboard, in order. */
 let reports: Promise<unknown> = Promise.resolve();
 
+/**
+ * Tell the dashboard what just happened, and what's left. Sent in the background: reporting never holds up
+ * the work.
+ */
 function report(
   link: SiteLink,
   step: string,
@@ -121,12 +138,14 @@ function report(
   );
 }
 
+/** Before reading what's left from the server, or leaving: let the reports land, but never wait long. */
 export async function reportsSent(ms = 6000): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([reports, new Promise((done) => (timer = setTimeout(done, ms)))]);
   clearTimeout(timer);
 }
 
+/** A status already fetched this run, so the next step doesn't ask the same thing again. */
 const firstLook = new Map<string, SetupStatus>();
 async function statusFrom(link: SiteLink, path: string): Promise<SetupStatus> {
   const had = firstLook.get(path);
@@ -137,6 +156,10 @@ async function statusFrom(link: SiteLink, path: string): Promise<SetupStatus> {
   return call<SetupStatus>(link, 'GET', path);
 }
 
+/**
+ * The tag in this folder's code? Only asked when the live site doesn't have it. Never fails: another folder
+ * just says no.
+ */
 function tagInCode(a: Args, s: SetupStatus): boolean {
   try {
     return (
@@ -154,6 +177,13 @@ const tagLiveIn = (s: SetupStatus): boolean | null => (s.page?.online ? s.page.h
 const OPENED_FOR = 10 * 60_000;
 const openedFile = () => join(homeDir(), 'test-visits.json');
 
+/**
+ * The tag is live and nobody has visited yet: open the owner's own site once in their browser, with the mark
+ * that makes it a test visit (apps/server/src/setup/first-visit.ts), so the first visit is theirs and the
+ * dashboard turns green while they watch. Once per site in ten minutes, never with --no-open, never where no
+ * browser can open. Gives back the link when it is for the owner to open (shown, not opened), or null when
+ * there's nothing to do.
+ */
 export function sendTestVisit(a: Args, s: SetupStatus, now = Date.now()): { url: string; opened: boolean } | null {
   const url = s.test_visit?.url;
   if (!url || !s.page?.has_tag || s.tracking.receiving || s.tracking.ever) return null;
@@ -186,6 +216,11 @@ function verdictFor(s: SetupStatus, inCode: boolean, deployFailed?: string | nul
   });
 }
 
+/**
+ * What's left, told straight. With the tag in the code and only missing from the live site, "add it back"
+ * would send an AI to edit what's already right: the step is to deploy. With nothing else left and no visit
+ * yet, the step is to visit.
+ */
 function honest(s: SetupStatus, v: Verdict): SetupStatus {
   const todo = s.todo ?? [];
   const steps = s.next_steps ?? [];
@@ -193,6 +228,8 @@ function honest(s: SetupStatus, v: Verdict): SetupStatus {
   const stale = (key: string) =>
     (v.state === 'deploy' || v.state === 'deploy_failed') && (key === 'lost' || key === 'install');
   const kept = todo.map((t, i) => ({ t, step: steps[i] ?? t.text })).filter((x) => !stale(x.t.key));
+  // A deploy that failed is said in the verdict, with its reason. Nothing else already says what to do: this
+  // does.
   const covered = kept.some((x) => x.t.key === 'deploy' || x.t.key === 'visit');
   if (!covered) kept.unshift({ t: { key: v.state, who: 'ai', text: v.say }, step: v.say });
   return { ...s, todo: kept.map((x) => x.t), next_steps: kept.map((x) => x.step) };
@@ -205,9 +242,12 @@ const LOOP_WORDS: Record<string, string> = {
   measure: 'nothing waiting',
 };
 
+/** "What's left", for a person at the terminal. An AI gets the same list as next_steps in the JSON. */
 function printLeft(s: SetupStatus): void {
+  // Only once the site is tracked: while it is being set up, setup is the one thing to do.
   if (s.grow_loop && s.tracking.ever) {
     note();
+    // Read by an AI: the move in full. A person gets the few words, and the dashboard has the rest.
     note(
       `  ${bold('Grow')}  ${!process.stdout.isTTY ? s.grow_loop.next : (LOOP_WORDS[s.grow_loop.at] ?? s.grow_loop.at)}`,
     );
@@ -215,6 +255,7 @@ function printLeft(s: SetupStatus): void {
   if (!s.todo?.length) return;
   note();
   if (!process.stdout.isTTY && s.next_steps?.length) {
+    // Read by an AI (its output isn't a terminal): the same list, in the words meant for it.
     note(`  ${bold('Next steps, for the AI running this:')}`);
     s.next_steps.forEach((t, i) => note(`  ${i + 1}. ${t}`));
     return;
@@ -238,6 +279,10 @@ function theDomain(a: Args): string | undefined {
   return given ? bareDomain(given) : undefined;
 }
 
+/**
+ * The server this run is meant for, when it was chosen (--app, RANKTAPE_URL, or the server this copy came
+ * from).
+ */
 const chosenApp = (a: Args): string | undefined =>
   (flag(a, 'app') || fromEnv('URL') || downloadedFrom() || undefined)?.replace(/\/+$/, '');
 
@@ -245,6 +290,7 @@ function existingLink(a: Args, domain: string | undefined): SiteLink | null {
   const link = currentLink(domain);
   if (!link || (domain && link.domain !== domain)) return null;
   const app = chosenApp(a);
+  // Connected to another RankTape: this run is for a different one.
   return app && link.app !== app ? null : link;
 }
 
@@ -266,6 +312,7 @@ async function workingLink(a: Args, domain: string | undefined, path = '/setup')
   }
 }
 
+/** The site this folder belongs to. Signs in when there's none yet. */
 async function linked(a: Args, path = '/setup'): Promise<SiteLink & { options?: SetupOptions }> {
   const domain = theDomain(a) ?? (allLinks().length ? undefined : guessDomain(process.cwd()));
   const existing = await workingLink(a, domain, path);
@@ -278,6 +325,8 @@ async function linked(a: Args, path = '/setup'): Promise<SiteLink & { options?: 
     );
   return signIn(a, appFrom(a), domain);
 }
+
+// install
 
 function applyChanges(changes: Change[]): void {
   for (const c of changes) writeFileSync(join(process.cwd(), c.file), c.after);
@@ -362,6 +411,7 @@ const changedFiles = (plan: InstallPlan): string => {
   return `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`;
 };
 
+/** Going live is the owner's call. Until the tag shows up on the live site, it stays on their list. */
 async function askToDeploy(link: SiteLink, plan: InstallPlan): Promise<void> {
   const n = new Set(plan.changes.map((c) => c.file)).size;
   report(link, 'deploy', 'warn', 'Waiting for the site to be deployed', {
@@ -402,6 +452,9 @@ export async function installCommand(a: Args): Promise<void> {
   else say('Deploy your site and open it once. Your dashboard updates the moment the first visit arrives.');
 }
 
+// AI reads
+
+/** Adds the small file that shows when AI apps read the site, or checks that it works once deployed (--test). */
 export async function readsCommand(a: Args): Promise<void> {
   const link = await linked(a);
   if (has(a, 'test')) {
@@ -452,19 +505,28 @@ export async function readsCommand(a: Args): Promise<void> {
   else if (plan.already) say(`Check it with: ${cliLine(link.app)} reads --test`);
 }
 
+// payments
+
 export interface PayResult {
   provider: string;
   name: string;
   status: 'connected' | 'already' | 'by_hand' | 'failed' | 'needs_key';
+  /** a signed event went through the public webhook address and past the signature check with the saved secret */
   proved?: boolean;
   mode?: 'live' | 'test';
+  /** the owner gave us the signing secret, so we didn't create the webhook ourselves */
   secret_only?: boolean;
   webhook_url?: string;
   where?: string;
   message?: string;
+  /** for an AI: the link where the owner finishes this in the dashboard, with one paste */
   owner_step?: string;
   link_each_sale?: string;
   checkout_code?: CheckoutSpot[];
+  /**
+   * old RankTape webhooks at the payment company that led nowhere (the site was removed and added again),
+   * removed
+   */
   removed_old_webhooks?: number;
 }
 
@@ -475,6 +537,10 @@ const BY_HAND: Record<string, string> = {
   woocommerce: "RankTape's payments page: type the store's address, then press Approve on the store",
 };
 
+/**
+ * "Saved" isn't proof. The server sends one signed event through its public webhook address, the way the
+ * payment company will, and records nothing. Returns what's wrong, or null when it worked.
+ */
 async function proveConnected(
   link: SiteLink,
   provider: string,
@@ -489,6 +555,7 @@ async function proveConnected(
   return proof.ok ? null : (proof.problem ?? 'The connection could not be checked.');
 }
 
+/** Connects one payment company as far as a computer can. */
 async function connectOne(
   a: Args,
   link: SiteLink,
@@ -531,6 +598,7 @@ async function connectStep(
     return { ...base, status: 'connected', secret_only: true };
   }
 
+  // Creates the address (without a secret yet), or returns the one we already have.
   const made = await call<{ webhookUrl: string; owner_can_finish_here?: string }>(
     link,
     'POST',
@@ -550,6 +618,8 @@ async function connectStep(
   }
 
   if (!AUTOMATIC.has(p.id)) {
+    // A secret we made for it is shown to the owner in the dashboard, signed in, never here: this output goes
+    // to an AI.
     const finish =
       made.owner_can_finish_here ??
       `${link.app}/?site=${encodeURIComponent(link.domain)}&view=settings&tab=payments&pay=${p.id}`;
@@ -564,7 +634,9 @@ async function connectStep(
   }
 
   let key = flag(a, 'key') ?? findKey(p.id, env)?.value;
+  // Where the project keeps it, when it says so: the Mac's Keychain or 1Password.
   const named = flag(a, 'key-from') ?? keyRefFor(process.cwd(), p.id);
+  // Or where the project's own scripts read it from, in the Mac's Keychain.
   const ref = named ?? (key ? undefined : keychainItemFor(process.cwd(), p.id));
   if (!key && ref) {
     if (!KEY_REF.test(ref))
@@ -591,6 +663,9 @@ async function connectStep(
     }
     if (!key) note(dim(`  Nothing found at ${ref}.`));
   }
+  // Live keys usually sit only in the host's settings (Vercel, Supabase, Cloudflare), where they can't be
+  // read back. A person at the keyboard can paste it once; it's used for this one call and never saved or
+  // sent to us.
   if (!key && canAsk() && !has(a, 'json')) {
     note(`  ${p.name} is used here, but its key isn't on this computer.`);
     key =
@@ -608,6 +683,7 @@ async function connectStep(
     };
   }
 
+  // Lemon Squeezy has us choose the secret. The others give us one.
   const chosen = p.id === 'lemonsqueezy' ? randomBytes(24).toString('base64url') : undefined;
   const created = await createWebhook(p.id, key, url, p.events, { secret: chosen, env }).catch((e: unknown) => {
     if (e instanceof ProviderError) return e;
@@ -617,6 +693,8 @@ async function connectStep(
     return { ...base, status: 'failed', webhook_url: url, message: created.message };
   const secret = created.secret ?? chosen;
   if (!secret) return { ...base, status: 'failed', webhook_url: url, message: `${p.name} gave us no secret.` };
+  // A test (sandbox) key made a test webhook: its secret is kept as the test one, so what it sends shows as a
+  // test and never counts, and a live webhook made later sits beside it.
   await call(
     link,
     'POST',
@@ -660,6 +738,7 @@ export function printPay(r: PayResult): void {
     note(dim('      Sales match their visits by themselves. Nothing to change in your checkout.'));
 }
 
+/** What a payment result leaves to do, for the owner's dashboard and for the AI. */
 function payLeft(r: PayResult): { todo?: TodoIn; done?: string[] } {
   const key = `pay:${r.provider}`;
   if (r.status === 'needs_key') {
@@ -704,6 +783,8 @@ function payLeft(r: PayResult): { todo?: TodoIn; done?: string[] } {
         ai: `Connecting ${r.name} failed: ${r.message ?? 'unknown error'}. Fix it, or tell the owner in plain words what they need to do.`,
       },
     };
+  // Connected, and nothing's left: sales match their visits from the page people return to, without touching
+  // checkout.
   return { done: [key, `sale:${r.provider}`] };
 }
 
@@ -740,6 +821,8 @@ export async function payCommand(a: Args): Promise<void> {
   if (has(a, 'json')) say(JSON.stringify({ results }, null, 2));
   if (results.some((r) => r.status === 'failed')) process.exitCode = 1;
 }
+
+// status
 
 function printStatus(s: SetupStatus, v: Verdict): void {
   const t = s.tracking;
@@ -779,6 +862,7 @@ export async function statusCommand(a: Args): Promise<void> {
   const wait = Number(flag(a, 'wait')) || 0;
   const until = Date.now() + wait * 1000;
   let s = await statusFrom(link, '/setup?fresh=1');
+  // Waiting for the first visit: once the tag is live, make one, from the owner's own browser.
   let tested = wait ? sendTestVisit(a, s) : null;
   while (wait && !s.tracking.receiving && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 3000));
@@ -794,12 +878,15 @@ export async function statusCommand(a: Args): Promise<void> {
     note(`  Open this once in a normal browser to send the first visit: ${tested.url}`);
 }
 
+// earth: our planet with live visitors, on the customer's own website
+
 interface WidgetInfo {
   settings: { earth: { enabled: boolean; style: 'card' | 'globe'; theme: string; spot?: 'tag' | 'corner' } };
   verified: string;
   earth: { tag: string; card: string; globe: string };
 }
 
+/** Turn the live Earth on (or off) for this site and give back the exact lines to add to the website. */
 export async function earthCommand(a: Args): Promise<void> {
   const style = flag(a, 'style');
   const theme = flag(a, 'theme');
@@ -852,6 +939,9 @@ export async function earthCommand(a: Args): Promise<void> {
   say(dim(`It stays hidden until the first visitor comes. Proof page: ${w.verified}`));
 }
 
+// setup: all of it
+
+/** What the AI asked for on the command line. It can suggest; the owner decides on the approval screen. */
 function askedFor(a: Args): NonNullable<ProjectScan['ask']> {
   const ask: NonNullable<ProjectScan['ask']> = {};
   if (has(a, 'no-install') || has(a, 'no-tag')) ask.tag = false;
@@ -863,6 +953,7 @@ function askedFor(a: Args): NonNullable<ProjectScan['ask']> {
   return ask;
 }
 
+/** The AI can always do less than the owner allowed. Never more. */
 function narrowed(o: SetupOptions, a: Args): SetupOptions {
   return {
     ...o,
@@ -875,6 +966,7 @@ function narrowed(o: SetupOptions, a: Args): SetupOptions {
   };
 }
 
+/** A deploy command the AI names, when the project doesn't say how it deploys. One plain line. */
 function namedDeploy(a: Args): string | undefined {
   const c = flag(a, 'deploy-command')?.trim();
   if (!c) return undefined;
@@ -895,6 +987,7 @@ const PAY_NAMES: Record<string, string> = {
   woocommerce: 'WooCommerce',
 };
 
+/** One line on what this folder is, before asking for anything. */
 function printScan(scan: ProjectScan, domain?: string): void {
   const parts = [
     scan.framework && scan.pages
@@ -925,17 +1018,23 @@ function printAllowed(o: SetupOptions, by?: string): void {
 }
 
 interface DeployResult {
+  /** the owner allowed deploying */
   approved: boolean;
   command?: string;
   ran: boolean;
   ok?: boolean;
   seconds?: number;
+  /** the tag showed up on the live site afterwards */
   live?: boolean;
+  /** the last lines it printed, when it failed */
   tail?: string[];
+  /** in one line: why it failed */
   reason?: string;
+  /** the connection dropped during the first try, so it ran a second time */
   retried?: boolean;
 }
 
+/** Runs the one deploy command the owner allowed, showing its output as it goes. */
 function runDeploy(command: string): Promise<{ ok: boolean; seconds: number; tail: string[] }> {
   const started = Date.now();
   const tail: string[] = [];
@@ -970,6 +1069,7 @@ function runDeploy(command: string): Promise<{ ok: boolean; seconds: number; tai
   });
 }
 
+/** After a deploy: is the tag on the live site yet? CDNs can take a moment. */
 async function waitForLive(link: SiteLink, seconds: number): Promise<SetupStatus | null> {
   const until = Date.now() + seconds * 1000;
   let s: SetupStatus | null = null;
@@ -991,6 +1091,8 @@ async function deployStep(a: Args, link: SiteLink, o: SetupOptions, plan: Instal
     await askToDeploy(link, plan);
     return result;
   }
+  // Allowed, but with no command of its own (or a different one than the owner saw): the AI deploys the usual
+  // way.
   if (!o.deployCommand || o.deployCommand !== local) {
     const how = o.deployCommand
       ? `The owner allowed \`${o.deployCommand}\`, but this project now deploys differently, so ask the owner before deploying.`
@@ -1045,6 +1147,12 @@ async function deployStep(a: Args, link: SiteLink, o: SetupOptions, plan: Instal
   return result;
 }
 
+/**
+ * Reads by ChatGPT, Claude and other AI apps never run the tag, so the site's own server has to say when they
+ * happen. Where the host allows it (Vercel, Next.js, Netlify, Cloudflare Pages) that's one small file next to
+ * the tag, and it goes out with the same deploy. Elsewhere nothing is written; `ranktape reads` explains the
+ * other ways.
+ */
 async function addReads(
   a: Args,
   link: SiteLink,
@@ -1074,6 +1182,7 @@ export async function setupCommand(a: Args): Promise<void> {
   const before = domain ? await workingLink(a, domain, '/setup?fresh=1') : null;
   let scan: ProjectScan | undefined;
   if (!before) {
+    // What setup would do here, worked out first (reading only) so the owner sees it before saying yes.
     scan = scanProject(cwd, `${app}/tape.js`, domain);
     scan.ask = askedFor(a);
     const asked = namedDeploy(a);
@@ -1089,6 +1198,7 @@ export async function setupCommand(a: Args): Promise<void> {
   tick(before ? 'Connected' : 'Connected this computer', before ? '' : 'first time only');
   report(link, 'connect', 'ok', 'Connected from this computer');
 
+  // Remember the site for this folder, so later commands don't have to ask.
   const project = readProject();
   if (!project.url && !has(a, 'dry-run')) writeProject({ ...project, url: link.domain });
 
@@ -1098,6 +1208,7 @@ export async function setupCommand(a: Args): Promise<void> {
       'This RankTape server only exists on your computer',
       'The tag will not work on a real website until it has a public https address',
     );
+  // Just approved: what the owner chose on that screen. Already connected: what they chose for this site.
   const approved = (link as SiteLink & { options?: SetupOptions }).options;
   const allowed: SetupOptions = { ...DEFAULT_OPTIONS, ...(approved ?? s.options ?? {}) };
   const o = narrowed(allowed, a);
@@ -1131,6 +1242,7 @@ export async function setupCommand(a: Args): Promise<void> {
 
   await reportsSent();
   const seen = await call<SetupStatus>(link, 'GET', '/setup').catch(orElse(s, '[setup] the setup status', link.domain));
+  // Deployed and live, with no visit yet: the owner's own browser makes the first one.
   const tested = deploy.live ? sendTestVisit(a, seen) : null;
   const needsDeploy = Boolean(plan?.changes.length) && !deploy.live;
   const inCode = plan ? !plan.manual && (plan.changes.length > 0 || plan.already.length > 0) : tagInCode(a, seen);

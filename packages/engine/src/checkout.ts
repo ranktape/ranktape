@@ -6,9 +6,15 @@ import { allowed, parseRobots } from './robots';
 import { BOTS } from './probes';
 import { priceInWords } from './price';
 
+/**
+ * Can a shopping AI buy from this site? The same road an AI walks: get in, find something to buy, read its
+ * price, put it in a cart as a guest, reach the checkout. Stops before payment, and never fills in a form.
+ * Without a real browser some of this can't be seen. Then the answer is "can't tell", never a guess.
+ */
 export type RoadStep = 'door' | 'offer' | 'price' | 'cart' | 'checkout';
 export type RoadState = 'pass' | 'fail' | 'unknown';
 
+/** Why a step stopped, in the three ways AIs get stopped, and the plainer ones. */
 export type RoadReason =
   | 'bot_check'
   | 'robots'
@@ -21,18 +27,23 @@ export type RoadReason =
   | 'no_button'
   | 'signin_wall'
   | 'needs_browser'
+  /** the site turned our check away, even as a plain browser, so this step says nothing about AI shoppers yet */
   | 'turned_away';
 
 export interface RoadResult {
   id: RoadStep;
   state: RoadState;
+  /** unknown with no reason means an earlier step stopped the walk, so this one was never reached */
   reason?: RoadReason;
   url?: string;
 }
 
 export interface RoadSignals {
+  /** a Product with an Offer that a machine can read */
   productData: boolean;
+  /** Universal Commerce Protocol file */
   ucp: boolean;
+  /** Agentic Commerce Protocol file */
   acp: boolean;
   llmsTxt: boolean;
 }
@@ -51,6 +62,7 @@ const ORDER: RoadStep[] = ['door', 'offer', 'price', 'cart', 'checkout'];
 const HEADERS = { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/json;q=0.9,*/*;q=0.8' };
 const AGENTS = BOTS.filter((b) => ['ChatGPT-User', 'Claude-User', 'Perplexity-User'].includes(b.token));
 
+/** Answers that mean a robot check stopped us, not a broken page. */
 export function isBotCheck(r: Pick<FetchResult, 'status' | 'headers' | 'text'>): boolean {
   if (r.headers.get('cf-mitigated') === 'challenge' || r.headers.get('x-amzn-waf-action')) return true;
   const page = r.text.slice(0, 20_000);
@@ -63,6 +75,7 @@ export function isBotCheck(r: Pick<FetchResult, 'status' | 'headers' | 'text'>):
   );
 }
 
+/** A refusal of any kind: a robot check, "forbidden", or "too many requests". */
 const REFUSED = new Set([401, 403, 429, 430, 503]);
 const turnedAway = (r: Pick<FetchResult, 'status' | 'headers' | 'text'>) => isBotCheck(r) || REFUSED.has(r.status);
 
@@ -103,6 +116,7 @@ function offerIn(data: Record<string, unknown>): ProductFacts | null {
   for (const item of list) {
     const type = item['@type'];
     const types = Array.isArray(type) ? type : [type];
+    // A product that comes in sizes and colours may keep its price on each one.
     const variants = Array.isArray(item.hasVariant) ? (item.hasVariant as Array<Record<string, unknown>>) : [];
     const offers = [item.offers, ...variants.map((v) => v.offers)]
       .map(readOffer)
@@ -119,6 +133,7 @@ function offerIn(data: Record<string, unknown>): ProductFacts | null {
   return null;
 }
 
+/** What a page says about its product, the way an AI reads it. */
 export function readProduct(
   html: string,
   url: string,
@@ -148,6 +163,8 @@ export function readProduct(
       return null;
     }
   };
+  // Real buttons and links with a name are what an AI's browser can see and press. A <div> that reacts to
+  // clicks isn't.
   const named = (el: { text: string; getAttribute: (n: string) => string | undefined }) =>
     (el.getAttribute('aria-label') ?? el.getAttribute('value') ?? el.text).replace(/\s+/g, ' ').trim();
   const pressable = every(
@@ -158,6 +175,7 @@ export function readProduct(
       (tag === 'a' && el.getAttribute('href') !== undefined) ||
       (tag === 'input' && el.getAttribute('type')?.toLowerCase() === 'submit'),
   ).map((el) => ({ name: named(el), to: place(el.getAttribute('href') ?? null) }));
+  // A link straight to a payment page counts whatever it's called.
   const toPay = pressable.filter((b) => {
     if (!b.to) return false;
     const u = new URL(b.to);
@@ -204,6 +222,7 @@ function fromAnswer(id: RoadStep, r: FetchResult): RoadResult | null {
   return null;
 }
 
+/** Where a press ends up, keeping the cart's cookies between hops. */
 async function follow(fetcher: Fetcher, start: string, cookie = ''): Promise<{ last: FetchResult; cookie: string }> {
   let url = start;
   let cookies = cookie;
@@ -225,6 +244,7 @@ async function follow(fetcher: Fetcher, start: string, cookie = ''): Promise<{ l
   }
 }
 
+/** Where a checkout address ended up, in words we can act on. */
 export function judgeCheckout(r: FetchResult): RoadResult {
   const stopped = fromAnswer('checkout', r);
   if (stopped) return stopped;
@@ -236,6 +256,7 @@ export function judgeCheckout(r: FetchResult): RoadResult {
   return cantTell('checkout', r.url);
 }
 
+/** Keeps pressing the next buy button, three presses at most, until it meets a checkout or a wall. */
 async function reachCheckout(fetcher: Fetcher, start: string): Promise<RoadResult> {
   const pressed = new Set<string>();
   let at: string | null = start;
@@ -257,8 +278,10 @@ interface Found {
   price: string | null;
   currency: string | null;
   inStock: boolean | null;
+  /** an address that puts this in a cart, as a guest */
   cart: string | null;
   html: string;
+  /** how the product page answered, when it didn't open */
   pageStatus?: number;
 }
 
@@ -268,6 +291,7 @@ type ShopifyProduct = {
   variants?: Array<{ id?: number; available?: boolean; price?: string }>;
 };
 
+/** A busy store usually answers a moment later. */
 async function askTwice(fetcher: Fetcher, url: string, opts: Parameters<Fetcher>[1]): Promise<FetchResult> {
   const first = await fetcher(url, opts);
   if (![429, 430, 500, 502, 503, 504].includes(first.status)) return first;
@@ -294,6 +318,7 @@ async function shopifyProduct(origin: string, homeHtml: string, fetcher: Fetcher
   });
   let products = (r.status === 200 ? jsonOf<{ products?: ShopifyProduct[] }>(r.text)?.products : null) ?? [];
   if (!products.length) {
+    // Some stores hide their list, or turn us away for a moment, but each product still answers on its own.
     const handle = SHOPIFY_HOME.test(homeHtml) ? /\/products\/([a-z0-9][\w%-]*)/i.exec(homeHtml)?.[1] : null;
     if (!handle) return null;
     const one = await askTwice(fetcher, `${origin}/products/${handle}.js`, {
@@ -318,6 +343,7 @@ async function shopifyProduct(origin: string, homeHtml: string, fetcher: Fetcher
       },
     ];
   }
+  // Not every store says what's in stock here, so only a plain "no" counts as sold out.
   const pick = products.find((p) => p.variants?.some((v) => v.available !== false)) ?? products[0]!;
   const variant = pick.variants?.find((v) => v.available !== false) ?? pick.variants?.[0];
   const url = `${origin}/products/${pick.handle}`;
@@ -335,6 +361,10 @@ async function shopifyProduct(origin: string, homeHtml: string, fetcher: Fetcher
   };
 }
 
+/**
+ * The product page as a person sees it: its product data, and the variant its own Add to cart form would
+ * send.
+ */
 async function shopifyPage(origin: string, handle: string, fetcher: Fetcher): Promise<Found> {
   const url = `${origin}/products/${handle}`;
   const page = await askTwice(fetcher, url, { headers: HEADERS, timeoutMs: 12_000, maxBytes: 2_500_000 });
@@ -376,6 +406,7 @@ async function wooProduct(origin: string, fetcher: Fetcher): Promise<Found | nul
   } catch {
     return null;
   }
+  // A product with sizes to choose can't go in a cart from one address, so try a plain one first.
   const buyable = products.filter((p) => p.is_purchasable && p.is_in_stock);
   const pick = buyable.find((p) => p.type === 'simple') ?? buyable[0] ?? products[0];
   if (!pick?.permalink) return null;
@@ -400,6 +431,7 @@ const LOOKS_LIKE_OFFER =
 
 const ONE_PRODUCT = /\/products?\/[^/]+/i;
 
+/** Any other site: the links from its home page that look like something to buy, then the home page itself. */
 async function otherProduct(
   origin: string,
   homeHtml: string,
@@ -414,11 +446,13 @@ async function otherProduct(
         .map((l) => new URL(l.href, homeUrl).toString().split('#')[0]!),
     ),
   ];
+  // One real product tells more than a page that lists many.
   const links = [
     ...offerLinks.filter((u) => ONE_PRODUCT.test(new URL(u).pathname)).slice(0, 2),
     ...offerLinks.filter((u) => !ONE_PRODUCT.test(new URL(u).pathname)),
   ].slice(0, 6);
   const tried = [...links, `${origin}/pricing`].filter((u, i, all) => all.indexOf(u) === i).slice(0, 6);
+  // Without product data, the price is the first one a person reads on the page, as written there.
   const asFound = (seen: ReturnType<typeof readProduct>, url: string, html: string): Found => ({
     kind: 'other',
     url,
@@ -439,6 +473,7 @@ async function otherProduct(
   }
   if (plain) return plain;
   const seen = readProduct(homeHtml, homeUrl);
+  // A lone "Subscribe" on a home page is usually a newsletter, not something to buy.
   return seen.facts || seen.visiblePrice || seen.buttons.some((b) => !/^subscribe\b/i.test(b))
     ? asFound(seen, homeUrl, homeHtml)
     : null;
@@ -455,6 +490,11 @@ async function exists(url: string, fetcher: Fetcher, json: boolean): Promise<boo
   }
 }
 
+/**
+ * Walk the road. Every step after the first failure is still looked at when it can be, because an owner wants
+ * the whole list at once. For a rival's site, only look: public pages, no cart, and never asking as if we
+ * were an AI.
+ */
 export async function checkCheckout(
   start: string,
   fetcher: Fetcher,
@@ -462,9 +502,11 @@ export async function checkCheckout(
 ): Promise<CheckoutRoad> {
   const steps = new Map<RoadStep, RoadResult>();
   const home = await fetcher(`${start}/`, { headers: HEADERS, timeoutMs: 15_000, maxBytes: 2_500_000 });
+  // Sites often move to their www address or back. Everything after this uses where the site really lives.
   const homeUrl = home.status === 200 && home.url ? home.url : `${start}/`;
   const origin = new URL(homeUrl).origin;
 
+  // the door
   const stoppedAtDoor = fromAnswer('door', home);
   if (stoppedAtDoor) steps.set('door', stoppedAtDoor);
   else {
@@ -476,6 +518,7 @@ export async function checkCheckout(
     else if (opts.rival) steps.set('door', ok('door', `${origin}/`));
   }
 
+  // something to buy
   const homeHtml = home.status === 200 ? home.text : '';
   const found =
     (await shopifyProduct(origin, homeHtml, fetcher)) ??
@@ -495,11 +538,13 @@ export async function checkCheckout(
     );
   else steps.set('offer', steps.get('door')?.state === 'fail' ? notReached('offer') : no('offer', 'unreachable'));
 
+  // its price, as an AI reads it
   if (!found) steps.set('price', notReached('price'));
   else {
     const price = found.price ?? facts?.price ?? null;
     if (found.inStock === false && facts?.inStock !== true) steps.set('price', no('price', 'sold_out', found.url));
     else if (price || seen?.visiblePrice) steps.set('price', ok('price', found.url));
+    // A page that didn't open says nothing about its price.
     else if (!found.html)
       steps.set('price', {
         id: 'price',
@@ -511,11 +556,14 @@ export async function checkCheckout(
     else steps.set('price', no('price', 'no_price', found.url));
   }
 
+  // a cart, then the checkout
   if (!found || opts.rival) {
     steps.set('cart', notReached('cart'));
     steps.set('checkout', notReached('checkout'));
   } else if (found.kind === 'shopify' || found.kind === 'woocommerce') {
     if (!found.cart) {
+      // Sold out only when the store says so. A page that turned us away says nothing. Otherwise choosing a
+      // size or colour is up to the page's scripts.
       steps.set(
         'cart',
         found.inStock === false
@@ -532,6 +580,7 @@ export async function checkCheckout(
         steps.set('cart', stopped);
         steps.set('checkout', notReached('checkout'));
       } else if (found.kind === 'shopify') {
+        // One address does both: it puts the item in a cart and goes on to the checkout.
         steps.set('cart', added.last.status < 400 ? ok('cart', found.cart) : no('cart', 'broken_page', found.cart));
         steps.set('checkout', judgeCheckout(added.last));
       } else {
@@ -549,6 +598,8 @@ export async function checkCheckout(
     steps.set('cart', cantTell('cart', found.url));
     steps.set('checkout', notReached('checkout'));
   } else if (!seen?.buttons.length) {
+    // Scripts may draw the button later, so "none here" is only sure on a page that has no scripts to speak
+    // of.
     steps.set(
       'cart',
       seen?.scripted || drawsItself(found.html ?? '')
@@ -561,6 +612,7 @@ export async function checkCheckout(
     steps.set('checkout', found.cart ? await reachCheckout(fetcher, found.cart) : cantTell('checkout', found.url));
   }
 
+  // the door, as AI shoppers: one at a time, and done at the first one turned away
   if (!steps.has('door')) {
     let refused: FetchResult | undefined;
     for (const a of AGENTS.filter((x) => x.ua)) {
@@ -570,6 +622,8 @@ export async function checkCheckout(
         break;
       }
     }
+    // Turned away as an AI shopper: is it AI shoppers, or anyone asking from our address right now? Ask once
+    // as a browser.
     const asPerson = refused
       ? await fetcher(`${origin}/`, { headers: HEADERS, timeoutMs: 10_000, maxBytes: 200_000 })
       : null;
@@ -586,6 +640,7 @@ export async function checkCheckout(
   ]);
   return {
     kind: found?.kind ?? 'other',
+    // A price read off the page already says its currency ("$9/mo").
     product: found
       ? {
           name: found.name || facts?.name || '',

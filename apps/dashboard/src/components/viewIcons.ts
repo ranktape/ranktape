@@ -1,5 +1,6 @@
 import type { View } from '../router';
 
+/** Each screen's picture: in the menus (App.tsx) and in the search bar (Find.tsx). */
 export const VIEW_ICONS: Partial<Record<View, string>> = {
   ai: 'ai',
   crawls: 'eye',

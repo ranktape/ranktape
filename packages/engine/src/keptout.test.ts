@@ -235,6 +235,7 @@ test('railway.com: "sse-vs-websockets" explains two techniques, and an address f
   expect(namesFromYourLinks(links('/vs/coda'), 'big').map((n) => n.name)).toEqual(['coda']);
 });
 
+/** And the third exam, the same day. */
 test('nuxt.com: an old version in the title of an old post is history, and an address for programs is no page', () => {
   const home = parsePage(
     '<html><head><title>Big</title></head><body><h1>Big</h1><p>Version 4.7.1 is out.</p></body></html>',
@@ -308,6 +309,8 @@ test('marimo.io: a page that lists one tag may stay out of search; a real page m
   const at = async (path: string, robots: string) =>
     (await test1({ '/': page('Big', `<a href="${path}">x</a>`), [path]: out(robots) }))('noindex')?.status;
   expect(await at('/blog/t/case-study', 'noindex, follow')).toBe('pass');
+  // hyvor.com keeps its lists by tag and author out with the bare word, which lets links be followed all the
+  // same.
   expect(await at('/blog/tag/how-to', 'noindex')).toBe('pass');
   expect(await at('/blog/author/ada', 'noindex')).toBe('pass');
   expect(await at('/blog/tag/how-to', 'noindex, nofollow')).toBe('warn');

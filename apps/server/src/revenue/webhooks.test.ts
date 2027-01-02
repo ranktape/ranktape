@@ -38,6 +38,7 @@ describe('saving a signing secret', () => {
     expect(saved.id).toBe(first.id);
     expect(saved.has_secret).toBe(true);
     expect(await integrationSecret(first.id)).toBe('whsec_later_value');
+    // Saving something else leaves it alone.
     expect((await saveIntegration(site.id, 'dodo', { config: { a: 1 } })).has_secret).toBe(true);
   });
 
@@ -80,6 +81,7 @@ describe('does this webhook still lead somewhere', () => {
     expect(await live.json()).toEqual({ connected: true });
     expect(await getIntegration(id)).toMatchObject({ last_error: null, events_received: 0 });
 
+    // the wrong company, or an id we never gave out
     expect(await (await ask(`/api/webhooks/stripe/${id}`)).json()).toEqual({ connected: false });
     const unknown = await ask('/api/webhooks/dodo/nothing-here-1');
     expect(unknown.status).toBe(404);
@@ -108,6 +110,7 @@ describe('payment webhooks', () => {
       JSON.stringify({ id: 1, status: 'completed', total: '999.00' }),
     );
     expect(res.status).toBe(401);
+    // Unsigned is not a wrong secret: "re-copy the secret" would send the owner to fix the wrong thing.
     expect((await getIntegration(woo))!.last_error).toContain("it came without WooCommerce's signature");
     expect((await getIntegration(woo))!.events_received).toBe(0);
   });
@@ -184,6 +187,7 @@ describe('proving that a connection works', () => {
     const site = await createSite({ domain: 'prove-it-4.example.com', teamId: null });
     const dodo = await saveIntegration(site.id, 'dodo', { secret: 'whsec_c2VjcmV0LXZhbHVlLWZvci10ZXN0cw==' });
     await markIntegration(dodo.id, { ok: true });
+    // Sealed with an APP_SECRET this server no longer has: the seal doesn't check out.
     await db.run(
       'UPDATE integrations SET secret_enc = ? WHERE id = ?',
       `v1.${'A'.repeat(16)}.${'B'.repeat(16)}.${'C'.repeat(22)}`,
@@ -195,6 +199,7 @@ describe('proving that a connection works', () => {
     expect((await post(`/api/webhooks/dodo/${dodo.id}`, '{"type":"payment.succeeded"}')).status).toBe(503);
     const after = (await getIntegration(dodo.id))!;
     expect([after.status, after.last_error]).toEqual(['error', expect.stringContaining('Paste it again from Dodo')]);
+    // Pasting it again starts over.
     expect(await saveIntegration(site.id, 'dodo', { secret: 'whsec_c2VjcmV0LXZhbHVlLWZvci10ZXN0cw==' })).toMatchObject({
       status: 'waiting',
       last_error: null,
@@ -213,11 +218,16 @@ describe('proving that a connection works', () => {
       dodo.id,
     );
     const sealed = (await getIntegration(dodo.id))!;
+    // The test secret still opens, but that must not make the check pass while every real sale is turned
+    // away.
     expect((await proveConnection(sealed, send)).problem).toContain("can't open the saved");
     const dodoP = PROVIDERS.find((p) => p.id === 'dodo')!;
+    // A real sale, signed with the live secret we can't open: "try again later" (503), never "invalid" (401),
+    // so the company keeps it and sends it again once the owner pastes the secret.
     const sale =
       '{"type":"payment.succeeded","data":{"payment_id":"pay_sealed_1","total_amount":500,"currency":"USD"}}';
     expect((await post(`/api/webhooks/dodo/${dodo.id}`, sale, dodoP.sign(sale, live, Date.now()))).status).toBe(503);
+    // The company's test mode still works, and never counts, but the warning stays.
     const trial =
       '{"type":"payment.succeeded","data":{"payment_id":"pay_sealed_test","total_amount":500,"currency":"USD"}}';
     expect((await post(`/api/webhooks/dodo/${dodo.id}`, trial, dodoP.sign(trial, test, Date.now()))).status).toBe(200);
@@ -297,6 +307,9 @@ describe('connecting by hand, in the dashboard', () => {
   });
 
   test("a payment waiting for the owner's secret is not our server failing", async () => {
+    // Dodo retries for days while an owner is half-way through setup. Each "try later" is on purpose, so the
+    // endpoint watch must not call the route failing or count it as our error, or one owner's unfinished
+    // setup sets off an alarm.
     const site = await createSite({ domain: 'half-set-up.example.com', teamId: null });
     const dodo = await saveIntegration(site.id, 'dodo', {});
     forgetEndpoints();
@@ -331,7 +344,7 @@ describe('who paid, and where they came from', () => {
     });
     const team = await createTeam('Buyer story team', user.id);
     const site = await createSite({ domain: 'buyer-story.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const call = (path: string, init: RequestInit = {}) =>
       app.fetch(
         new Request(`http://localhost:3300/api/sites/${site.id}${path}`, {
@@ -361,6 +374,8 @@ describe('who paid, and where they came from', () => {
       customer_total: 29,
       attributed: 'none',
     });
+    // Not tied to a visit: a name for the buyer (the one on the chart), but no made-up visit or visitor to
+    // open, and the stored row never goes out as it is.
     expect(one.who).toBeTruthy();
     expect(one.visitor_id).toBeNull();
     expect(one.session_id).toBeNull();
@@ -374,6 +389,8 @@ describe('who paid, and where they came from', () => {
       payments: Array<Record<string, unknown>>;
     };
     expect(unlinked.payments.map((p) => p.tx_id)).toEqual(['api:order-77']);
+    // A dashboard row by any visit detail: "Unknown" country holds the payment with no visit, Switzerland
+    // none.
     const noPlace = (await (await call('/payments?period=30d&country=')).json()) as {
       payments: Array<Record<string, unknown>>;
     };

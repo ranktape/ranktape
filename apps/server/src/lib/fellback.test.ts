@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { orElse, tell } from './fellback';
 
+/** Everything written to console.error while `run` runs, and nothing reaches the real log. */
 function heard(run: () => void): string[] {
   const said = spyOn(console, 'error').mockImplementation(() => {});
   try {
@@ -25,6 +26,7 @@ describe('saying what failed', () => {
     expect(lines).toEqual([
       `${what} failed for a.example: down`,
       `${what} failed for d.example: still down (and 2 more like it in the 10s before)`,
+      // Nothing held back since the last line: no count.
       `${what} failed for e.example: up again`,
     ]);
   });

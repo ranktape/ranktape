@@ -6,6 +6,12 @@ import { LAUNCH_KIT } from '../../launchKit';
 import { Icon } from '../../components/icons';
 import { InfoTip } from '../../components/ui';
 
+/**
+ * The Shield (server: grow/shield-routes.ts; the rules: the engine's rulebook). Before a step is taken, it is
+ * read for what gets sites banned, and every answer quotes the rule a place wrote, with its page and what our
+ * weekly reading of that page found.
+ */
+
 export interface ShieldRule {
   id: string;
   says: string;
@@ -13,6 +19,7 @@ export interface ShieldRule {
   source: { url: string; publisher: string };
   state: 'found' | 'changed' | 'unreachable' | 'not yet';
   lastRead: number | null;
+  /** read by a person, YYYY-MM-DD */
   checked: string;
 }
 
@@ -27,11 +34,13 @@ interface ShieldAnswer {
   place: ShieldRule[];
 }
 
+/** Where a rule stands: still on its page, gone from it, or its page didn't open. */
 function standing(r: ShieldRule): { text: string; warn: boolean } {
   if (r.state === 'changed') return { text: 'Gone from their page: read it there before posting', warn: true };
   if (r.state === 'unreachable') return { text: "Their page didn't open last time: read it there", warn: true };
   if (r.state === 'found' && r.lastRead)
     return { text: `Still on their page, read ${timeAgo(r.lastRead)}`, warn: false };
+  // Noon, so the day is the same day wherever the screen is.
   return { text: `Read on their page ${shortDate(new Date(`${r.checked}T12:00:00`).getTime())}`, warn: false };
 }
 

@@ -17,6 +17,11 @@ import { RIVALS_VERSION } from '@ranktape/engine/types';
 import type { Report, Rival, TestJob } from './types';
 import { TheirPages } from './RivalNews';
 
+/**
+ * You and your rivals, side by side, the way a shopping AI meets you: does AI name you, what do you charge,
+ * can an AI get in, can a machine read your product. One row each. A row opens to what to do about it.
+ */
+
 type State = 'pass' | 'fail' | 'unknown';
 interface Road {
   kind: 'shopify' | 'woocommerce' | 'other';
@@ -24,6 +29,7 @@ interface Road {
   steps: Array<{ id: string; state: State; reason?: string; url?: string }>;
   signals: { productData: boolean; ucp: boolean; acp: boolean; llmsTxt: boolean };
 }
+/** What the site offers, area by area, as the owner's AI mapped it (save_product_profile). */
 interface Profile {
   at: number;
   agent?: string;
@@ -36,6 +42,7 @@ interface RivalsData {
   looks: { at: number; rows: Array<{ name: string; url: string; road: Road | null }> } | null;
   you: (Road & { at: number }) | null;
   named: Array<{ name: string; count: number; you: boolean }>;
+  /** the ones the owner named (Race.tsx) */
   given?: Array<{ name: string; url: string }>;
   profile?: Profile | null;
   running: boolean;
@@ -45,6 +52,7 @@ interface Row {
   key: string;
   name: string;
   url: string;
+  /** the product area this rival competes in, when the site is mapped */
   area?: string;
   you: boolean;
   named: number;
@@ -77,6 +85,7 @@ const MARKS: Array<[Mark, string, string]> = [
 ];
 const SAYS: Record<State, string> = { pass: 'yes', fail: 'no', unknown: "couldn't tell" };
 
+/** What an AI can do there: dark is yes, pale is no. Red only on your own line, where you can change it. */
 function Marks({ r }: { r: Row }) {
   return (
     <span className="flex items-center gap-2.5">
@@ -100,6 +109,7 @@ function Marks({ r }: { r: Row }) {
   );
 }
 
+/** "For [who it is for], ..." reads as a sentence with blanks to fill, not as brackets. */
 function Blanks({ text }: { text: string }) {
   return (
     <>
@@ -116,6 +126,10 @@ function Blanks({ text }: { text: string }) {
   );
 }
 
+/**
+ * What a rival says it is, in its own words: its page title without its own name ("Your shortcut to
+ * everything").
+ */
 export function ownWords(r: Pick<Rival, 'name' | 'title' | 'h1' | 'description'>): string {
   const name = r.name.toLowerCase();
   const parts = [r.title, r.h1]
@@ -134,9 +148,15 @@ export function ownWords(r: Pick<Rival, 'name' | 'title' | 'h1' | 'description'>
   return (said ?? '').replace(/&amp;/g, '&').slice(0, 70);
 }
 
+/**
+ * What is under a rival: what it says it is, what an AI can do there, and the page about it that brings its
+ * people to you.
+ */
 function Opened({ r, domain, you }: { r: Row; domain: string; you: string }) {
   const host = hostOf(r.url);
   const page = r.rival?.yourPage;
+  // A page about them already exists: make it better, don't start a second one. Words only: the page keeps
+  // its look.
   const prompt = r.rival
     ? page
       ? `Improve my page ${page} on ${domain}, about ${r.name}. Read their site first${r.url ? ` (${r.url})` : ''} and my page as it is now. Make sure it answers what people searching "${r.name.toLowerCase()} alternative" want to know in its first lines, states only things you can show, says what ${r.name} does better too (people trust that), and leads with what only ${you} does. Change the words, the facts and the links only: keep the page's design, layout and look exactly as they are. Work on a local copy and don't deploy until I've looked at it.`
@@ -200,6 +220,10 @@ function Opened({ r, domain, you }: { r: Row; domain: string; you: string }) {
   );
 }
 
+/**
+ * The job that maps the market: every page read, each kind of product with its searches, pages and real
+ * rivals.
+ */
 export const mapRequest = (domain: string, cli: string): string =>
   runnable(
     `Map ${domain} for RankTape: read every page of the site (its sitemap lists them), then save each kind of product it offers, the searches people type for each, its pages about each, and each area's real rivals with their own websites, opened and checked. Leave out anything you could not confirm. Change nothing on the site. Save it with RankTape's tool save_product_profile, or in a terminal with \`ranktape grow map save --file map.json\` (\`ranktape grow map --help\` shows its shape).`,
@@ -223,6 +247,10 @@ const Chips = ({ title, words, dark }: { title: string; words: string[]; dark?: 
     </div>
   ) : null;
 
+/**
+ * Who else they could choose: on Google, in AI answers, what is new on their sites, and what only you can
+ * say.
+ */
 export function RivalsTab({
   report,
   job,
@@ -272,6 +300,10 @@ export function RivalsTab({
   );
 }
 
+/**
+ * You and your rivals the way a shopping AI meets you, and the words each of you uses. Nothing before the
+ * site was tested once.
+ */
 function useInAi(
   report: Report | null,
   job: TestJob | null,
@@ -281,6 +313,7 @@ function useInAi(
   const q = useData<RivalsData>(report ? `${base}/grow/rivals` : null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  // One area at a time, or all of them.
   const [area, setArea] = useState<string | null>(null);
   const profile = q.data?.profile ?? null;
   const cli = useCli();
@@ -311,6 +344,8 @@ function useInAi(
       reload.current();
     }
   });
+  // A list made the old way (only rivals whose site could be guessed from their name) is made again once, by
+  // itself: the new way keeps every rival the owner wrote a page about, at the address that page links to.
   const remade = useRef(false);
   const version = report?.rivals.version ?? 1;
   useEffect(() => {
@@ -318,6 +353,7 @@ function useInAi(
     remade.current = true;
     onTest();
   }, [version, edit, job]);
+  // The first time, look by itself.
   const started = useRef(false);
   useEffect(() => {
     if (!q.data || q.data.looks || q.data.running || !edit || !hasRivals || started.current) return;
@@ -337,6 +373,8 @@ function useInAi(
   const v = report.rivals;
   const d = q.data;
   const namedOf = (n: string) => d?.named.find((x) => x.name.toLowerCase() === n.toLowerCase())?.count ?? 0;
+  // The mapped rivals of every area first, each with its area; then any the test found that the map doesn't
+  // hold.
   const tested = new Map(v.rivals.map((r) => [r.name.toLowerCase(), r]));
   const listedSeen = new Set<string>();
   const listed = [
@@ -350,6 +388,7 @@ function useInAi(
     ...(profile?.areas ?? []).flatMap((a) => a.rivals.map((r) => ({ name: r.name, url: r.url, area: a.name }))),
     ...v.rivals.map((r) => ({ name: r.name, url: r.url, area: '' })),
   ].filter((x) => {
+    // The same rival twice: by name, or by address when the names differ.
     const keys = [x.name.toLowerCase(), hostOf(x.url)].filter(Boolean);
     if (keys.some((k) => listedSeen.has(k))) return false;
     for (const k of keys) listedSeen.add(k);
@@ -374,6 +413,7 @@ function useInAi(
     };
   }
 
+  // A site that didn't answer says nothing about what it lets in: only a real "no" is a no.
   const away = (road: Road | null | undefined) => road?.steps[0]?.reason === 'unreachable';
   const state = (road: Road | null | undefined, pick: (r: Road) => State): State | null =>
     road && !away(road) ? pick(road) : null;
@@ -415,6 +455,8 @@ function useInAi(
   const ahead = theirs.filter((r) => r.named > mine.named).length;
   const shut = theirs.filter((r) => r.door === 'fail');
   const shared = [...new Set([...v.theyAllSay, ...v.everyoneSays])].slice(0, 14);
+  // What only this site does: the owner's AI's own words when it mapped the site, else the phrases only the
+  // site uses.
   const only = (profile?.unique.length ? profile.unique : v.onlyYou).slice(0, 14);
 
   const card = (

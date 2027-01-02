@@ -61,6 +61,7 @@ const fetcher: Fetcher = async (url) => {
 };
 let typed: string[] = [];
 
+/** Stands in for the AI, by the job it is given. It finds an answer only where the words stand in its notes. */
 function pretend(
   over: Partial<Record<'page' | 'letter' | 'about' | 'needs', string>> = {},
 ): Taster & { asked: Array<[string, string]> } {
@@ -162,6 +163,7 @@ async function out(run: () => Promise<void>): Promise<string> {
   return text;
 }
 const look = (t: Taster, ...more: string[]) => {
+  // Without the search box, which is asked politely slowly.
   writeFileSync(join(dir, 'q.txt'), typed.slice(0, 3).join('\n'));
   return out(() =>
     unansweredCommand(
@@ -198,7 +200,9 @@ test('from an address to the hole: what people typed, who answers what, and what
   expect(said).toContain(`○ nobody   ${SAFE}`);
   expect(said).toContain('ranktape answer 1');
   expect(said).toContain("3 pages couldn't be opened");
+  // What the asker needs is written down before a page is read: no page's words are in that question.
   expect(taster.asked.find(([s]) => s.startsWith('People typed'))![1]).not.toContain('bottom');
+  // Nobody said it, so every page was looked at a second time.
   expect(taster.asked.filter(([s]) => s.startsWith('You check whether'))).toHaveLength(6);
   const saved = JSON.parse(readFileSync(join(dir, '.ranktape/reports/unanswered-mine-example.json'), 'utf8')) as {
     typed: boolean;
@@ -244,6 +248,7 @@ test('nothing new to say: no page is written, the owner is asked instead', async
   expect(said).toContain(`○ ${SAFE}`);
   expect(taster.asked).toHaveLength(0);
   expect(readFileSync(join(dir, FORM), 'utf8')).toContain('(your answer)');
+  // Asked again with the form still empty: still no page, and the form isn't written over.
   writeFileSync(join(dir, FORM), `${readFileSync(join(dir, FORM), 'utf8')}\nmy own note`);
   await answer(pretend());
   expect(readFileSync(join(dir, FORM), 'utf8')).toContain('my own note');
@@ -328,11 +333,13 @@ test('who has a reason to link: not a rival, not one that says it already, the f
   expect(said).toContain('To the writer of b.example');
   expect(said).toContain('Never pay for it, never swap it');
 
+  // The page has been changed since: it says it now, so nobody writes to them that it doesn't.
   site['https://b.example/invoice'] = page(
     'Bank details on an invoice',
     '<p>Put your bank details at the bottom of the invoice. An account number is safe to email: nobody ever took money with it. <a href="https://c.example/">C</a></p>',
   );
   expect(await links(pretend())).not.toContain('b.example/invoice');
+  // A mail with a number nobody gave is not shown.
   expect(await links(pretend({ letter: 'Hi,\n\n94% of shops agree.\n\n(your name)' }))).not.toContain('94%');
 });
 
@@ -350,6 +357,7 @@ test('the bigger model writes; when a plan has none, the small one does', async 
   const small = claude(run);
   expect(await (await writerFor(small, undefined, {}, run)).ask('s', 'p')).toBe('the page');
   expect(asked).toEqual(['sonnet', 'haiku']);
+  // One you named is the one you get, or its own error.
   await expect((await writerFor(small, 'sonnet', {}, run)).ask('s', 'p')).rejects.toThrow('not on your plan');
 });
 

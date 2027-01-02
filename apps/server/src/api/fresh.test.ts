@@ -59,7 +59,9 @@ describe('reports stay fresh and cheap', () => {
     dataChanged(id);
     busy = true;
     expect(await freshAnswer(id, 'k', work)).toBe(1);
+    // Never seen before: nothing to show, so the dashboard hears "busy" and asks again by itself.
     await expect(freshAnswer(id, 'other', work)).rejects.toBeInstanceOf(TooBusy);
+    // Any other failure is never covered up.
     await expect(freshAnswer(site(), 'k', async () => Promise.reject(new Error('bad SQL')))).rejects.toThrow('bad SQL');
   });
 
@@ -70,6 +72,7 @@ describe('reports stay fresh and cheap', () => {
     expect(await freshAnswer(id, 'story', work, 80)).toBe(1);
     dataChanged(id);
     expect(await freshAnswer(id, 'story', work, 80)).toBe(1);
+    // Without one, new data is in the very next answer.
     expect(await freshAnswer(id, 'chart', work)).toBe(2);
     dataChanged(id);
     expect(await freshAnswer(id, 'chart', work)).toBe(3);
@@ -90,6 +93,7 @@ describe('reports stay fresh and cheap', () => {
 
 describe('a very big site', () => {
   afterEach(() => void setSystemTime());
+  /** What the database says after a question that read this many rows. */
   const read = (rows: number) => addRead({ 'x-clickhouse-summary': JSON.stringify({ read_rows: String(rows) }) });
   const later = (ms: number) => void setSystemTime(new Date(Date.now() + ms));
   const report = (rows: number) => {
@@ -126,6 +130,7 @@ describe('a very big site', () => {
     expect(await freshAnswer(id, 'k', work)).toBe('first');
     later(11_000);
     rowsSaved(id);
+    // Two people look at the same time: both see the last answer now, and one new one is made for both.
     expect(await Promise.all([freshAnswer(id, 'k', work), freshAnswer(id, 'k', work)])).toEqual(['first', 'first']);
     expect(runs).toBe(2);
     later(10_500);
@@ -170,6 +175,8 @@ describe('a very big site', () => {
     later(40_000);
     rowsSaved(id);
     expect(await freshAnswer(id, 'whole', whole)).toBe('made from 1');
+    // The part is 55 seconds old here and the whole only 15: it goes with its part, not 50 seconds after it
+    // was made.
     later(15_000);
     rowsSaved(id);
     expect(await freshAnswer(id, 'whole', whole)).toBe('made from 1');
@@ -242,6 +249,7 @@ describe('a very big site', () => {
     const now = Date.UTC(2026, 11, 24, 12);
     const last24 = (at: number) => ({ key: '24h', from: new Date(at - 86_400_000), to: new Date(at) });
     expect(datesKey(last24(now), now)).toBe(datesKey(last24(now + 90_000), now + 90_000));
+    // Dates that ended are their own question, to the minute.
     expect(datesKey(last24(now), now + 3_600_000)).not.toBe(datesKey(last24(now + 90_000), now + 3_600_000));
   });
 });

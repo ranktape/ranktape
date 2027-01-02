@@ -9,6 +9,8 @@ import { KeyHere, PasskeyKeys } from '../components/passkeys';
 import { keepKey, keyFile, keyFromCode, rememberCode } from '../recKey';
 import { Button, Confirm, Empty, ErrorNote, InfoTip, Modal, Seg, Spinner, Tip } from '../components/ui';
 
+/** Sealed recordings, in Settings. */
+
 interface RecSettings {
   on: boolean;
   key: string;
@@ -20,10 +22,12 @@ interface RecData {
   settings: RecSettings;
   keepDays: number;
   usage: { used: number; limit: number } | null;
+  /** the server's disk is nearly full: new recordings wait, visits are still counted */
   waiting?: boolean;
   visits: RecordedVisit[];
 }
 
+/** Shares people read as counts ("1 in 4 visits"), not percentages. */
 const RATES: Array<[number, string]> = [
   [0.1, '1 in 10'],
   [0.25, '1 in 4'],
@@ -66,6 +70,10 @@ function HowItTravels() {
   );
 }
 
+/**
+ * Making the key: shown once, saved by the owner, then recordings turn on (or, with record off, only the key
+ * is kept).
+ */
 function MakeKey({
   open,
   onClose,

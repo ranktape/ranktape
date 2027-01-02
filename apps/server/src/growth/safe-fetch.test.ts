@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { pinPublic, plainFetchError, readCapped, safeFetch } from './safe-fetch';
 
+/** A name server that answers differently each time, the way a DNS rebinding attack does. */
 function rebinding(...answers: string[][]) {
   let call = 0;
   return async () =>
@@ -164,6 +165,7 @@ describe('a long page is cut at the limit, not thrown away', () => {
 
 describe("a site that can't be opened is explained in plain words", () => {
   const coded = (code: string, message: string) => Object.assign(new TypeError(message), { code });
+  // The codes and messages are what Bun 1.4.0 really throws for each case.
   test.each([
     [
       coded('ConnectionRefused', 'Unable to connect. Is the computer able to access the url?'),

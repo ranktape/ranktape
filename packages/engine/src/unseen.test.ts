@@ -4,6 +4,10 @@ import { runTest } from './index';
 import { withCopies } from './plaincopy';
 import type { Report } from './types';
 
+/**
+ * An app that draws itself in the browser: every address answers with the same empty box, as they do on
+ * Lovable and Base44.
+ */
 const box = (made: string) =>
   `<!doctype html><html lang="en"><head><title>Two Ovens</title>${made}<script type="module" src="/assets/index-1.js"></script></head><body><div id="root"></div></body></html>`;
 const LOVABLE = '<meta name="author" content="Lovable">';
@@ -55,6 +59,7 @@ describe('a page that arrives empty', () => {
     expect(check(r, 'h1')?.status).toBe('pass');
     expect(check(r, 'price-public')?.status).toBe('pass');
     expect(check(r, 'contact')?.status).toBe('pass');
+    // Every address of such an app sends the same title. The real ones are in the copies.
     expect(check(r, 'titles')?.status).not.toBe('fail');
     expect(r.pages.map((p) => p.title)).toContain('Our menu | Two Ovens');
     const js = check(r, 'no-js')!;
@@ -63,11 +68,13 @@ describe('a page that arrives empty', () => {
       expect.stringMatching(/^Your page arrives empty, with a copy of \d+ words behind it$/),
     ]);
     expect(js.fix!.how).toContain('Migrate to TanStack Start');
+    // The same move makes missing pages answer "not found", so it is one job on the list, not two.
     expect(check(r, 'soft-404')).toMatchObject({ status: 'fail', fix: { what: js.fix!.what } });
     expect(r.fixes.filter((f) => f.what === js.fix!.what).length).toBe(1);
     expect(check(r, 'twin')?.status).toBe('pass');
     expect(r.notes!.find((x) => x.id === 'home')!.seen).toEqual(['Sourdough bread, delivered in Leiden by seven']);
     expect(r.limits.join(' ')).not.toContain('arrived empty');
+    // A copy leaves these out, so not finding them says nothing.
     for (const id of ['org-schema', 'canonical'])
       expect(check(r, id)).toMatchObject({ status: 'unknown', title: expect.stringMatching(/^Not checked: /) });
   });
@@ -104,6 +111,7 @@ describe('a page that arrives empty', () => {
     ])
       expect(accused).not.toContain(id);
     expect(check(r, 'empty-words')?.status).toBe('unknown');
+    // One title for every address is how such an app arrives, not what its pages are called.
     expect(check(r, 'titles')?.status).toBe('pass');
     expect(check(r, 'no-js')).toMatchObject({
       status: 'unknown',

@@ -14,6 +14,7 @@ import { linkDetail, linkList } from './stats';
 import { createLink, deleteLink, getLink, shortUrl, updateLink, type Link, type LinkInput } from './store';
 import { orElse, tell } from '../lib/fellback';
 
+/** Pages people really visit (for "link to pricing" matching and the destination picker). Cached 10 min. */
 const pageCache = new Map<string, { at: number; pages: string[] }>();
 export async function knownPages(site: Site): Promise<string[]> {
   const hit = pageCache.get(site.id);
@@ -34,6 +35,7 @@ export async function knownPages(site: Site): Promise<string[]> {
       )
     ).map((r) => r.path);
   } catch (e) {
+    // The pages we have in the app database still count.
     tell('[links] the visited pages', site.domain, e);
   }
   const pages = [...new Set([...fromEvents, ...fromIndex])];
@@ -42,6 +44,7 @@ export async function knownPages(site: Site): Promise<string[]> {
 }
 
 export function siteBase(site: Site): string {
+  // Local demo sites (".local") are served from localhost while developing.
   if (site.domain.endsWith('.local')) return config.demoSiteUrl;
   if (/(^|\.)localhost(:\d+)?$/.test(site.domain)) return `http://${site.domain}`;
   return `https://${site.domain}`;
@@ -64,8 +67,10 @@ function present(l: Link) {
   return { ...l, short_url: shortUrl(l), qr_url: `${shortUrl(l)}?qr=1` };
 }
 
+/** Create a link and drop a note on the timeline ("Shared on Reddit · r/SaaS"). */
 export async function createTrackedLink(site: Site, input: LinkInput, by: string | null): Promise<Link> {
   const link = await createLink(site, input, by);
+  // The note is a nice-to-have: the link is made without it.
   await addNote(site, { text: `Link created: ${link.label}`, kind: 'link', ref: link.id }, by).catch(
     orElse(null, '[links] the timeline note', site.domain),
   );
@@ -74,12 +79,14 @@ export async function createTrackedLink(site: Site, input: LinkInput, by: string
 
 export const linkRoutes = new Hono<AppEnv>();
 
+/** As-you-type suggestion (nothing is saved). */
 linkRoutes.post('/:site/links/suggest', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   const body = await readJson<{ text: string }>(c);
   return c.json(await suggestion(site, body?.text || ''));
 });
 
+/** One click: describe where you'll share → get a saved, tracked link (+ short link + QR). */
 linkRoutes.post('/:site/links/quick', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!limits.api.take('links:' + site.id)) throw new HttpError(429, 'Slow down a little.');

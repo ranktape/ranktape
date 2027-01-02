@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { b64u, encryptPush, isPushService, unb64u } from './webpush';
 
+/**
+ * The example the standard itself gives (RFC 8291, section 5 and appendix A): every key, and the bytes that
+ * must come out.
+ */
 const RFC = {
   plaintext: 'When I grow up, I want to be a watermelon',
   auth: 'BTBZMqHH6r4Tts7J_aSIgg',
@@ -30,6 +34,7 @@ async function pair(privateKey: string, publicKey: string): Promise<CryptoKeyPai
   };
 }
 
+/** The browser's side, written from the standard and not from our code: opens what we sealed. */
 async function open(
   body: Uint8Array,
   receiver: CryptoKeyPair,
@@ -109,6 +114,7 @@ describe('a notification is sealed the way the standard says', () => {
     const b = await encryptPush(new TextEncoder().encode(text), pub, auth);
     expect(b64u(a)).not.toBe(b64u(b));
     expect(await open(a, browser, pub, auth)).toBe(text);
+    // Another browser, or the same one with another secret, cannot.
     const other = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
     await expect(open(a, other, pub, auth)).rejects.toThrow();
     await expect(open(a, browser, pub, crypto.getRandomValues(new Uint8Array(16)))).rejects.toThrow();

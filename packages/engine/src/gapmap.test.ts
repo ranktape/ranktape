@@ -92,6 +92,7 @@ describe('what people type', () => {
     expect(typed[0]).toEqual({ search: 'invoicing app for freelancers', often: 3 });
     expect(of('invoicing app for dentists')).toBe(2);
     expect(of('free invoicing app without watermark')).toBe(2);
+    // Not what was asked ("for x…"): last.
     expect(typed.at(-1)).toEqual({ search: 'invoicing app xero', often: 1 });
   });
   test('one page is named once, in the plainest of the ways it is typed', () => {
@@ -161,6 +162,7 @@ describe('the gaps', () => {
       ['invoicing app for vets', ['invoicing app for vets with a dog']],
       ['invoicing app for couples', undefined],
     ]);
+    // Under a crowded one it stands by itself: that is the way in.
     expect(
       gapsOf(
         map,

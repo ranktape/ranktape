@@ -20,6 +20,7 @@ describe('the date writer', () => {
   });
 });
 
+/** What a period is compared with: the same weekdays and the same hours, whole weeks (or months) earlier. */
 describe('what a period is compared with', () => {
   const now = new Date('2027-01-01T04:30:00Z');
   const at = (d: Date) => new Date(d.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 16);
@@ -73,6 +74,7 @@ describe('what a period is compared with', () => {
       '2026-11-01T00:00',
       '2026-11-10T10:00',
     ]);
+    // February has no 31st: then it is held against the whole of it.
     expect(against('month', new Date('2026-03-31T04:30:00Z')).slice(2)).toEqual([
       '2026-02-01T00:00',
       '2026-03-01T00:00',
@@ -91,6 +93,7 @@ describe('what a period is compared with', () => {
     for (const key of ['today', 'yesterday', '24h', '7d', '30d', '90d', '12m', 'month', 'lastmonth'])
       for (let i = 0; i < 400; i += 7) {
         const p = resolvePeriod(key, 'America/New_York', new Date(Date.UTC(2026, 0, 1 + i, (i * 5) % 24, 17)));
+        // An hour more where the clocks changed in them.
         expect(p.prevTo.getTime() - p.from.getTime()).toBeLessThanOrEqual(
           (both[key] ?? 0) * 86_400_000 + (both[key] ? 3_600_000 : 0),
         );

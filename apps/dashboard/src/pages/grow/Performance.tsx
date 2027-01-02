@@ -10,10 +10,20 @@ import { Cell } from '../../components/standing';
 import { CopyField, IconButton, InfoTip, Modal, Toggle } from '../../components/ui';
 import { usePhone } from '../../media';
 
+/**
+ * Domain Performance: how many people the domain brings by itself, on a scale where ten points are ten times
+ * as many (packages/engine/src/performance.ts). The number with its week, every week as a step up or down,
+ * and which way in the people took.
+ */
+
 type View = Performance & { badge: { on: boolean; picture: string; page: string } };
 const WAYS = Object.keys(WAY_NAMES) as Array<keyof typeof WAY_NAMES>;
 const WAY_ICONS: Record<keyof typeof WAY_NAMES, string> = { search: 'search', ai: 'ai', links: 'links', name: 'user' };
 
+/**
+ * The number on somebody's own website: off until the owner says so, because it tells everybody how many
+ * people come.
+ */
 function Badge({ v, base, name, onDone }: { v: View; base: string; name: string; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -65,6 +75,7 @@ export function PerformanceCard() {
   const phone = usePhone();
   const q = useData<View>(`${base}/grow/performance`);
   const v = q.data;
+  // It says so when it can't be read: a card that is simply gone looks like a website that isn't counted.
   if (!v)
     return q.error ? (
       <section className="card p-5 text-[17px] text-muted sm:p-6">Domain Performance: {q.error}</section>

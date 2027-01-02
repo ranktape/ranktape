@@ -44,6 +44,7 @@ export function countryName(code: string): string {
     return code;
   }
 }
+/** "just now", "3 min ago", "2 h ago", "4 Mar" */
 export function timeAgo(t: number | string | null | undefined, now = Date.now()): string {
   if (t === null || t === undefined || t === '') return 'never';
   const ms = typeof t === 'number' ? t : parseTime(t);
@@ -56,6 +57,7 @@ export function timeAgo(t: number | string | null | undefined, now = Date.now())
   return shortDate(ms);
 }
 
+/** The same where every row says it: "now", "5m", "3h", "2d". */
 export function agoShort(t: number | string, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - (typeof t === 'number' ? t : parseTime(t))) / 1000));
   return s < 60
@@ -121,16 +123,23 @@ export function deviceLabel(d: string): string {
   return d ? d[0]!.toUpperCase() + d.slice(1) : 'Unknown';
 }
 
+/** Show a URL without the protocol and trailing slash. */
 export function prettyUrl(url: string): string {
   return url.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
+/** "42%", or "1 of 2" when there are too few visits for a percentage to mean anything. */
 export function visitShare(n: number, percent: number, total: number, few: boolean): string {
   return few ? `${compact(n)} of ${compact(total)}` : `${percent}%`;
 }
 
+/** Fewer visitors than this and a share is shown as a count (the server's VERDICT_MIN_VISITS, api/stats.ts). */
 export const FEW_VISITORS = 20;
 
+/**
+ * "2 of 3" when there are under 20 visitors (1 of 3 people is "33%", which claims more than it knows); else
+ * nothing.
+ */
 export function countWhenFew(
   n: number | undefined,
   total: number | undefined,
@@ -139,6 +148,10 @@ export function countWhenFew(
   return visitors !== undefined && visitors < FEW_VISITORS ? `${compact(n ?? 0)} of ${compact(total ?? 0)}` : undefined;
 }
 
+/**
+ * Under how many times a goal happened: the people behind it, whose share the percent is. "4,913" over "46.6%
+ * of visitors" read like a sum gone wrong, because one counted times and the other people.
+ */
 export function goalBy(times: number, people: number, percent: number): string {
   if (!people) return times === 1 ? 'time' : 'times';
   const share = percent > 0 ? `${percent}%` : 'under 0.1%';

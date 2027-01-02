@@ -1,10 +1,18 @@
+/**
+ * The RankTape logo, as shapes, for everything that draws it: the app, public pages, emails, PDFs and AI
+ * apps.
+ */
 export const BRAND = {
   ink: '#0b0d0c',
+  /** the tape's green, for dark grounds and as a ground itself */
   tape: '#17e67d',
+  /** the same green a step deeper, so the mark holds on white and paper */
   tapePaper: '#12c96a',
+  /** the bowl's green on a green ground */
   tapeDeep: '#05532e',
 } as const;
 
+/** The R: one strip of tape. `front` is the stem and the leg, `bowl` the tape's other side. */
 export const MARK = {
   box: '0 0 33.056 42',
   wide: 33.056 / 42,
@@ -12,6 +20,7 @@ export const MARK = {
   bowl: 'M0 11L11 0H15.115A13 13 0 0 1 24.308 22.192L11 35.5V19.944L16.529 14.414A2 2 0 0 0 15.115 11Z',
 } as const;
 
+/** The name: that R, then "ankTape". Its box is 269.013 by 57. */
 export const WORDMARK = {
   box: '0 -2.4 269.013 57',
   wide: 269.013 / 57,
@@ -20,6 +29,7 @@ export const WORDMARK = {
   bowl: 'M0 9.643L9.643 0H13.376A13.2 13.2 0 0 1 22.709 22.534L9.643 35.6V21.962L15.891 15.715A3.557 3.557 0 0 0 13.376 9.643Z',
 } as const;
 
+/** The icon in a 64 by 64 square, drawn heavier so it holds in a browser tab. */
 export const SMALL = {
   front: 'M12.6 56V20.6H25.2V56ZM25.2 48.4L34.11 39.49L50.619 56H32.8Z',
   bowl: 'M12.6 20.6L25.2 8H29.387A15 15 0 0 1 39.993 33.607L25.2 48.4V30.581L31.084 24.697A2.4 2.4 0 0 0 29.387 20.6Z',
@@ -37,9 +47,11 @@ const svg = (
 ) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" width="${(height * wide).toFixed(1)}" height="${height}"${label ? ` role="img" aria-label="${label}"` : ' aria-hidden="true"'}><path fill="${ink}" d="${front}"/><path fill="${green}" d="${bowl}"/></svg>`;
 
+/** The name as an SVG tag, for pages the server writes. Takes the text's colour unless told otherwise. */
 export const wordmarkSvg = (height: number, ink = 'currentColor', green: string = BRAND.tapePaper): string =>
   svg(WORDMARK.box, WORDMARK.wide, height, WORDMARK.front, WORDMARK.bowl, ink, green, 'RankTape');
 
+/** The browser-tab icon as an address that needs no request. */
 export const FAVICON = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="13" fill="${BRAND.tape}"/><path fill="${BRAND.ink}" d="${SMALL.front}"/><path fill="${BRAND.tapeDeep}" d="${SMALL.bowl}"/></svg>`,
 )}`;

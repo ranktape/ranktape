@@ -1,15 +1,21 @@
+/** Where a camera stands, and which point of the world is where on the screen. */
 export interface Camera {
+  /** the point it looks at: across, up, towards us */
   at: readonly [number, number, number];
+  /** how far away, how high it looks down (degrees, 90 is straight down), and from which side (degrees) */
   far: number;
   down: number;
   side: number;
+  /** the angle it takes in, in degrees */
   wide: number;
+  /** moves the picture on the screen, in parts of its width and height */
   shift?: readonly [number, number];
 }
 
 export const rad = (d: number) => (d * Math.PI) / 180;
 export const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 export const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+/** Slow, fast, slow. */
 export const ease = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * t * (t * (t * 6 - 15) + 10));
 export const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
 
@@ -77,6 +83,7 @@ export function view(c: Camera, ratio: number): M4 {
   ]);
   return times(lens, look);
 }
+/** Where a camera sees this spot, in the pixels of a picture this big. */
 export function seenAt(
   from: Camera,
   [w, h]: readonly [number, number],
@@ -86,6 +93,7 @@ export function seenAt(
   const c = (r: number) => m[r]! * x + m[4 + r]! * y + m[8 + r]! * z + m[12 + r]!;
   return [((c(0) / c(3) + 1) / 2) * w, ((1 - c(1) / c(3)) / 2) * h];
 }
+/** Which spot of the ground (or of a plane this high over it) a camera sees here. */
 export function spotAt(
   from: Camera,
   [w, h]: readonly [number, number],
@@ -107,6 +115,10 @@ export function spotAt(
   const k = (high - e[1]) / dy;
   return k > 0 ? [e[0] + dx * k, e[2] + dz * k] : null;
 }
+/**
+ * Where the line from the eye through this spot of the picture meets the land: `high` says how high it is
+ * there. null: it meets the sky.
+ */
 export function meets(
   from: Camera,
   size: readonly [number, number],
@@ -117,6 +129,7 @@ export function meets(
 ): [number, number] | null {
   const [a, b] = [spotAt(from, size, px, py, top + 1), spotAt(from, size, px, py, 0)];
   if (!b) return null;
+  // A line that comes in from the side of the picture may have crossed the top behind us.
   const start = a ?? b;
   const [dx, dz] = [b[0] - start[0], b[1] - start[1]];
   const steps = Math.min(400, Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.6)));
@@ -138,6 +151,7 @@ export function meets(
   }
   return b;
 }
+/** Somewhere between two cameras. */
 export const between = (a: Camera, b: Camera, t: number): Camera => ({
   at: [mix(a.at[0], b.at[0], t), mix(a.at[1], b.at[1], t), mix(a.at[2], b.at[2], t)],
   far: Math.exp(mix(Math.log(a.far), Math.log(b.far), t)),

@@ -4,6 +4,10 @@ import type { Role } from '../auth/accounts';
 import { ROLE_RANK } from '../auth/accounts';
 import { shotsOf } from './pictures';
 
+/**
+ * "Your picture (top right) → Site settings → Connections → Payments", as the owner goes it from the
+ * dashboard.
+ */
 export function wayWords(g: Guide): string {
   return g.way
     .map((w) =>
@@ -16,6 +20,7 @@ export function wayWords(g: Guide): string {
     .join(' → ');
 }
 
+/** The screen itself, on the owner's own website, with the ring on the button to press. */
 export function openLink(g: Guide, site?: string): string {
   const q = new URLSearchParams(g.open);
   const all = new URLSearchParams([...(site ? [['site', site]] : []), ...q, ['guide', g.id]]);
@@ -23,6 +28,7 @@ export function openLink(g: Guide, site?: string): string {
 }
 const pageLink = (g: Guide): string => `${config.appUrl}/how/${g.id}`;
 
+/** The words that stand on the screen, in quotes, for a chat or a terminal that shows no bold. */
 const quoted = (s: string): string => plainStep(s.replace(/\*\*(.+?)\*\*/g, '“$1”'));
 
 interface HowAnswer {
@@ -32,7 +38,9 @@ interface HowAnswer {
   where: string;
   steps: Array<{ step: number; do: string; picture: boolean }>;
   it_worked_when: string;
+  /** opens the right screen, and rings the button to press */
   show_on_my_screen: string;
+  /** the same steps with a picture each, for any browser */
   pictures: string;
   who_may?: string;
   note?: string;
@@ -61,6 +69,7 @@ export function answerFor(g: Guide, o: { site?: string; role?: Role; also?: Guid
   };
 }
 
+/** What can be shown, for a question nothing fits. */
 export function everyGuide(): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const g of GUIDES) (out[g.area] ??= []).push(`${g.id}: ${g.title}`);

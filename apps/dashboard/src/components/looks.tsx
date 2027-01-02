@@ -6,6 +6,7 @@ import { Popover } from './ui';
 export type Sort = 'recent' | 'value' | 'intent' | 'frustration' | 'duration';
 export type Has = '' | 'revenue' | 'conversion' | 'frustration' | 'hesitation' | 'identified' | 'ready';
 
+/** Which visits to show: each a question an owner asks. (It used to be two rows: a filter and a sort.) */
 export const LOOKS: Array<{ id: string; label: string; icon: string; sort: Sort; has: Has }> = [
   { id: 'all', label: 'Everyone', icon: 'visitors', sort: 'recent', has: '' },
   { id: 'bought', label: 'Bought', icon: 'money', sort: 'value', has: 'revenue' },
@@ -17,6 +18,7 @@ export const LOOKS: Array<{ id: string; label: string; icon: string; sort: Sort;
 
 export function useLook() {
   const { route } = useApp();
+  // Links from Behaviour and from insights say which visits with "has" (hesitation, frustration…).
   const has = route.params.has;
   return (
     LOOKS.find((l) => l.id === route.params.look) ?? (has ? LOOKS.find((l) => l.has === has) : undefined) ?? LOOKS[0]!
@@ -27,6 +29,7 @@ export function pickLook(id: string) {
   setParams({ look: id === 'all' ? null : id, has: null });
 }
 
+/** Phones: the same choices in one button, next to the filter, instead of a row of six. */
 export function LookPicker() {
   const look = useLook();
   return (

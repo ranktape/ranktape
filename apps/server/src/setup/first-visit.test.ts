@@ -24,10 +24,11 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 describe('the test visit link', () => {
   test('names its site and is only read back by this server, for half an hour', () => {
     const url = testVisitUrl({ id: 'abc123def456', domain: 'clipfen.com' }, NOW);
-    expect(url.startsWith('https://clipfen.com/#omh-check=abc123def456.')).toBe(true);
+    expect(url.startsWith('https://clipfen.com/#rt-check=abc123def456.')).toBe(true);
     expect(readMark(url, NOW)).toBe('abc123def456');
     expect(readMark(url, NOW + TEST_TTL_MS - 60_000)).toBe('abc123def456');
     expect(readMark(url, NOW + TEST_TTL_MS + 60_000)).toBeNull();
+    // A mark from the future (a forged minute) is refused too.
     expect(readMark(url, NOW - 10 * 60_000)).toBeNull();
   });
 
@@ -35,14 +36,14 @@ describe('the test visit link', () => {
     const token = testToken('abc123def456', NOW);
     const [site, minute, sig] = token.split('.') as [string, string, string];
     const flipped = sig.replace(/^./, (c) => (c === '0' ? '1' : '0'));
-    expect(readMark(`https://clipfen.com/#omh-check=${site}.${minute}.${flipped}`, NOW)).toBeNull();
-    expect(readMark(`https://clipfen.com/#omh-check=zzz123def456.${minute}.${sig}`, NOW)).toBeNull();
+    expect(readMark(`https://clipfen.com/#rt-check=${site}.${minute}.${flipped}`, NOW)).toBeNull();
+    expect(readMark(`https://clipfen.com/#rt-check=zzz123def456.${minute}.${sig}`, NOW)).toBeNull();
     expect(readMark('https://clipfen.com/pricing', NOW)).toBeNull();
-    expect(readMark(`https://clipfen.com/#omh-check=${token}0`, NOW)).toBeNull();
+    expect(readMark(`https://clipfen.com/#rt-check=${token}0`, NOW)).toBeNull();
   });
 
   test('still found after other things in the # part', () => {
-    expect(readMark(`https://clipfen.com/#top&omh-check=${testToken('abc123def456', NOW)}`, NOW)).toBe('abc123def456');
+    expect(readMark(`https://clipfen.com/#top&rt-check=${testToken('abc123def456', NOW)}`, NOW)).toBe('abc123def456');
   });
 
   test('a copy on this computer gets plain http', () => {
@@ -97,6 +98,7 @@ describe('listening for it', () => {
     expect(v.outcome).toBe('counted');
     expect(v.host).toBe(site.domain);
     expect(heard).toEqual([{ type: 'test', ...v }]);
+    // Kept with the site's other setup things, so removing the site removes it.
     expect(await kvGet<TestVisit>(setupKeys(site.id).test)).toEqual(v);
   });
 
@@ -120,6 +122,7 @@ describe('listening for it', () => {
     noteTestVisit({ t: 'pageview', s: other.domain, u: testVisitUrl(site, now) }, counted, now);
     await settle();
     expect(await lastTestVisit(site.id)).toMatchObject({ outcome: 'wrong_site', named: other.domain });
+    // The tag names a website nobody added: the same.
     noteTestVisit({ t: 'pageview', s: 'typo-site.com', u: testVisitUrl(site, now) }, turnedAway('unknown_site'), now);
     await settle();
     expect(await lastTestVisit(site.id)).toMatchObject({ outcome: 'wrong_site', named: 'typo-site.com' });
@@ -130,7 +133,7 @@ describe('listening for it', () => {
     const now = Date.now();
     noteTestVisit({ t: 'pageview', s: site.domain, u: `https://${site.domain}/pricing` }, counted, now);
     noteTestVisit(
-      { t: 'pageview', s: site.domain, u: `https://${site.domain}/#omh-check=${site.id}.abc.0123456789abcdef` },
+      { t: 'pageview', s: site.domain, u: `https://${site.domain}/#rt-check=${site.id}.abc.0123456789abcdef` },
       counted,
       now,
     );
@@ -162,6 +165,8 @@ describe('through the real door, the way a browser sends it', () => {
 
   test('opened on a preview address: turned away, and the screen knows which address', async () => {
     const site = await createSite({ domain: `door${Date.now()}b.com` });
+    // A .test address: never held as a "copy of the site" (copies/copies.ts maybeCopy), so nothing is left in
+    // memory for other test files. A real preview (my-app.lovable.app) is covered above, without the door.
     expect(
       (
         await hit(

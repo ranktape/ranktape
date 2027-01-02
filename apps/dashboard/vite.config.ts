@@ -4,6 +4,11 @@ import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
 import * as icons from 'simple-icons';
 
+/**
+ * simple-icons is one file with 3,400 logos, and one file can't be cut in two: the few logos of the first
+ * screen would bring all our others along. So each logo named in an import becomes a file of its own here,
+ * with only what we draw.
+ */
 function eachLogoApart(): Plugin {
   const NAMED = /import \{([^}]+)\} from 'simple-icons';/;
   return {
@@ -27,6 +32,7 @@ function eachLogoApart(): Plugin {
 
 export default defineConfig({
   plugins: [eachLogoApart(), react(), tailwindcss()],
+  // RankTape Earth lives with the website scripts (customers' sites use the same engine).
   resolve: {
     alias: { '@ranktape/earth': fileURLToPath(new URL('../../packages/tracker/src/earth', import.meta.url)) },
   },

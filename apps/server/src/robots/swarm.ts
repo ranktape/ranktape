@@ -1,43 +1,71 @@
+/** One visit as the database gives it. */
 export interface Look {
   sid: string;
   vid: string;
+  /** when it began, ms */
   at: number;
   country: string;
   lang: string;
   device: string;
   browser: string;
   os: string;
+  /** the screen's width */
   w: number;
   entry: string;
+  /** came with nothing to show where from: no referrer, no app, no tracked link */
   bare: boolean;
+  /** one page, under four seconds, and not one thing done */
   quiet: boolean;
+  /** the visit has ended (left out: it has) */
   open?: true;
 }
 
 export interface Swarm {
+  /** alone: one visit that gave itself away after it was let in */
   shape: 'burst' | 'walk' | 'alone';
   visits: Look[];
   countries: string[];
   pages: number;
   from: number;
   to: number;
+  /** how many times likelier one robot is than people, as a power of ten */
   odds: number;
 }
 
+/** How people behave on this website. */
 interface Norm {
+  /** the share that opens one page and leaves at once */
   quiet: number;
+  /** the same for one make of browser: one that loses our last word makes all its people look quiet */
   quietBy: Map<string, number>;
+  /** the share of the living that came with no trail */
   bare: number;
+  /** the share of the living without a trail that began on an inner page */
   inner: number;
+  /** the share of the living whose browser speaks another language than their country */
   foreign: number;
+  /** different pages visits began on */
   pages: number;
 }
 
+/** A robot reads and goes: hardly ever does one stay four seconds or do something. */
 const ROBOT = { quiet: 0.97, bare: 0.97, inner: 0.85, foreign: 0.8 } as const;
+/** Ten thousand to one, before anybody is set aside. */
 export const ENOUGH = 4;
+/**
+ * And the crowd has to be nearly all quiet. In a crowd that is half people, we would know that robots stand
+ * in it but not which ones, so nobody in it is touched: a robot counted is a smaller wrong than a person
+ * thrown out.
+ */
 export const PURE = 0.85;
+/** Two visits further apart than this don't belong to one burst. */
 const BURST_GAP = 45_000;
+/**
+ * A rush proves no robot: a front page sends hundreds of people in a minute. So timing can only add this
+ * much…
+ */
 const TIMING_MOST = 4;
+/** …and less when all of them opened one page: somebody may have shared its link in a chat. */
 const TIMING_ONE_PAGE = 2;
 const MIN_WALK = 5;
 
@@ -47,12 +75,14 @@ const isInner = (v: Look) => v.entry !== '/';
 const browserOf = (v: Look) => `${v.device}|${v.browser}|${v.os}`;
 const makeOf = (v: Look) => `${browserOf(v)}|${v.w}|${v.lang}|${v.country}`;
 
+/** Countries where a browser in English is as usual as one in the country's own language. */
 const ENGLISH_TOO = new Set(
   'IN PK BD LK NP PH SG MY HK NG KE GH UG TZ RW ZM ZW ZA CM ET IL AE QA KW BH OM SA MT CY NL SE DK NO FI IS EE CH LU BE'.split(
     ' ',
   ),
 );
 const ownLanguage = new Map<string, string>();
+/** The browser speaks a language its country doesn't. Null when we can't say, or when both are usual there. */
 export function speaksForeign(v: Pick<Look, 'lang' | 'country'>): boolean | null {
   const lang = v.lang.slice(0, 2).toLowerCase();
   if (!/^[a-z]{2}$/.test(lang) || !/^[A-Z]{2}$/.test(v.country)) return null;
@@ -93,8 +123,10 @@ export function normOf(all: Look[]): Norm {
   };
 }
 
+/** What one visit says: above 0 it speaks for a robot, below 0 for a person. */
 function says(v: Look, n: Norm): number {
   const q = n.quietBy.get(browserOf(v)) ?? n.quiet;
+  // On a site with a page or two there is no inner page to be surprised by.
   const place = n.pages < 5 ? 0 : isInner(v) ? lg(ROBOT.inner / n.inner) : lg((1 - ROBOT.inner) / (1 - n.inner));
   return (
     (v.quiet ? lg(ROBOT.quiet / q) : lg((1 - ROBOT.quiet) / (1 - q))) +
@@ -102,12 +134,14 @@ function says(v: Look, n: Norm): number {
     place
   );
 }
+/** A home address rented in Peru, a browser that speaks English: one is chance, five are one robot. */
 function saysTongue(v: Look, n: Norm): number {
   const foreign = speaksForeign(v);
   return foreign === null ? 0 : foreign ? lg(ROBOT.foreign / n.foreign) : lg((1 - ROBOT.foreign) / (1 - n.foreign));
 }
 const total = (l: Look[], f: (v: Look) => number) => l.reduce((s, v) => s + f(v), 0);
 
+/** The chance of n or more when `mean` are usual. */
 export function atLeast(n: number, mean: number): number {
   if (n <= 0) return 1;
   if (mean <= 0) return 0;
@@ -117,6 +151,7 @@ export function atLeast(n: number, mean: number): number {
     below += term;
     term *= mean / (k + 1);
   }
+  // Far out in the tail the sum rounds to one: the first term of the tail is close enough, and never zero.
   return Math.max(1 - below, term);
 }
 
@@ -142,18 +177,23 @@ const groupsOf = (all: Look[], key: (v: Look) => string): Look[][] => {
   return [...by.values()].map((g) => g.sort((a, b) => a.at - b.at));
 };
 
+/** Is this run of visits one robot? `usual` is how many such visits a millisecond brings here. */
 function judgeBurst(run: Look[], usual: number, norm: Norm): Swarm | null {
   const quiet = run.filter(canGo);
   if (quiet.length < 2 || quiet.length < PURE * run.length) return null;
   const countries = new Set(quiet.map((v) => v.country)).size;
   const spread = quiet.at(-1)!.at - quiet[0]!.at;
+  // Two are a pair of strangers unless they came in the same breath; from three on, a crowd has to span the
+  // world.
   if (countries < 2 || (quiet.length === 2 ? spread > 3000 : countries < 3 && spread > 10_000)) return null;
+  // The first visit starts the clock; how likely are the others so soon after it?
   const chance = atLeast(run.length - 1, usual * Math.max(1000, run.at(-1)!.at - run[0]!.at));
   const most = new Set(quiet.map((v) => v.entry)).size > 1 ? TIMING_MOST : TIMING_ONE_PAGE;
   const odds = total(run, (v) => says(v, norm) + saysTongue(v, norm)) + Math.min(most, -lg(Math.max(chance, 1e-9)));
   return odds >= ENOUGH ? swarm('burst', quiet, odds) : null;
 }
 
+/** The same browser from several countries within seconds. `days` is how long the visits given cover. */
 function burstsIn(all: Look[], norm: Norm, days: number): Swarm[] {
   const out: Swarm[] = [];
   const span = Math.max(1, days) * 86_400_000;
@@ -161,6 +201,8 @@ function burstsIn(all: Look[], norm: Norm, days: number): Swarm[] {
   for (const group of groupsOf(all, browserOf)) {
     let run: Look[] = [];
     const judge = () => {
+      // Those with the same screen first: somebody who happened to come in the same minute is not swept up
+      // with them.
       let rest = run;
       for (const part of run.length > 3 ? groupsOf(run, screenOf) : []) {
         if (part.length < 3 || part.length === run.length) continue;
@@ -185,12 +227,14 @@ function burstsIn(all: Look[], norm: Norm, days: number): Swarm[] {
   return out;
 }
 
+/** The same make of browser from one country, each time as somebody new on another inner page. */
 function walksIn(all: Look[], norm: Norm): Swarm[] {
   if (norm.pages < 5) return [];
   const out: Swarm[] = [];
   for (const group of groupsOf(all, makeOf)) {
     const quiet = group.filter(canGo);
     if (quiet.length < MIN_WALK || quiet.length < PURE * group.length) continue;
+    // One person who looks in every day has one name a day at most, and mostly the same page.
     if (new Set(quiet.map((v) => v.vid)).size < MIN_WALK || new Set(quiet.map((v) => v.entry)).size < 4) continue;
     const odds = total(group, (v) => says(v, norm));
     if (odds >= ENOUGH) out.push(swarm('walk', quiet, odds));
@@ -198,8 +242,13 @@ function walksIn(all: Look[], norm: Norm): Swarm[] {
   return out;
 }
 
+/**
+ * Every swarm among these visits, each visit in one of them at most: a walk that also came in bursts is one
+ * walk.
+ */
 export function swarmsIn(looks: Look[], days: number): Swarm[] {
   if (looks.length < 2) return [];
+  // Whoever showed life once is a person on every visit of theirs.
   const alive = new Set(looks.filter((v) => !v.quiet).map((v) => v.vid));
   const all = looks.map((v) => (v.quiet && alive.has(v.vid) ? { ...v, quiet: false } : v));
   let norm = normOf(all);
@@ -222,4 +271,5 @@ export function swarmsIn(looks: Look[], days: number): Swarm[] {
   return found.sort((a, b) => a.from - b.from);
 }
 
+/** What one walk's visits have in common, so the next of them is known at once. */
 export const makeKey = (v: Look): string => makeOf(v);

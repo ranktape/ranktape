@@ -3,11 +3,10 @@ import { ctx } from '../api/routes';
 import { breakdown, countedBefore, firstVisitAt, SESSION_DIMS, type Dimension } from '../api/stats';
 import type { AppEnv, Ctx } from '../auth/middleware';
 import { HttpError, readJson } from '../lib/http';
-import { command, EVENTS, SET_ASIDE, SIGNALS, WAITING } from '../db/clickhouse';
 import { places } from './places';
 import { climb, platforms, rings } from './standing';
-import { forgetUser, userKeysOf } from '../ingest/identity';
-import { forgetRecordings } from '../rec/rec';
+import { userKeysOf } from '../ingest/identity';
+import { purgePerson } from '../sites/purge';
 import { moneyPath } from './found';
 import {
   cleanSteps,
@@ -42,6 +41,7 @@ function who(c: Ctx): string | null {
   return p?.kind === 'user' ? p.user.id : p?.kind === 'oauth' ? p.grant.userId : null;
 }
 
+/** Runs a save; a bad request (a wrong name, a missing step) becomes a 400 with its message. */
 async function wrap<T>(fn: () => T | Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -53,6 +53,7 @@ async function wrap<T>(fn: () => T | Promise<T>): Promise<T> {
 
 export const analyticsRoutes = new Hono<AppEnv>();
 
+// goals
 analyticsRoutes.get('/:site/goals', async (c) => {
   const x = await ctx(c);
   const [stats, suggestions] = await Promise.all([
@@ -61,11 +62,14 @@ analyticsRoutes.get('/:site/goals', async (c) => {
   ]);
   return c.json({ ...stats, suggestions });
 });
+/** What a goal can match: the events and pages that really happened in the last 90 days, with how often. */
 analyticsRoutes.get('/:site/goals/options', async (c) => {
   const x = await ctx(c);
   const [events, pages] = await Promise.all([seenEvents(x.site), seenPages(x.site)]);
   return c.json({ events, pages });
 });
+// Each answer says whether the goal has ever happened, and what was probably meant if not ("sinnup" →
+// "signup").
 analyticsRoutes.post('/:site/goals', async (c) => {
   const x = await ctx(c, 'member');
   const body = await readJson(c);
@@ -90,7 +94,12 @@ analyticsRoutes.delete('/:site/goals/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// funnels
 analyticsRoutes.get('/:site/funnels', async (c) => c.json(await listFunnels((await ctx(c)).site.id)));
+/**
+ * The way from a visit to the money, found by itself (found.ts). `steps` is null until something after a
+ * visit happened.
+ */
 analyticsRoutes.get('/:site/funnels/found', async (c) =>
   c.json({ steps: await moneyPath((await ctx(c)).site), window: '30d' }),
 );
@@ -104,6 +113,7 @@ analyticsRoutes.delete('/:site/funnels/:id', async (c) => {
   await deleteFunnel(x.site.id, c.req.param('id'));
   return c.json({ ok: true });
 });
+/** Run a funnel: saved (id) or ad-hoc (steps). Optional breakdown and window. */
 analyticsRoutes.post('/:site/funnels/run', async (c) => {
   const x = await ctx(c);
   const body = await readJson<{
@@ -124,10 +134,12 @@ analyticsRoutes.post('/:site/funnels/run', async (c) => {
   }
 });
 
+// journeys
 analyticsRoutes.get('/:site/journeys', async (c) => {
   const x = await ctx(c);
   return c.json(
     await journeys(x.site, x.period, x.filters, {
+      // 'start', not 'from': 'from' is the custom date range.
       from: c.req.query('start') || undefined,
       backwards: c.req.query('direction') === 'back',
       steps: Number(c.req.query('steps')) || undefined,
@@ -146,18 +158,23 @@ analyticsRoutes.get('/:site/rhythm', async (c) => {
   return c.json(await rhythm(x.site, x.period, x.filters));
 });
 
+// places: where people came from, for the Earth on the dashboard
 analyticsRoutes.get('/:site/places', async (c) => {
   const x = await ctx(c);
+  // One person by one is a costly read on a big site: one answer per version of its data, whoever asks.
   return c.json({
     places: await freshAnswer(x.site.id, asked(c, x.period), () => places(x.site, x.period, x.filters)),
   });
 });
+
+// where the site stands (standing.ts)
 
 analyticsRoutes.get('/:site/platforms', async (c) => {
   const x = await ctx(c);
   return c.json(await freshAnswer(x.site.id, asked(c, x.period), () => platforms(x.site, x.period, x.filters)));
 });
 
+/** The climb is Google's numbers, two days old when they arrive; the rings change when a test runs. */
 analyticsRoutes.get('/:site/standing', async (c) => {
   const x = await ctx(c);
   const guest = Boolean(c.get('guest'));
@@ -168,8 +185,10 @@ analyticsRoutes.get('/:site/standing', async (c) => {
   return c.json({ climb: road, rings: round });
 });
 
+// sessions & visitors
 analyticsRoutes.get('/:site/sessions', async (c) => {
   const x = await ctx(c);
+  // One answer per version of the site's data, however many open dashboards ask (Home asks every 30 seconds).
   return c.json(
     await freshAnswer(x.site.id, asked(c, x.period), () =>
       listSessions(x.site, x.period, x.filters, {
@@ -183,6 +202,10 @@ analyticsRoutes.get('/:site/sessions', async (c) => {
     ),
   );
 });
+/**
+ * How visits went: how many got each word (bought, got stuck, hesitated, read…). `compare=1`: and how many
+ * before.
+ */
 analyticsRoutes.get('/:site/verdicts', async (c) => {
   const x = await ctx(c);
   const mix = async () => {
@@ -209,28 +232,13 @@ analyticsRoutes.get('/:site/visitors/:id', async (c) => {
   if (!v) throw new HttpError(404, 'Visitor not found');
   return c.json(v);
 });
+/** A privacy request. A person is named by their fingerprint (from the dashboard) or by the app's own user id. */
 analyticsRoutes.delete('/:site/visitors/:id', async (c) => {
   const x = await ctx(c, 'admin');
-  const id = c.req.param('id');
-  const keys = id.startsWith('user:') ? await userKeysOf(id.slice(5)) : [];
-  const ids = id.startsWith('user:')
-    ? [...new Set((await Promise.all(keys.map((k) => forgetUser(x.site.id, k)))).flat())]
-    : [id];
-  const params = { site: x.site.id, ids, uids: keys };
-  await command(
-    `DELETE FROM ${EVENTS} WHERE site_id = {site:String} AND (visitor_id IN {ids:Array(String)} OR (user_id != '' AND user_id IN {uids:Array(String)}))`,
-    params,
-  );
-  await command(`DELETE FROM ${SIGNALS} WHERE site_id = {site:String} AND visitor_id IN {ids:Array(String)}`, params);
-  await command(
-    `DELETE FROM ${SET_ASIDE} WHERE site_id = {site:String} AND JSONExtractString(was, 'visitor_id') IN {ids:Array(String)}`,
-    params,
-  );
-  await command(`DELETE FROM ${WAITING} WHERE site_id = {site:String} AND visitor_id IN {ids:Array(String)}`, params);
-  await forgetRecordings(x.site.id, ids);
-  return c.json({ ok: true, deletedVisitorIds: ids.length });
+  return c.json({ ok: true, deletedVisitorIds: await purgePerson(x.site.id, c.req.param('id')) });
 });
 
+/** One robot under many names (robots/keepout.ts): what was taken out of these dates' numbers, and why. */
 analyticsRoutes.get('/:site/robots', async (c) => {
   const x = await ctx(c);
   return c.json(
@@ -239,6 +247,7 @@ analyticsRoutes.get('/:site/robots', async (c) => {
     ),
   );
 });
+/** "These are people": back into every number, as they were, and never taken out again. */
 analyticsRoutes.post('/:site/robots/people', async (c) => {
   const x = await ctx(c, 'member');
   const ids = ((await readJson<{ ids?: unknown }>(c))?.ids ?? []) as unknown;
@@ -249,8 +258,10 @@ analyticsRoutes.post('/:site/robots/people', async (c) => {
   return c.json({ visits });
 });
 
+/** What people came for, where they got stuck, and the first-day action that brings them back (stories.ts). */
 analyticsRoutes.get('/:site/stories', async (c) => {
   const x = await ctx(c);
+  // Many questions, none read to the second: worked out again at most every ten minutes on a busy site.
   return c.json(await freshAnswer(x.site.id, asked(c, x.period), () => stories(x.site, x.period), 10 * 60_000));
 });
 
@@ -259,6 +270,7 @@ analyticsRoutes.get('/:site/retention', async (c) => {
   return c.json(await retention(x.site, Number(c.req.query('weeks')) || 8));
 });
 
+// notes
 analyticsRoutes.get('/:site/notes', async (c) => {
   const x = await ctx(c);
   return c.json(await listNotes(x.site.id, x.period.from.getTime(), x.period.to.getTime()));
@@ -279,6 +291,7 @@ analyticsRoutes.delete('/:site/notes/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// segments
 analyticsRoutes.get('/:site/segments', async (c) => c.json(await listSegments((await ctx(c)).site.id)));
 analyticsRoutes.post('/:site/segments', async (c) => {
   const x = await ctx(c, 'member');
@@ -291,9 +304,11 @@ analyticsRoutes.delete('/:site/segments/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// export
 function csvCell(v: unknown): string {
   if (typeof v === 'number') return String(v);
   let s = Array.isArray(v) ? v.join(' > ') : v === null || v === undefined ? '' : String(v);
+  // Stop spreadsheet formula injection from visitor-controlled text (paths, UTM values).
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }

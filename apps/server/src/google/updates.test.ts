@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-google-updates-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-google-updates-'));
 
 const { db, kvSet } = await import('../db/app');
 const {
@@ -96,6 +96,7 @@ const FIXTURE = [
     uri: 'incidents/TZF4pLmbzFdoBPP6o3iv',
   },
   {
+    // Made up from the real shape: one that is still rolling out has no end yet.
     id: 'RollingNow000000000a',
     begin: '2026-12-20T16:00:00+00:00',
     external_desc: 'A spam update still rolling out',
@@ -136,6 +137,7 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
         end: null,
         url: 'https://status.search.google.com/incidents/RollingNow000000000a',
       },
+      // Preannounced on 24 Nov, released on 2 Dec: it started on the 2nd.
       {
         name: 'December 2026 core update',
         start: '2026-12-02',
@@ -149,6 +151,7 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
         url: 'https://status.search.google.com/incidents/WLxcJyC6jMWMfryxsKMc',
       },
     ]);
+    // Only preannounced, and a serving problem: neither is a ranking update rolling out.
     expect(parseIncidents(FIXTURE).map((u) => u.name)).not.toContain('January 2027 core update');
     expect(parseIncidents(FIXTURE).map((u) => u.name)).not.toContain('Serving was experiencing an issue');
     expect(() => parseIncidents({ incidents: [] })).toThrow('not a list');
@@ -162,6 +165,7 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
       expect(u.end! >= u.start).toBe(true);
     }
     expect([...BUNDLED].sort((a, b) => b.start.localeCompare(a.start))).toEqual(BUNDLED);
+    // The same dates the feed gives for the ones it still lists.
     for (const fresh of parseIncidents(FIXTURE)) {
       const same = BUNDLED.find((u) => u.url === fresh.url);
       if (same) expect(same).toEqual(fresh);
@@ -189,6 +193,7 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
     expect(list.map((u) => u.name)).toContain('March 2025 core update');
     expect(list.filter((u) => u.name === 'December 2026 core update').length).toBe(1);
     expect(list).toEqual(mergeUpdates(parseIncidents(FIXTURE)));
+    // A later failed read leaves the good one in place.
     answer = { status: 500, text: '' };
     await expect(refreshGoogleUpdates()).rejects.toThrow();
     useUpdatesFetch(async () => answer as { status: number; text: string });
@@ -200,11 +205,13 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
     expect(await planGoogleUpdates(now)).toBe(true);
     expect((await jobOf(`google-updates:day:${Math.floor(now / DAY)}`))?.kind).toBe('google-updates');
     expect(await planGoogleUpdates(now + 60_000)).toBe(false);
+    // The job ran and the read failed.
     await db.run('DELETE FROM jobs');
     answer = { status: 500, text: '' };
     await expect(refreshGoogleUpdates(now + 120_000)).rejects.toThrow();
     expect(await planGoogleUpdates(now + 3_600_000)).toBe(false);
     expect(await planGoogleUpdates(now + DAY + 200_000)).toBe(true);
+    // A good read: nothing more until a day has passed.
     await db.run('DELETE FROM jobs');
     answer = { status: 200, text: JSON.stringify(FIXTURE) };
     await refreshGoogleUpdates(now + DAY + 300_000);
@@ -238,6 +245,7 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
     expect(parseComing(said([first]))[0]!.about).toBe(
       'improving how our systems evaluate content, including freshness, especially when people ask longer, more complex questions',
     );
+    // Out, or over: no longer coming.
     expect(
       parseComing(said([first, { when: '2027-01-12T10:00:00+00:00', text: 'Released the January 2027 core update.' }])),
     ).toEqual([]);
@@ -265,6 +273,7 @@ describe("Google's ranking updates, from its Search Status Dashboard", () => {
     };
     await refreshGoogleUpdates(now);
     expect(await googleToday(now)).toMatchObject({ state: 'quiet', update: { end: '2026-12-18' } });
+    // Not read for two days: we don't say what we don't know.
     expect(await googleToday(now + 3 * DAY)).toMatchObject({ state: 'unknown', coming: null });
   });
 

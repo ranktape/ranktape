@@ -9,6 +9,11 @@ import { looksLikeApiKey } from './providers';
 import { webhookUrl } from './routes';
 import { setStoreNet, storeAddress } from './woo-connect';
 
+/**
+ * WooCommerce in one click, against a store made from WooCommerce's own answers: the key it posts, its
+ * webhooks API (#webhooks), and what its code does that the docs don't say. Nothing here reaches the
+ * internet.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const PUBLIC_IP = '93.184.215.14';
@@ -30,7 +35,7 @@ async function owner(tag: string) {
   });
   const team = await createTeam('Woo test', user.id);
   const site = await createSite({ domain: `${tag}-${stamp}.example.com`, teamId: team.id });
-  const cookie = `omh_s=${await createSession(user.id)}`;
+  const cookie = `rt_s=${await createSession(user.id)}`;
   const { key } = await createApiKey(team.id, 'My AI', 'write', user.id);
   const as = (who: 'person' | 'ai') => (method: string, path: string, body?: unknown) =>
     app.request(`/api/sites/${site.id}${path}`, {
@@ -53,6 +58,10 @@ interface Hook {
   status: string;
 }
 
+/**
+ * A WooCommerce store. `plain`: its permalinks are "Plain"; `dropsAuthHeader`: its server loses the
+ * Authorization header.
+ */
 function fakeStore(
   host: string,
   opts: { plain?: boolean; woo?: boolean; dropsAuthHeader?: boolean; refusesKey?: boolean; home?: string } = {},
@@ -77,6 +86,7 @@ function fakeStore(
       body: typeof init.body === 'string' ? init.body : undefined,
     });
     if (u.hostname !== PUBLIC_IP) return new Response('wrong address', { status: 421 });
+    // The bare name sends people on to the store's real address.
     if (opts.home && h.get('host') === host.replace(/^www\./, ''))
       return new Response(null, { status: 301, headers: { location: `${opts.home}${u.pathname}${u.search}` } });
     if (h.get('host') !== host) return new Response('wrong host', { status: 421 });
@@ -95,6 +105,7 @@ function fakeStore(
       });
     const m = /^\/wc\/v3\/webhooks(?:\/(\d+))?$/.exec(route);
     if (!m) return json({ code: 'rest_no_route' }, 404);
+    // Basic auth, or the key in the address (WooCommerce docs, "Authentication over HTTPS").
     const basic =
       !opts.dropsAuthHeader && h.get('authorization')?.startsWith('Basic ')
         ? Buffer.from(h.get('authorization')!.slice(6), 'base64').toString()
@@ -130,6 +141,7 @@ function fakeStore(
         status: 'active',
       };
       hooks.set(w.id, w);
+      // deliver_ping(), before the API answers.
       await app.request(new URL(w.delivery_url).pathname, {
         method: 'POST',
         headers: {
@@ -144,6 +156,7 @@ function fakeStore(
     return json({ code: 'rest_no_route' }, 404);
   };
 
+  /** The store's admin presses Approve: WooCommerce makes a key and posts it to the callback. */
   async function approve(approveUrl: string, change: Partial<Record<string, unknown>> = {}) {
     const u = new URL(approveUrl);
     const p = Object.fromEntries(u.searchParams);
@@ -162,6 +175,7 @@ function fakeStore(
       headers: { 'content-type': 'application/json;charset=UTF-8' },
       body: JSON.stringify(body),
     });
+    // Anything but 200 and the store deletes the key it made.
     if (res.status === 200) keys.add(`${ck}:${cs}`);
     return {
       res,
@@ -172,6 +186,7 @@ function fakeStore(
     };
   }
 
+  /** WooCommerce delivers an order to every webhook of its topic, signed with that webhook's secret. */
   async function deliver(topic: string, order: Record<string, unknown>) {
     const out: Response[] = [];
     for (const w of hooks.values()) {
@@ -196,6 +211,10 @@ function fakeStore(
   return { fetch, approve, deliver, hooks, calls, keys };
 }
 
+/**
+ * Our network, pointed at the stores in a test; a name that leads inside a network is answered with a private
+ * address.
+ */
 function useStores(...stores: Array<[string, ReturnType<typeof fakeStore>]>) {
   const byHost = new Map(stores);
   setStoreNet({
@@ -238,6 +257,7 @@ describe('WooCommerce in one click', () => {
     expect(() => storeAddress('localhost')).toThrow("doesn't look like a web address");
     expect(() => storeAddress('https://user:pass@shop.example.com')).toThrow("doesn't look like a web address");
     expect(() => storeAddress('shop.example.com:8080')).toThrow('without a port');
+    // A WooCommerce API key pasted where a webhook secret goes is turned away, not saved.
     expect(looksLikeApiKey(`cs_${'a1'.repeat(20)}`)).toBe(true);
     expect(looksLikeApiKey(`ck_${'0f'.repeat(20)}`)).toBe(true);
   });
@@ -253,6 +273,8 @@ describe('WooCommerce in one click', () => {
     const { approve_url, store: home } = (await start.json()) as { approve_url: string; store: string };
     expect(home).toBe(`https://${host}`);
     const asked = new URL(approve_url);
+    // The form that works whatever the store's permalinks are, with what WooCommerce requires (all
+    // mandatory).
     expect(asked.origin + asked.pathname).toBe(`https://${host}/`);
     expect(Object.fromEntries(asked.searchParams)).toMatchObject({
       'wc-auth-version': '1',
@@ -278,6 +300,7 @@ describe('WooCommerce in one click', () => {
     const i = (await integrationFor(o.site.id, 'woocommerce'))!;
     const secret = (await integrationSecret(i.id))!;
     expect(secret).toMatch(/^live-/);
+    // One webhook per topic, at our address, with our secret; made with the key, sent as Basic auth.
     expect([...store.hooks.values()].map((w) => [w.topic, w.delivery_url, w.secret])).toEqual([
       ['order.created', webhookUrl(i), secret],
       ['order.updated', webhookUrl(i), secret],
@@ -289,6 +312,8 @@ describe('WooCommerce in one click', () => {
     ).toBe(true);
     expect(i).toMatchObject({ status: 'ok', events_received: 0 });
 
+    // The key is kept encrypted, and never comes back: not to the person, not to their AI, not in the saved
+    // settings.
     const row = (await db.get<{ config: string; secret_enc: string }>(
       'SELECT config, secret_enc FROM integrations WHERE id = ?',
       i.id,
@@ -302,6 +327,7 @@ describe('WooCommerce in one click', () => {
     }
     expect((await o.asAi('GET', `/integrations/${i.id}/secret`)).status).toBe(403);
 
+    // The first paid order arrives signed by the webhook we made, and counts once though both topics send it.
     const sent = await store.deliver('order.created', paidOrder(9001));
     await store.deliver('order.updated', paidOrder(9001));
     expect(await sent[0]!.json()).toMatchObject({ ok: true, events: 1 });
@@ -316,6 +342,7 @@ describe('WooCommerce in one click', () => {
     const store = fakeStore(`www.${host}`, { plain: true, dropsAuthHeader: true, home: `https://www.${host}` });
     useStores([host, store], [`www.${host}`, store]);
     const o = await owner('woo-plain');
+    // Typed without www, the way people say it; the store sends that on to www.
     const started = (await (
       await o.asPerson('POST', '/integrations/woocommerce/start', { store: `http://${host}/wp-admin/` })
     ).json()) as { approve_url: string; store: string };
@@ -346,6 +373,7 @@ describe('WooCommerce in one click', () => {
     expect((await store.approve(approve_url, { user_id: 'made-up' })).res.status).toBe(401);
     expect((await store.approve(approve_url, { key_permissions: 'read' })).res.status).toBe(400);
     expect((await store.approve(approve_url)).res.status).toBe(200);
+    // The same approval a second time: the code was used.
     expect((await store.approve(approve_url)).res.status).toBe(401);
     expect(store.keys.size).toBe(1);
     expect(await (await o.asPerson('POST', '/integrations/woocommerce/finish')).json()).toMatchObject({ ok: true });
@@ -385,6 +413,7 @@ describe('WooCommerce in one click', () => {
     expect(refused.problem).toContain('security plugin');
     expect(refused.store.problem.text).toBe(refused.problem);
 
+    // The owner allows the API and connects again; an older webhook of ours is still in the store.
     const i = (await integrationFor(o.site.id, 'woocommerce'))!;
     store.hooks.set(7, {
       id: 7,
@@ -418,6 +447,7 @@ describe('WooCommerce in one click', () => {
     expect(ours.map((w) => w.topic).sort()).toEqual(['order.created', 'order.updated']);
     expect(fixed.hooks.has(8)).toBe(true);
 
+    // Disconnecting takes our webhooks out of the store and leaves the rest.
     expect((await o.asPerson('DELETE', `/integrations/${i.id}`)).status).toBe(200);
     expect([...fixed.hooks.keys()]).toEqual([8]);
     expect(await getIntegration(i.id)).toBeNull();

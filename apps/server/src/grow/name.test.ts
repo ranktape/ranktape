@@ -4,11 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-name-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-name-'));
 
 const { createSite } = await import('../db/app');
 const n = await import('./name');
 
+/**
+ * Your name, asked again live: what the search boxes offer as someone types it, from the country most
+ * visitors come from. The box is not the results, so nothing here says where the site stands.
+ */
+
+/** Search boxes that answer from a list, and remember every address asked. */
 function boxes(answers: Record<string, string[]>, opts: { down?: boolean } = {}) {
   const asked: string[] = [];
   const fetcher: Fetcher = async (url) => {
@@ -44,9 +50,11 @@ describe('what the box offers for your name', () => {
     expect(done).toMatchObject({ name: 'ClipFen', market: 'IN', instead: 'clipton', failed: false });
     expect(done!.exact?.reachesYou).toBe(false);
     expect(b.asked.some((u) => u.includes('suggestqueries.google.com') && u.includes('gl=in'))).toBe(true);
+    // Asked again within half an hour: the same answer, nothing asked.
     const before = b.asked.length;
     expect(n.nameCheck(site, 'ClipFen', 'IN', b.fetcher)).toEqual({ check: done, checking: false });
     expect(b.asked.length).toBe(before);
+    // Half an hour later, a box that doesn't answer never replaces a good answer.
     const down = boxes({}, { down: true });
     const later = n.nameCheck(site, 'ClipFen', 'IN', down.fetcher, Date.now() + n.NAME_FRESH_MS + 1);
     expect(later).toEqual({ check: done, checking: true });
@@ -62,6 +70,7 @@ describe('what the box offers for your name', () => {
     const done = await n.settled(site, 'Maccy', '');
     expect(done).toMatchObject({ instead: null, failed: false });
     expect(done!.exact?.reachesYou).toBe(true);
+    // No country known yet: asked without one.
     expect(b.asked.some((u) => u.includes('suggestqueries.google.com') && !u.includes('gl='))).toBe(true);
   });
 });

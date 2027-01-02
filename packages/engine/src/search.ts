@@ -1,6 +1,14 @@
 import type { Fetcher } from './http';
 import { tell } from './fellback';
 
+/**
+ * Real search results. There is no honest free way to get these from a script: Google and the others block
+ * it, and scraping them breaks their rules. So there are three honest sources:
+ *   1. a search API you have a key for (SERPER_API_KEY gives Google results, BRAVE_API_KEY gives Brave's)
+ *   2. your AI agent, which has its own web search (the report lists exactly what to search)
+ *   3. Google Search Console, through RankTape, for searches you already appear in
+ * Without any of them, rankings stay "not checked" and never count against you.
+ */
 export interface SearchResult {
   url: string;
   title: string;
@@ -11,6 +19,7 @@ export type Searcher = (query: string) => Promise<SearchResult[] | null>;
 export interface SearchKeys {
   serper?: string;
   brave?: string;
+  /** results your agent found, keyed by query (ranktape feed) */
   fed?: Record<string, SearchResult[]>;
 }
 
@@ -53,6 +62,7 @@ export function makeSearcher(fetcher: Fetcher, keys: SearchKeys): { search: Sear
   return { source: hasFed ? "your AI agent's own web search" : '', search: wrap(null) };
 }
 
+/** Serper needs a POST, which the plain fetcher doesn't do. */
 async function serperFetch(_f: Fetcher, key: string, q: string): Promise<SearchResult[] | null> {
   try {
     const res = await fetch('https://google.serper.dev/search', {
@@ -69,6 +79,7 @@ async function serperFetch(_f: Fetcher, key: string, q: string): Promise<SearchR
   }
 }
 
+/** Where a site appears in a result list. 1 = first. */
 export function rankOf(results: SearchResult[], host: string): number | null {
   const want = host.replace(/^www\./, '');
   const i = results.findIndex((r) => {

@@ -4,6 +4,12 @@ import type { EventRow } from '../db/clickhouse';
 const { createSite, db } = await import('../db/app');
 const { notePaymentReturn, recordPayment, removePayment, revenueRows } = await import('./attribution');
 
+/**
+ * A sale that came in before its return page is tied later: its row moves from "no visit" to the visit. On
+ * ClickHouse 26.8 a DELETE beside another DELETE sometimes left the old row in place although it reported
+ * done, so the sale showed twice (payments-check, run 51015545466). This stands in for ClickHouse with
+ * exactly that: of two deletes at the same moment, the second may not take effect.
+ */
 function store({ loseEvery = false } = {}) {
   let pending: EventRow[] = [];
   let saved: EventRow[] = [];
@@ -22,6 +28,8 @@ function store({ loseEvery = false } = {}) {
   revenueRows.remove = async (site, provider, tx) => {
     const n = ++removes;
     let lost = loseEvery;
+    // The first two deletes meet: the first waits for the second (or gives up waiting), and the second is
+    // lost.
     if (n === 1) await new Promise<void>((go) => ((first = go), setTimeout(go, 1000)));
     else if (n === 2) {
       lost = true;
@@ -32,6 +40,7 @@ function store({ loseEvery = false } = {}) {
   };
   revenueRows.copies = async (site, provider, tx) => saved.filter((r) => match(r, site, provider, tx)).length;
   return {
+    /** the visits a sale's money sits in, once everything is saved */
     visitsOf: (tx: string) =>
       saved
         .concat(pending)
@@ -91,6 +100,8 @@ describe('a sale tied late counts once', () => {
 
   test('a Stripe subscription whose buyer comes back last: the page names the checkout, the money came in under the invoice', async () => {
     const s = store();
+    // Stripe says two things, in either order: which customer the checkout made, and that their first invoice
+    // was paid.
     await recordPayment(site, 'stripe', {
       kind: 'link',
       txId: 'cs:cs_test_late1',
@@ -110,6 +121,7 @@ describe('a sale tied late counts once', () => {
       subscriptionId: 'sub_late1',
     });
     expect(await attributed(site.id, 'in_late1')).toBe('none');
+    // Only then the buyer's page: https://shop.com/welcome?session_id=cs_test_late1
     await notePaymentReturn(site, ['cs_test_late1'], touch('late1'));
     expect(await attributed(site.id, 'in_late1')).toBe('return');
     expect(s.visitsOf('pay:in_late1')).toEqual(['session_late1']);
@@ -158,6 +170,7 @@ describe('a sale tied late counts once', () => {
         [n, true, 'Reddit', `session_${n}`],
       );
       expect([n, s.visitsOf(`pay:in_${n}`)]).toEqual([n, [`session_${n}`]]);
+      // Nothing is left waiting for a page that has come.
       expect([
         n,
         (await db.get(
@@ -177,6 +190,7 @@ describe('a sale tied late counts once', () => {
     expect(visits).toHaveLength(1);
     expect(visits[0]).toMatch(/^pay_/);
     expect(await attributed(site.id, 'stuck')).toBe('none');
+    // Still waiting, so the buyer's reload or the sweep ties it later.
     expect(
       await db.get("SELECT 1 FROM payment_unmatched WHERE site_id = ? AND tx_id = 'pay:stuck'", site.id),
     ).toBeTruthy();

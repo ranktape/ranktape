@@ -11,9 +11,16 @@ import {
 } from './updates';
 import { brainWeek, type BrainWeek, type Reading } from './week';
 
+/**
+ * Reads what the week is made of: Google's status page, its list of documentation changes, its blog and
+ * Bing's, and, when asked, the page behind every rule. Four pages, or four and every source. Nothing about
+ * you or your site is sent.
+ */
 export interface Gathered {
   week: BrainWeek;
+  /** what couldn't be read this time, in words: never passed over in silence */
   missed: string[];
+  /** every rule's answer, when the rules were read too */
   readings: Reread[];
 }
 

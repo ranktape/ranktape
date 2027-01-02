@@ -3,6 +3,13 @@ import * as fc from 'fast-check';
 import { InsertBuffer } from './clickhouse';
 import { Ledger } from '../ingest/ledger';
 
+/**
+ * The save queue against a pretend ClickHouse that fails the ways a real one does: refusing a save, or taking
+ * it and losing the answer (the save landed, we heard an error). Like ClickHouse with
+ * `non_replicated_deduplication_window`, it drops a save whose token (or, without one, whose exact rows) it
+ * already has. Whatever fast-check throws at it, every visit must land exactly once, and the ledger must
+ * balance after every step.
+ */
 type Row = { site_id: string; n: number };
 type Fault = 'ok' | 'fail' | 'lost-answer';
 type Step = { push: number } | { flush: true } | { restart: true } | { replay: true };
@@ -16,6 +23,8 @@ function fakeClickHouse(faults: Fault[]) {
     insert: async (_t: string, rows: unknown[], token?: string) => {
       const fault = faults.length ? faults[call++ % faults.length]! : 'ok';
       if (fault === 'fail') throw new Error('refused');
+      // With no token ClickHouse uses the data's own checksum: the same rows in the same order are the same
+      // save.
       const key = token ?? 'sum:' + JSON.stringify(rows);
       if (!tokens.has(key)) landed.push(...(rows as Row[]).map((r) => ({ site_id: r.site_id, n: r.n })));
       tokens.add(key);
@@ -25,6 +34,10 @@ function fakeClickHouse(faults: Fault[]) {
   };
 }
 
+/**
+ * The disk, as the real spool and clickhouse.ts's sending treat it: whole saves keep their token, rows their
+ * hour.
+ */
 function fakeDisk() {
   const waiting: Array<{ rows: Array<Record<string, unknown>>; token?: string }> = [];
   return {
@@ -75,9 +88,12 @@ describe('properties of the save queue (fast-check)', () => {
             if ('push' in s) for (let i = 0; i < s.push; i++) b.push({ site_id: `s${n % 3}`, n: n++ });
             else if ('flush' in s) await b.flush();
             else if ('restart' in s) await b.spillAll();
+            // A replay that fails leaves the rows on the disk for the next one: expected here, not an error
+            // to see.
             else await disk.replay(db.insert, ledger).catch(() => {});
             balanced();
           }
+          // The database comes back for good: everything still waiting goes in.
           db.calm();
           await b.flush();
           await disk.replay(db.insert, ledger);

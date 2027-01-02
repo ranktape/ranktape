@@ -18,6 +18,7 @@ describe('what Simple shows', () => {
       'settings',
     ];
     expect(all.filter((v) => inSimple(v, 'overview'))).toEqual(['overview', 'live', 'visitors', 'grow', 'settings']);
+    // A link to Money, or the search, opens it all the same.
     expect(inSimple('revenue', 'revenue')).toBe(true);
   });
   test('a dashboard that is narrowed to something says so', () => {

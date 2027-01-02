@@ -3,6 +3,7 @@ import { atOf, findGuides, GUIDES, plainStep, ringSteps } from '@ranktape/shared
 import { GROW_BUNCHES } from './pages/grow/nav';
 import { SETTINGS_BUNCHES } from './pages/settingsTabs';
 
+// The router reads the address bar at load: a small stand-in browser (as in router.test.ts).
 let VIEWS: readonly string[] = [];
 let lent = false;
 beforeAll(async () => {
@@ -15,6 +16,8 @@ beforeAll(async () => {
   };
   ({ VIEWS } = await import('./router'));
 });
+// All tests share one process: a database that saw this window took itself to be in a browser, and didn't
+// start.
 afterAll(() => void (lent && delete (globalThis as { window?: unknown }).window));
 const opens = GUIDES.map((g) => Object.fromEntries(new URLSearchParams(g.open)));
 
@@ -24,6 +27,7 @@ describe('every corner of the app has a guide', () => {
     expect(VIEWS.filter((v) => !shown.has(v))).toEqual([]);
   });
   test('every tab in Settings', () => {
+    // Alerts is a tab with a screen of its own.
     const shown = new Set(opens.map((o) => (o.view === 'settings' ? o.tab : o.view)));
     expect(SETTINGS_BUNCHES.flatMap((b) => b.tabs.map(([t]) => t as string)).filter((t) => !shown.has(t))).toEqual([]);
   });
@@ -66,6 +70,7 @@ describe('each guide says what is on the screen', () => {
         [...new Bun.Glob('**/*.tsx').scanSync(import.meta.dir)].map((f) => Bun.file(`${import.meta.dir}/${f}`).text()),
       )
     ).join('\n');
+    // A part that is drawn many times hands its mark down as `guide`.
     expect(
       [...marks].filter(
         (m) =>

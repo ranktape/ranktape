@@ -4,10 +4,25 @@ import { kindOf, type PageKind } from './pageone';
 import { passagesOf, unmarked, type Passage } from './passages';
 import { words } from './text';
 
+/**
+ * Questions people type that nobody on page one has answered.
+ *
+ * Every keyword tool says how hard a search is by counting links to the pages that stand there. None of them
+ * opens the pages. So a search where ten strong sites all talk around the answer looks closed, and it is the
+ * one a small site can walk into: it has to say one true thing the others don't.
+ *
+ * What people type comes from the search box. What an asker needs to know is written down before any page is
+ * read, or the pages would decide it. Then each page's lines are held against each need, and an answer only
+ * counts when its words are really on the page. A need nobody met is looked for a second time, with more of
+ * every page on the table: "nobody says it" is a big thing to say.
+ */
 export const OPEN_QUESTIONS = 8;
 export const SEEDS = 8;
+/** Fewer pages than this and "nobody" would mean "nobody we could read". */
 export const LEAST_READ = 4;
 export const MOST_NEEDS = 6;
+
+// what people type
 
 export const SEEDER = [
   'You see the pages of one website. Say what subjects its next customers type about, before they have ever heard of it.',
@@ -36,6 +51,7 @@ export function readSeeds(answer: string, most = SEEDS): string[] {
   return [...new Set(all)].slice(0, most);
 }
 
+/** What to put in the search box for one subject: the ways a question about it begins. */
 export const typedAround = (seed: string): string[] => [
   `how to ${seed}`,
   `how long ${seed}`,
@@ -50,9 +66,11 @@ export const typedAround = (seed: string): string[] => [
 ];
 
 const ASKS = /^(?:how|why|what|when|where|which|who|can|could|do|does|did|is|are|was|will|would|should)\b/i;
+/** Something you can only do on another site, or a question about a name: no page of yours can be the answer. */
 const NOT_OURS =
   /\b(?:login|log in|sign in|reddit|quora|youtube|wikipedia|facebook|instagram|tiktok|pdf|download|near me|meme|lyrics|crossword|in hindi)\b/i;
 
+/** The phrases that are questions, or long enough to be one, each need once. The box's own order is kept. */
 export function typedQuestions(phrases: string[], most = 120): string[] {
   const fit = phrases
     .map((p) => p.trim().replace(/\s+/g, ' '))
@@ -82,12 +100,17 @@ export const pickPrompt = (
     .join(
       '\n',
     )}\n\nWhat people typed:\n\n${typed.map((t, i) => `${i + 1}. ${t}`).join('\n')}\n\nThe numbers of the best ${many}, the one worth most to this website first, no two about the same thing for another kind of person or place, on one line with commas, nothing else:`;
+/**
+ * Half of their words the same: "free invoicing software for contractors" and "… for sole traders" are one
+ * page one.
+ */
 const ALIKE = 0.5;
 export function alike(a: string, b: string): boolean {
   const [x, y] = [a, b].map((q) => new Set(keysOf(q)));
   const both = [...x!].filter((w) => y!.has(w)).length;
   return both > 0 && both / new Set([...x!, ...y!]).size >= ALIKE;
 }
+/** The picks in their order, far apart from each other first; near ones only fill places left empty. */
 export function readPicks(answer: string, typed: string[], many = OPEN_QUESTIONS): string[] {
   const picks = [
     ...new Set(
@@ -103,8 +126,12 @@ export function readPicks(answer: string, typed: string[], many = OPEN_QUESTIONS
 }
 const LEAST_PICKS = 3;
 
+// what the asker needs
+
 export interface Need {
+  /** one thing to know, as a short question */
   ask: string;
+  /** what a line that answers it could look like: only ever used to find lines, never shown as a fact */
   like: string;
 }
 
@@ -117,6 +144,7 @@ export const NEEDER = [
 export const needPrompt = (questions: string[]): string =>
   `${questions.map((q, i) => `#${i + 1} ${q}`).join('\n')}\n\nFor each: a line with # and its number, then "- answer | " and one example sentence that answers the typed question itself, then the 5 things, one on each line, as "- question | example sentence". Nothing else:`;
 
+/** The question itself comes first, in the words it was typed in, and then what stands behind it. */
 export function readNeeds(answer: string, questions: string[]): Need[][] {
   const out: Need[][] = questions.map((ask) => [{ ask, like: '' }]);
   let at = questions.length === 1 ? 0 : -1;
@@ -135,13 +163,19 @@ export function readNeeds(answer: string, questions: string[]): Need[][] {
       .replace(/^[\s\d.)*-]+/, '')
       .trim();
     const like = line.slice(cut + 1).replace(/^[\s"“]+|["”\s]+$/g, '');
+    // The first line is an example answer, and a small model likes to write it out where "answer" should
+    // stand.
     if (!ask.endsWith('?')) mine[0]!.like ||= /^"?answer"?$/i.test(ask) ? like : `${ask} ${like}`;
     else if (mine.length < MOST_NEEDS && ask.split(/\s+/).length >= 3 && !mine.some((n) => sameQuestion(n.ask, ask)))
       mine.push({ ask, like });
   }
+  // Nothing behind a question: the AI's answer couldn't be read, and one need is no page one.
   return out.map((n) => (n.length > 1 ? n : []));
 }
 
+// who answers it
+
+/** A page on the table. The site's own pages stand there as one, and the AI isn't told which. */
 export interface Stands extends BlindPage {
   title?: string;
 }
@@ -149,6 +183,7 @@ export interface TableNote {
   page: number;
   text: string;
 }
+/** An answer somebody gives: the words are really on that page. */
 export interface Answered {
   page: number;
   words: string;
@@ -157,8 +192,14 @@ export interface Answered {
 const said = (p: Passage): string =>
   p.head && !p.text.toLowerCase().startsWith(p.head.toLowerCase()) ? `${p.head}: ${p.text}` : p.text;
 
+/** What the site's own pages say, as one page. */
 export const together = (pages: SitePage[]): string => pages.map((p) => `# ${p.title}\n\n${p.markdown}`).join('\n\n');
 
+/**
+ * The lines of each page that come nearest to answering these needs: `each` for a need. A need is looked for
+ * by its own words and by those of a line that would answer it: a page says "within three days" where the
+ * question says "how long".
+ */
 export function notesFor(needs: Need[], pages: Stands[], each = 1, most = 230): TableNote[] {
   const piles = pages.map((p) => passagesOf(p.markdown));
   const flat = piles.flat();
@@ -169,6 +210,7 @@ export function notesFor(needs: Need[], pages: Stands[], each = 1, most = 230): 
     from += pile.length;
     const kept = new Set<number>();
     let room = most * Math.max(1, each);
+    // A turn for each need, so that the first one doesn't take all the room.
     for (let turn = 0; turn < each; turn++) {
       for (const scores of near) {
         const order = pile
@@ -205,6 +247,7 @@ export const readPrompt = (question: string, needs: Need[], notes: TableNote[]):
     .join(
       '\n\n',
     )}\n\nFirst a line "about:" with the letters of all notes from pages written for somebody who means the same thing as these needs, whether or not they answer them: about: A, C. Then one line for each number, with up to four notes: 1: [C] "the exact words"; [F] "the exact words". When no note answers it: 1: none. Nothing else:`;
+/** The pages that are about the same thing. Null when the AI didn't say. */
 export function readAbout(answer: string, pages: number): number[] | null {
   const line = /^\W*about\W*:(.*)$/im.exec(answer)?.[1];
   return line === undefined
@@ -218,6 +261,7 @@ const bare = (t: string): string =>
     .replace(/[’']/g, '')
     .replace(/[^\p{L}\p{N}%$€£₹]+/gu, ' ')
     .trim()} `;
+/** Are these words on the page, in this order? "First part … second part" is two pieces of one page. */
 export function onThePage(quote: string, page: string): boolean {
   const pieces = quote
     .split(/…|\.{3}/)
@@ -231,6 +275,10 @@ export function onThePage(quote: string, page: string): boolean {
   );
 }
 
+/**
+ * Who answers each need. Words that aren't on the page they were taken from don't count, whoever says they
+ * are.
+ */
 export function readAnswers(answer: string, needs: number, notes: TableNote[]): Answered[][] {
   const out: Answered[][] = Array.from({ length: needs }, () => []);
   const lines = answer.replace(/\*\*/g, '').split(/\n(?=\s*\d{1,2}\s*[:.)])/);
@@ -240,6 +288,7 @@ export function readAnswers(answer: string, needs: number, notes: TableNote[]): 
     for (const m of line.matchAll(/\[?([A-Z])\]?\s*[:,-]?\s*["“]([^"”]{6,300})["”]/g)) {
       const page = LETTERS.indexOf(m[1]!);
       const words = m[2]!.trim();
+      // A small model now and then names the wrong letter for the right words.
       const from = [notes.find((n) => n.page === page), ...notes].find((n) => n && onThePage(words, n.text));
       if (from && !out[k]!.some((a) => a.page === from.page)) out[k]!.push({ page: from.page, words });
     }
@@ -247,23 +296,34 @@ export function readAnswers(answer: string, needs: number, notes: TableNote[]): 
   return out;
 }
 
+// the hole
+
 export interface NeedSeen {
   ask: string;
+  /** who else answers it, and with which words */
   by: Array<{ url: string; words: string }>;
+  /** your own words, when a page of yours answers it already */
   yours: string | null;
 }
 export interface Opening {
   question: string;
   needs: NeedSeen[];
+  /** the pages that were read, in the order the search gave them */
   pages: Array<{ url: string; kind: PageKind }>;
+  /** the ones that couldn't be read, and why: an answer may be there */
   missed: string[];
+  /** where your site stood among the results, 1 the first, or null */
   place: number | null;
+  /** how many of the pages mean the same thing by it, when that was asked */
   about: number | null;
+  /** 0 closed, 1 wide open, and less for every page that couldn't be opened */
   open: number;
   failed?: string;
 }
 
+/** The question itself weighs as much as two of the needs behind it. */
 const weight = (i: number): number => (i === 0 ? 2 : 1);
+/** One page alone that says it is half a hole: there is no second one to agree with it. */
 const hole = (n: NeedSeen): number => (n.by.length === 0 ? 1 : n.by.length === 1 ? 0.4 : 0);
 
 export const openness = (needs: NeedSeen[]): number =>
@@ -290,6 +350,8 @@ export function openingOf(
       yours: seen[k]!.find((a) => a.page === mine)?.words ?? null,
     }),
   );
+  // A page nobody could open may hold the answer: of ten pages with five closed, half of the hole is only
+  // half seen.
   const missed = opts.missed ?? [];
   const seenPart = others.length / Math.max(1, others.length + missed.length);
   return {
@@ -303,9 +365,18 @@ export function openingOf(
   };
 }
 
+/**
+ * Most who type it mean something else: "how to check ai citations" is asked by students with a reference
+ * list. A hole there is only the hole between two subjects, and a search gives its pages to what most people
+ * mean.
+ */
 export const meansOther = (o: Pick<Opening, 'about' | 'pages'>): boolean =>
   o.about !== null && o.about < o.pages.length / 2;
 
+/**
+ * Widest hole first. At equal width, one your site can fill today. Another meaning goes behind those, and a
+ * failed one last.
+ */
 export const widestFirst = (all: Opening[]): Opening[] =>
   [...all].sort(
     (a, b) =>
@@ -327,6 +398,8 @@ export function openingLine(o: Opening): string {
   return `None of the ${many} pages says: ${none.map((n) => n.ask).join(' ')}`;
 }
 
+// the page that fills it
+
 export const PAGE_WRITER = [
   'You write one web page that answers a question people type into Google, for a website whose facts you are given.',
   'You will get more facts than you need. Take the ones that answer this question, and leave every other one out, however true it is: a page about one thing is read, and a tour of the website is not. An example, a demo or a customer story in the facts is no fact about the world.',
@@ -338,8 +411,10 @@ export const PAGE_WRITER = [
 ].join(' ');
 
 const FILL = '(your answer)';
+/** The questions for the owner, as a file they or their AI can fill in. */
 export const asForm = (question: string, ask: string[]): string =>
   `# ${question}\n\nOnly you can say this. A number, a price, what happened with a real customer: whatever is true. Leave out what you don't know.\n\n${ask.map((q) => `## ${q}\n\n${FILL}\n`).join('\n')}`;
+/** What was filled in: each question with its answer, and nothing where the line was left as it was. */
 export function filled(form: string): string {
   return form
     .split(/^(?=## )/m)
@@ -348,7 +423,12 @@ export function filled(form: string): string {
     .map((s) => s.replace(/^## /, '').trim())
     .join('\n\n');
 }
+/** Less than this of a need's words, and a passage is about something else. */
 const SPEAKS = 0.34;
+/**
+ * What the site knows about these needs: of its own passages, the ones that say at least a third of a need's
+ * words.
+ */
 export function factsFor(question: string, needs: NeedSeen[], pages: SitePage[], most = 900): string {
   const all: Need[] = [{ ask: question, like: '' }, ...needs.map((n) => ({ ask: n.ask, like: n.yours ?? '' }))];
   const near = notesFor(all, [{ url: '', markdown: together(pages) }], 4, most / 4)[0]!.text.split(' … ');
@@ -377,7 +457,9 @@ export function answerPrompt(
 
 export interface Written {
   markdown: string;
+  /** what only the owner can say */
   missing: string[];
+  /** numbers and names that are in nothing it was given */
   invented: string[];
 }
 export function readPage(answer: string, given: string): Written {

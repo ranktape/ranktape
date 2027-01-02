@@ -9,6 +9,11 @@ import { onLinkClick } from '../live/live';
 import { platformById } from './platforms';
 import { linkByCode, type Link } from './store';
 
+/**
+ * The short-link redirect. Counts the click (people only: link previews by chat apps and social networks are
+ * counted separately), picks the destination (A/B split, country/device rules), and adds a click id so the
+ * visit, signups and revenue tie back to this exact click.
+ */
 const PAGE = (title: string, body: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title>
 <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;background:#f6f7f9;color:#1d2330}
@@ -19,6 +24,7 @@ export interface Choice {
   variant: string;
 }
 
+/** Pick where this visitor goes: targeting rules first, then the A/B split (sticky per visitor). */
 export function chooseDestination(
   link: Link,
   ctx: { country: string; os: string; device: string; visitorHash: string },
@@ -44,6 +50,7 @@ export function chooseDestination(
   return { url: link.url, variant: '' };
 }
 
+/** Add the click id (and the link's tags, if a variant/rule URL lacks them) on the site's own pages. */
 export function decorate(dest: string, link: Link, clickId: string, ownHost: (h: string) => boolean): string {
   let u: URL;
   try {
@@ -56,7 +63,7 @@ export function decorate(dest: string, link: Link, clickId: string, ownHost: (h:
   if (!u.searchParams.has('utm_source') && !u.searchParams.has('ref')) {
     for (const [k, v] of tagged) if (/^utm_|^ref$/.test(k)) u.searchParams.set(k, v);
   }
-  if (clickId) u.searchParams.set('omh_c', clickId);
+  if (clickId) u.searchParams.set('rt_c', clickId);
   return u.toString();
 }
 

@@ -164,6 +164,10 @@ export const STUDY: { read: string; searches: number; results: number; by: Recor
   },
 };
 
+/**
+ * What the tools among them have in common, read from the HTML of each page as it arrives and tested by
+ * toolpage.ts. `before`: words in front of the tool on half of them, and on three in four.
+ */
 export const TOOL_PAGES = {
   read: 314,
   inHtml: 239,

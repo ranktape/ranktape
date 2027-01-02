@@ -13,37 +13,80 @@ export interface EarthPin {
   lat: number;
   lon: number;
   el: HTMLElement;
+  /** pixel offset, to fan out people in the same city */
   dx?: number;
   dy?: number;
+  /**
+   * The room the pin takes on screen around its spot, in px: [left, top, right, bottom] (e.g. a face with its
+   * number to the right: [-16, -16, 48, 16]). Names keep out of it. [-20, -20, 20, 20] by default.
+   */
   box?: [number, number, number, number];
+  /** hide this pin while it would cover a pin placed before it (pins are placed in the order given) */
   giveWay?: boolean;
+  /**
+   * keep this far from other pins that ask for it (px between their middles): neighbours gently make room for
+   * each other
+   */
   apart?: number;
+  /** how far it stands aside right now (the engine's own) */
   aside?: { x: number; y: number };
 }
 export interface EarthDot {
   lat: number;
   lon: number;
+  /** 1 = one person; bigger draws a bigger dot */
   w?: number;
+  /** on the site right now: pulses */
   live?: boolean;
+  /** paid: drawn in the money colour */
   paid?: boolean;
 }
 export interface EarthOptions {
   theme: EarthTheme;
   lat: number;
   lon: number;
+  /** where the map files live, ending in a slash */
   assets: string;
+  /**
+   * 'full' (dashboard): maps up to 8K and vector borders. 'lite' (websites): one small map with borders drawn
+   * in.
+   */
   quality?: 'full' | 'lite';
+  /** drag to turn the planet */
   drag?: boolean;
+  /** pinch, scroll and double-click to lean in */
   zoom?: boolean;
+  /** degrees per second of the idle turn (0 stands still) */
   spin?: number;
+  /**
+   * the real night sky behind the planet (sky.ts). Given from outside, so websites that don't show it never
+   * carry it.
+   */
   sky?: SkyMaker;
+  /**
+   * people coming and going (impact.ts): a rock that strikes where they are, a light that leaves. Given from
+   * outside, as the sky is.
+   */
   impacts?: ImpactMaker;
+  /** country, city and sea names on the planet, like a map (dashboard) */
   labels?: boolean;
+  /** a finger going up or down scrolls the page (the planet sits in a page that scrolls); sideways turns it */
   pageScroll?: boolean;
+  /** server time minus this device's clock, in ms, so the sun is right even when the device clock is off */
   clockSkew?: number;
   maxPixelRatio?: number;
+  /**
+   * The planet floats in deep space (dashboard), in either theme: a thin blue rim of air, and a soft evening
+   * shade where it's night instead of a dark side, so the whole map keeps its colours.
+   */
   space?: boolean;
+  /**
+   * Where the sun stands, seen from the middle of the view: its latitude, and how many degrees to the east.
+   * The light then turns along with the view, so a picture is always lit the same. Without it the sun is
+   * where it really is.
+   */
   sunFrom?: [number, number];
+  /** exact device pixels per CSS pixel (e.g. 2 for a sharp picture to download); otherwise the screen's own */
   pixelRatio?: number;
 }
 
@@ -52,7 +95,9 @@ interface NameItem {
   v: [number, number, number];
   text: string;
   kind: NameKind;
+  /** how important: smaller shows first and from further away */
   rank: number;
+  /** who gets the space when two would touch */
   order: number;
 }
 interface Names {
@@ -68,6 +113,7 @@ const TAN = Math.tan((FOV / 2) * DEG);
 type V3 = [number, number, number];
 type M4 = Float32Array;
 
+/** Latitude/longitude to a point on the unit sphere (x towards 0°E, y north, z towards 90°W). */
 export function latLonToVec(lat: number, lon: number): V3 {
   const la = lat * DEG;
   const lo = lon * DEG;
@@ -82,6 +128,7 @@ function mul(a: M4, b: M4): M4 {
         a[r]! * b[c * 4]! + a[4 + r]! * b[c * 4 + 1]! + a[8 + r]! * b[c * 4 + 2]! + a[12 + r]! * b[c * 4 + 3]!;
   return o;
 }
+/** The planet's turn: tilt by the view latitude, spin by the view longitude, so (lat, lon) faces the camera. */
 function rotation(lat: number, lon: number): M4 {
   const p = lat * DEG;
   const t = -Math.PI / 2 - lon * DEG;
@@ -89,6 +136,7 @@ function rotation(lat: number, lon: number): M4 {
     sp = Math.sin(p),
     ct = Math.cos(t),
     st = Math.sin(t);
+  // Rx(p) * Ry(t), column-major
   return new Float32Array([ct, sp * st, -cp * st, 0, 0, cp, sp, 0, st, -sp * ct, cp * ct, 0, 0, 0, 0, 1]);
 }
 const apply = (m: M4, v: V3): V3 => [
@@ -110,14 +158,21 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+// How heavy the planet feels. It trails the hand a little (a spring, not a rubber band), keeps turning after
+// a flick and slows over a second or two, never spins faster than a calm top speed, and settles back upright
+// when let go.
 const FOLLOW_MS = 80;
 const GLIDE_MS = 850;
 const TOP_SPEED = 0.075;
 const SPIN_RAMP_MS = 2600;
 const UPRIGHT: [number, number] = [-38, 52];
+/** Somebody arrives: from the edge of space to the ground. */
 const STRIKE_MS = 820;
+/** The planet turns to somebody who lands where nobody sees it, at most this often. */
 const TURN_GAP_MS = 5000;
 const LEANING: [number, number] = [-66, 68];
+
+// shaders
 
 const GLOBE_VS = `
 attribute vec3 aPos; attribute vec2 aUv;
@@ -274,9 +329,11 @@ interface Look {
   night: number[];
   nightTone: number[];
   nightMix: number;
+  /** where day turns to night: the sun's height (dot product) where it starts and ends */
   term: [number, number];
   haze: number[];
   hazeK: number;
+  /** how much thicker the air looks on the day side (0: the same all round) */
   hazeSun: number;
   halo: number[];
   haloA: number;
@@ -285,10 +342,13 @@ interface Look {
   sunSide: number;
   line: number[];
   lineNight: number[];
+  /** border alpha (day) */
   lineA: number;
+  /** border half-width in px at the whole-planet view */
   lineW: number;
   lights: number;
   dusk: number;
+  /** the sun's shine on the sea */
   glint: number;
 }
 
@@ -335,6 +395,9 @@ const THEMES: Record<EarthTheme | 'space', Look> = {
     dusk: 1,
     glint: 0,
   },
+  // The planet in deep space (dashboard and Live): lit evenly all round, so the map keeps its full colours
+  // everywhere (the night below shows only when asked for, in a replay). Its edge fades into soft blue air
+  // that melts into the navy around it (no bright rim), and borders are fine lilac lines.
   space: {
     night: [0.6, 0.66, 0.84],
     nightTone: [0.1, 0.15, 0.3],
@@ -358,14 +421,17 @@ const THEMES: Record<EarthTheme | 'space', Look> = {
   },
 };
 
+/** Rows of a map that go to the graphics card in one frame. */
 const STRIP = 512;
 const AS_IT_IS: ImageBitmapOptions = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
+/** A tab nobody looks at draws no frames: it doesn't wait for one. */
 const nextFrame = () =>
   new Promise<void>((go) => {
     const late = setTimeout(go, 120);
     requestAnimationFrame(() => (clearTimeout(late), go()));
   });
 
+/** Picture downloads started before any planet exists, handed to the first planet that asks for the same file. */
 const early = new Map<string, Promise<Blob>>();
 const getBlob = async (url: string) => {
   const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
@@ -373,6 +439,11 @@ const getBlob = async (url: string) => {
   return res.blob();
 };
 
+/**
+ * Start downloading the first map now (when the page opens), so it's already here by the time the planet is
+ * built. On a slow connection that is the difference between an empty sky and a planet. Safe to call more
+ * than once.
+ */
 export function warmEarth(assets: string): void {
   const url = `${assets}map-2048.webp`;
   if (early.has(url)) return;
@@ -383,10 +454,15 @@ export function warmEarth(assets: string): void {
 
 export class Earth {
   readonly canvas: HTMLCanvasElement;
+  /** false when this device can't draw the planet (no WebGL); show a flat map instead */
   readonly ok: boolean;
   private gl!: WebGLRenderingContext;
   private inst: ANGLE_instanced_arrays | null = null;
   private aniso: EXT_texture_filter_anisotropic | null = null;
+  /**
+   * What this graphics card can do, asked once at the start: a question waits until everything sent before it
+   * is done.
+   */
   private can = { map: 2048, aniso: 0 };
   private progs!: { globe: Prog; halo: Prog; line: Prog | null; dot: Prog };
   private buf: Record<string, WebGLBuffer | null> = {};
@@ -396,6 +472,7 @@ export class Earth {
   private tex: { map: WebGLTexture | null; lights: WebGLTexture | null } = { map: null, lights: null };
   private mapSize = 0;
   private hasLights = 0;
+  /** width of the lights map in use (it's twice as wide as tall) */
   private lightsSize = 0;
   private opts: Required<Omit<EarthOptions, 'clockSkew' | 'pixelRatio' | 'sunFrom' | 'sky' | 'impacts'>> & {
     clockSkew: number;
@@ -404,6 +481,7 @@ export class Earth {
     sky?: SkyMaker;
     impacts?: ImpactMaker;
   };
+  /** resolved when the sharpest map for this size (and the names, if any) are on the planet */
   private sharpWaiters: Array<() => void> = [];
   private namesReady: Promise<void> = Promise.resolve();
   private theme: EarthTheme;
@@ -411,8 +489,11 @@ export class Earth {
   private zoomTo = 1;
   private fly: { from: View; to: View; t0: number; ms: number } | null = null;
   private vel = { lat: 0, lon: 0 };
+  /** where the hand (or a flick) wants the planet; the view follows it with a little weight */
   private aim: { lat: number; lon: number } | null = null;
+  /** 0 → 1 as the idle turn eases in */
   private spinK = 0;
+  /** wakes the loop when the idle turn is due again */
   private resumeTimer = 0;
   private drag: {
     id: number;
@@ -423,7 +504,12 @@ export class Earth {
     hist: Array<[number, number, number]>;
   } | null = null;
   private pinch: { d: number; zoom: number } | null = null;
+  /**
+   * while zooming: this place stays under this point of the screen (the pointer, or the middle of two
+   * fingers)
+   */
   private under: { geo: { lat: number; lon: number }; x: number; y: number } | null = null;
+  /** the closest look a sharper map was asked for */
   private lookedAt = 1;
   private touches = new Map<number, { x: number; y: number }>();
   private pad: EarthPadding = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -442,16 +528,20 @@ export class Earth {
   private shift: [number, number] = [0, 0];
   private center: [number, number] = [0, 0];
   private pins = new Map<string, EarthPin>();
+  /** how much of the night side shows in deep space (0 lit all round, 1 evening), and where it's heading */
   private nightK = 0;
   private nightTo = 0;
   private sky: EarthSky | null = null;
   private skyTop = 0;
   private impacts: EarthImpacts | null = null;
   private turnedAt = -Infinity;
+  /** 0: with words on it. 1: nothing but the planet and its people (a whole screen of it). */
   private calmK = 0;
   private calmTo = 0;
+  /** frames in a row that took too long, and how much sharpness was given up for smoothness */
   private slow = 0;
   private softer = 1;
+  /** the room people's pins take on screen this frame (left, top, right, bottom), so names keep clear of them */
   private pinBoxes: number[] = [];
   private said = new Set<{ lat: number; lon: number; el: HTMLElement }>();
   private dots: EarthDot[] = [];
@@ -471,6 +561,10 @@ export class Earth {
   private ro: ResizeObserver | null = null;
   private io: IntersectionObserver | null = null;
   private wantSharp = 0;
+  /**
+   * Settles once the first map is on screen (or failed): borders and sharper maps wait for it, so they never
+   * slow it.
+   */
   private firstMap: Promise<void> = Promise.resolve();
   private firstMapDone: () => void = () => undefined;
   private mapTries = 0;
@@ -481,11 +575,15 @@ export class Earth {
   private sprites = new Map<string, HTMLCanvasElement>();
   private t0 = performance.now();
   private sunTimer = 0;
+  /** the planet's screen centre and radius (CSS px), whenever it moves (for a CSS shadow under it) */
   onFrame: ((cx: number, cy: number, r: number) => void) | null = null;
+  /** a tap on the planet or space that didn't drag */
   onTap: (() => void) | null = null;
+  /** How long the planet rests after a hand lets go. On a website it should soon be turning again. */
   private get restMs() {
     return this.opts.quality === 'lite' ? 2500 : 9000;
   }
+  /** the first map is on screen */
   onReady: (() => void) | null = null;
 
   constructor(
@@ -505,10 +603,13 @@ export class Earth {
       ...opts,
       clockSkew: opts.clockSkew ?? 0,
     };
+    // The map downloads while the graphics are set up, not after.
     if (this.opts.quality === 'full') warmEarth(this.opts.assets);
     this.theme = opts.theme;
     this.view = { lat: opts.lat, lon: opts.lon, zoom: 1 };
     this.canvas = document.createElement('canvas');
+    // On a customer's website a finger going up or down must still scroll their page; only sideways turns the
+    // planet.
     this.canvas.style.cssText = `position:absolute;inset:0;width:100%;height:100%;outline:none;${this.opts.drag ? `touch-action:${this.opts.quality === 'lite' || this.opts.pageScroll ? 'pan-y' : 'none'};cursor:grab;` : ''}`;
     this.canvas.setAttribute('aria-hidden', 'true');
     const gl = this.canvas.getContext('webgl', {
@@ -553,6 +654,7 @@ export class Earth {
     });
     this.io.observe(host);
     document.addEventListener('visibilitychange', this.onVis);
+    // The sun keeps moving even when the planet stands still: redraw now and then.
     this.sunTimer = window.setInterval(() => {
       this.sunAt = 0;
       this.dirty = true;
@@ -562,12 +664,18 @@ export class Earth {
     this.kick();
   }
 
+  // public
+
   setTheme(theme: EarthTheme) {
     if (theme === this.theme) return;
     this.theme = theme;
     this.dirty = true;
   }
 
+  /**
+   * In deep space the planet is lit all round, so the map keeps its colours everywhere. Turn its night side
+   * on (a replay where the sun moves over the day) or off again; it fades in and out.
+   */
   setNight(on: boolean) {
     const to = on ? 1 : 0;
     if (this.nightTo === to) return;
@@ -575,6 +683,10 @@ export class Earth {
     this.kick();
   }
 
+  /**
+   * Nothing but the planet and its people, for a screen left on: the same planet, its names gone and the
+   * stars brighter. The page takes its own words and keys away.
+   */
   setCalm(on: boolean) {
     this.calmTo = on ? 1 : 0;
     if (!on && this.softer < 1) {
@@ -588,6 +700,11 @@ export class Earth {
     this.kick();
   }
 
+  /**
+   * Someone arrives: a rock from space strikes exactly where they are, then `struck`. On the far side the
+   * planet first turns to them, if nobody is holding it. For people who asked for less movement, or with
+   * nobody looking, they simply arrive.
+   */
   arrive(lat: number, lon: number, struck: () => void) {
     if (!this.impacts || !this.awake()) return struck();
     const now = performance.now();
@@ -599,11 +716,13 @@ export class Earth {
       const ms = 620 + far * 3.6;
       this.go({ lat: clamp(lat * 0.7, UPRIGHT[0], UPRIGHT[1]), lon, zoom: this.view.zoom }, ms);
       this.idleUntil = now + ms + 2600;
+      // It strikes as the planet comes to rest.
       wait = Math.max(0, ms - STRIKE_MS * 0.6);
     }
     this.impacts.strike(latLonToVec(lat, lon), wait, STRIKE_MS, struck);
   }
 
+  /** Someone leaves: their light goes back up from where they were. */
   depart(lat: number, lon: number) {
     if (this.impacts && this.awake()) this.impacts.leave(latLonToVec(lat, lon));
   }
@@ -612,6 +731,7 @@ export class Earth {
     return !reducedMotion() && !document.hidden && this.visible && !this.lost;
   }
 
+  /** Correct the sun for a device clock that's off (server time minus Date.now()). */
   setClockSkew(ms: number) {
     this.opts.clockSkew = ms;
     this.sunAt = 0;
@@ -623,6 +743,7 @@ export class Earth {
     this.opts.spin = degPerSec;
   }
 
+  /** Room kept clear of floating panels, and how much of what's left the planet fills (0.5 touches the edges). */
   setLayout(pad: EarthPadding, fit: number) {
     this.frameFixed = null;
     if (!this.laidOut || reducedMotion()) {
@@ -636,12 +757,17 @@ export class Earth {
     this.fitTo = fit;
   }
 
+  /** The sky fades in over this many px from the top of the box, where the page above it is plain. */
   setSkyTop(px: number) {
     this.skyTop = px;
     this.dirty = true;
     this.kick();
   }
 
+  /**
+   * Put the planet's centre and radius exactly here (CSS px from the top-left of the box), e.g. a planet
+   * rising from an edge.
+   */
   setFrame(cx: number, cy: number, r: number) {
     this.frameFixed = { cx, cy, r };
     this.laidOut = true;
@@ -657,10 +783,12 @@ export class Earth {
     this.kick();
   }
 
+  /** Closer than the whole planet, or on its way there. */
   get leaning(): boolean {
     return this.zoomTo > 1.15;
   }
 
+  /** Whole planet, north up, back to turning. */
   reset() {
     this.idleUntil = performance.now() + 1200;
     this.go({ lat: 18, lon: this.view.lon, zoom: 1 }, 1300);
@@ -677,6 +805,7 @@ export class Earth {
     if (!on) this.kick();
   }
 
+  /** Glowing dots on the planet (people in the last half hour; live ones pulse). Null clears them. */
   setDots(dots: EarthDot[] | Array<{ lat: number; lon: number; paid: boolean }> | null) {
     this.dots = (dots ?? []) as EarthDot[];
     this.uploadDots();
@@ -684,24 +813,27 @@ export class Earth {
     this.kick();
   }
 
+  /** Turn to a place and lean in. */
   flyTo(lat: number, lon: number, zoom = Math.max(this.view.zoom, 1.7)) {
     this.idleUntil = performance.now() + 15_000;
     this.go({ lat: Math.max(-65, Math.min(65, lat)), lon, zoom: Math.min(MAX_ZOOM, zoom) }, 1600);
   }
 
+  /** Back out to the whole planet. */
   overview() {
     this.idleUntil = performance.now() + 2500;
     this.go({ lat: this.view.lat, lon: this.view.lon, zoom: 1 }, 1300);
   }
 
+  /** A ring where something just happened; payments float their amount. */
   ripple(lat: number, lon: number, kind: 'arrive' | 'money' | 'click', label?: string) {
     if (reducedMotion() || !this.pinLayer) return;
     if (this.awake()) this.impacts?.ring(latLonToVec(lat, lon), kind === 'money' ? 'money' : 'click');
     if (!label) return;
     const el = document.createElement('div');
-    el.className = 'omh-said';
+    el.className = 'rt-said';
     const t = document.createElement('span');
-    t.className = 'omh-float';
+    t.className = 'rt-float';
     t.textContent = label;
     el.appendChild(t);
     this.pinLayer.appendChild(el);
@@ -715,6 +847,10 @@ export class Earth {
     }, 2600);
   }
 
+  /**
+   * Where a place is on screen right now (CSS px from the box's top-left), and how squarely it faces us (≤ 0:
+   * behind).
+   */
   project(lat: number, lon: number): { x: number; y: number; facing: number } {
     const v = latLonToVec(lat, lon);
     const p = apply(this.model, v);
@@ -727,10 +863,15 @@ export class Earth {
     return { x: ((X / W + 1) / 2) * this.w, y: ((1 - Y / W) / 2) * this.h, facing };
   }
 
+  /** The planet's centre and radius on screen (CSS px). */
   disc(): { cx: number; cy: number; r: number } {
     return { cx: this.center[0], cy: this.center[1], r: this.radiusPx };
   }
 
+  /**
+   * Resolves once the sharpest map for this size, and the names, are on the planet (or after `ms`, whichever
+   * is first).
+   */
   sharp(ms = 12_000): Promise<void> {
     const maps = new Promise<void>((done) => {
       if (this.mapSize && this.mapSize >= this.mapFor()) return done();
@@ -743,11 +884,19 @@ export class Earth {
     ]);
   }
 
+  /**
+   * Neighbours have made room for each other at once, not over the next moments: for a picture. Each pin's
+   * `aside` says where to.
+   */
   settlePins() {
     this.render();
     for (let i = 0; i < 40; i++) this.makeRoom();
   }
 
+  /**
+   * The planet as a picture, drawn now: the globe, its air and its names (people's pins are HTML, so not
+   * included).
+   */
   picture(): HTMLCanvasElement {
     this.render();
     const c = document.createElement('canvas');
@@ -785,6 +934,8 @@ export class Earth {
     this.nameCanvas?.remove();
     this.sprites.clear();
   }
+
+  // WebGL setup
 
   private setupGL() {
     const gl = this.gl;
@@ -855,6 +1006,7 @@ export class Earth {
         ['uMvp', 'uModel', 'uCamW', 'uDpr', 'uLive', 'uRecent', 'uMoney', 'uTime'],
       ),
     };
+    // The sphere: a latitude/longitude grid, with a seam column so the map wraps cleanly.
     const SX = this.opts.quality === 'lite' ? 128 : 224;
     const SY = SX / 2;
     const pos = new Float32Array((SX + 1) * (SY + 1) * 3);
@@ -886,11 +1038,13 @@ export class Earth {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
     this.buf.quad = this.buffer(new Float32Array([-1, -1, 3, -1, -1, 3]));
     this.buf.corner = this.buffer(new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]));
+    // a 1x1 placeholder until the maps arrive, in the sea's colour
     this.tex.map = this.texture(null, [83, 164, 231]);
     this.tex.lights = this.texture(null, [0, 0, 0]);
     this.hasLights = 0;
   }
 
+  /** A graphics card that refuses the sky's programs keeps its planet, in front of plain night. */
   private setupSky() {
     this.sky?.dispose();
     this.sky = null;
@@ -910,6 +1064,10 @@ export class Earth {
     }
   }
 
+  /**
+   * Made once the planet stands there, so it never makes it wait. A graphics card that refuses it: people
+   * simply arrive.
+   */
   private setupImpacts() {
     this.impacts = null;
     const make = this.opts.impacts;
@@ -975,6 +1133,7 @@ export class Earth {
     return t;
   }
 
+  /** The next pictures go into this texture, exactly as they are. */
   private hold(t: WebGLTexture | null) {
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -983,6 +1142,7 @@ export class Earth {
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
   }
 
+  /** The held texture stays clean when it is drawn small or at a slant. */
   private smooth() {
     const gl = this.gl;
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -990,6 +1150,10 @@ export class Earth {
     if (this.aniso) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.can.aniso);
   }
 
+  /**
+   * A large map goes over in strips, one a frame. In one piece it held the page for a tenth of a second and
+   * more.
+   */
   private async inStrips(img: ImageBitmap): Promise<WebGLTexture | null> {
     const gl = this.gl;
     const { width, height } = img;
@@ -1013,6 +1177,8 @@ export class Earth {
     return t;
   }
 
+  // maps and borders
+
   private async image(url: string): Promise<TexImageSource> {
     const head = early.get(url);
     early.delete(url);
@@ -1032,14 +1198,20 @@ export class Earth {
     return img;
   }
 
+  /** Which map is right for the planet's size on screen. */
   private mapFor(): number {
     const max = this.can.map;
     const { fit } = this.frame();
+    // A planet you can lean into gets the map for how close you are; a picture of it, and one that stays put,
+    // for its size.
     const near = this.opts.zoom && !this.frameFixed;
     const px = near
       ? fit * this.ratio() * Math.max(1.25, this.zoomTo) * 1.6
       : (this.frameFixed ? fit : Math.max(this.radiusPx, fit)) * this.ratio() * (this.opts.zoom ? 2 : 1);
     if (this.opts.quality === 'lite') return px > 300 ? 2048 : 1024;
+    // The 8K map takes about 170 MB on the graphics chip. Only computers with a mouse and room to spare get
+    // it: phones and tablets don't say how much memory they have, and their browsers close tabs that ask for
+    // too much.
     const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
     const roomy = mem >= 8 && !matchMedia('(pointer: coarse)').matches;
     if (px > 1100 && max >= 8192 && roomy) return 8192;
@@ -1049,6 +1221,7 @@ export class Earth {
 
   private async loadMaps() {
     const seq = ++this.loadSeq;
+    // One wait for the first map, kept across retries, so borders waiting on it hear when it finally lands.
     if (!this.firstMapWaiting) {
       this.firstMapWaiting = true;
       this.firstMap = new Promise<void>((done) => (this.firstMapDone = () => ((this.firstMapWaiting = false), done())));
@@ -1057,6 +1230,9 @@ export class Earth {
     const lite = this.opts.quality === 'lite';
     const name = (n: number) => `${this.opts.assets}${lite ? 'emap' : 'map'}-${n}.webp`;
     try {
+      // Something on screen fast: the small map alone, with nothing else downloading beside it. City lights,
+      // borders and the sharper map follow once the planet is showing (on a slow connection that is seconds
+      // sooner).
       const first = lite ? this.mapFor() : 2048;
       const map = await this.image(name(first));
       if (this.disposed || seq !== this.loadSeq || this.lost) return;
@@ -1066,6 +1242,7 @@ export class Earth {
       this.kick();
       this.onReady?.();
       this.firstMapDone();
+      // Lit all round on a website card: no night side, so no city lights to fetch.
       const lights =
         lite && this.opts.space
           ? null
@@ -1082,6 +1259,8 @@ export class Earth {
     } catch (e) {
       if (this.disposed || seq !== this.loadSeq) return;
       console.warn('[RankTape Earth] map', e);
+      // A dropped connection is usually brief: try again a few times before giving up, so the planet still
+      // arrives.
       if (!this.mapSize && this.mapTries < 8) {
         this.mapTries++;
         setTimeout(() => !this.disposed && !this.mapSize && void this.loadMaps(), Math.min(8000, 1000 * this.mapTries));
@@ -1091,6 +1270,8 @@ export class Earth {
 
   private async sharpen() {
     if (this.opts.quality === 'lite' || this.disposed || this.lost) return this.settle();
+    // Not before the first map: loadMaps asks again once it shows, and two maps at once halve the speed of
+    // both.
     if (!this.mapSize) return;
     const want = this.mapFor();
     if (want <= this.mapSize) return this.settle();
@@ -1121,6 +1302,7 @@ export class Earth {
     this.settle();
   }
 
+  /** Tell whoever waits for a sharp planet that it's as sharp as it will get. */
   private settle() {
     if (!this.mapSize) return;
     const waiting = this.sharpWaiters;
@@ -1128,6 +1310,7 @@ export class Earth {
     for (const done of waiting) done();
   }
 
+  /** Puts a new map in the place of the old one. False when the planet has gone meanwhile, or started over. */
   private async swap(which: 'map' | 'lights', img: TexImageSource, seq: number): Promise<boolean> {
     const large = typeof ImageBitmap === 'function' && img instanceof ImageBitmap && img.height > 2 * STRIP;
     const next = large ? await this.inStrips(img as ImageBitmap) : this.texture(img);
@@ -1143,6 +1326,7 @@ export class Earth {
     return true;
   }
 
+  /** Country and state borders as sharp lines (they stay crisp at any zoom). */
   private async loadBorders() {
     if (!this.inst) return;
     await this.firstMap;
@@ -1208,6 +1392,9 @@ export class Earth {
     this.dotCount = n;
   }
 
+  // layout, picking
+
+  /** Device pixels per CSS pixel: the screen's (up to a limit), or exactly what was asked for (pictures). */
   private ratio(): number {
     return (
       this.opts.pixelRatio ?? Math.max(1, Math.min(this.opts.maxPixelRatio, window.devicePixelRatio || 1) * this.softer)
@@ -1238,6 +1425,7 @@ export class Earth {
     return { cx: p.left + fw / 2, cy: p.top + fh / 2, fit: Math.max(60, Math.min(fw, fh) * this.fit) };
   }
 
+  /** The point on the planet under a screen point (world space), or null over space. */
   private hit(clientX: number, clientY: number): V3 | null {
     const r = this.canvas.getBoundingClientRect();
     const nx = ((clientX - r.left) / r.width) * 2 - 1 - this.shift[0];
@@ -1256,6 +1444,10 @@ export class Earth {
     return { lat: Math.asin(Math.max(-1, Math.min(1, q[1]))) / DEG, lon: Math.atan2(-q[2], q[0]) / DEG };
   }
 
+  /**
+   * The view that puts a grabbed place exactly under the finger (closed form: the planet tilts and turns,
+   * never rolls).
+   */
   private solve(
     geo: { lat: number; lon: number },
     w: V3,
@@ -1304,6 +1496,7 @@ export class Earth {
         return;
       }
       const p = this.hit(e.clientX, e.clientY);
+      // Grab the planet where it is on screen right now (it may still be catching up with an earlier move).
       this.aim = { lat: this.view.lat, lon: this.view.lon };
       this.drag = {
         id: e.pointerId,
@@ -1322,6 +1515,7 @@ export class Earth {
         const [a, b] = [...this.touches.values()];
         const d = Math.hypot(a!.x - b!.x, a!.y - b!.y);
         this.zoomTo = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, this.pinch.zoom * (d / Math.max(1, this.pinch.d))));
+        // two fingers also carry the planet with them
         if (this.under) [this.under.x, this.under.y] = [(a!.x + b!.x) / 2, (a!.y + b!.y) / 2];
         this.idleUntil = now() + this.restMs;
         this.kick();
@@ -1334,6 +1528,9 @@ export class Earth {
       const aim = this.aim ?? { lat: this.view.lat, lon: this.view.lon };
       const w = d.geo ? this.hit(e.clientX, e.clientY) : null;
       const v = d.geo && w ? this.solve(d.geo, w, aim) : null;
+      // The spot that was grabbed goes where the hand is (the view catches up with a little weight). Off the
+      // planet, or right at its edge where a tiny move would be a huge turn, the hand turns it at an even
+      // pace.
       if (v && Math.abs(v.lon - aim.lon) + Math.abs(v.lat - aim.lat) < 40) {
         aim.lon = v.lon;
         aim.lat = clamp(v.lat, -70, 70);
@@ -1343,6 +1540,7 @@ export class Earth {
         aim.lat = clamp(aim.lat + (e.clientY - d.y) * k, -70, 70);
         const p = this.hit(e.clientX, e.clientY);
         if (p) {
+          // re-grab under the hand, as seen from where the hand has the planet
           const was = this.model;
           this.model = rotation(aim.lat, aim.lon);
           d.geo = this.toGeo(p);
@@ -1361,6 +1559,7 @@ export class Earth {
     const end = (e: PointerEvent) => {
       this.touches.delete(e.pointerId);
       if (this.touches.size < 2) {
+        // One finger lifted after a pinch: the other goes on turning the planet, without a jump.
         const [rest] = this.pinch ? this.touches : [];
         this.pinch = null;
         if (rest) {
@@ -1385,8 +1584,10 @@ export class Earth {
         if (e.type === 'pointerup') this.onTap?.();
         return;
       }
+      // a flick keeps it turning and slows like a real globe
       const t = now();
       const recent = d.hist.filter((h) => t - h[0] < 110);
+      // A hand that stopped before letting go means "stay here", not "spin".
       const still = t - (d.hist[d.hist.length - 1]?.[0] ?? 0) > 90;
       if (recent.length >= 2 && !still && !reducedMotion()) {
         const a = recent[0]!,
@@ -1415,15 +1616,18 @@ export class Earth {
           this.vel = { lat: 0, lon: 0 };
           this.spinK = 0;
           this.idleUntil = now() + this.restMs;
+          // Some mice count in lines or pages (Firefox), not in pixels.
           const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? this.h : 1;
           const dx = e.deltaX * unit,
             dy = e.deltaY * unit;
           if (!e.ctrlKey && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            // Two fingers sideways turn it, as if they lay on it.
             this.aim ??= { lat: this.view.lat, lon: this.view.lon };
             this.aim.lon += dx / (this.radiusPx * DEG);
           } else {
             this.aim = null;
             this.holdOn(e.clientX, e.clientY);
+            // A pinch on a trackpad arrives as a wheel with the control key, in far smaller steps.
             const step = e.ctrlKey ? clamp(dy, -24, 24) * 0.011 : clamp(dy, -240, 240) * 0.0016;
             this.zoomTo = clamp(this.zoomTo * Math.exp(-step), MIN_ZOOM, MAX_ZOOM);
           }
@@ -1431,6 +1635,7 @@ export class Earth {
         },
         { passive: false },
       );
+      // Twice on a place leans in to that very place; twice again, the whole planet.
       c.addEventListener('dblclick', (e) => {
         const p = this.hit(e.clientX, e.clientY);
         if (this.zoomTo > 1.6 || !p) return this.overview();
@@ -1458,10 +1663,13 @@ export class Earth {
     this.kick();
   }
 
+  // frame loop
+
   private onVis = () => {
     if (!document.hidden) this.kick();
   };
 
+  /** Start the loop if it's asleep. */
   private kick() {
     if (this.raf || this.disposed || !this.ok) return;
     this.last = 0;
@@ -1487,6 +1695,8 @@ export class Earth {
       if (k >= 1) this.fly = null;
       moving = true;
     } else if (this.aim || Math.abs(this.vel.lon) > 1e-5 || Math.abs(this.vel.lat) > 1e-5) {
+      // Weight: after a flick the aim keeps going and slows down; the view follows the aim like something
+      // heavy.
       const aim = (this.aim ??= { lat: this.view.lat, lon: this.view.lon });
       if (!this.drag) {
         aim.lon += this.vel.lon * dt;
@@ -1513,6 +1723,7 @@ export class Earth {
       (this.view.lat < upright[0] - 0.05 || this.view.lat > upright[1] + 0.05) &&
       !reducedMotion()
     ) {
+      // Let go far north or south, it drifts back to a calm, upright view by itself.
       this.view.lat += (clamp(this.view.lat, upright[0], upright[1]) - this.view.lat) * (1 - Math.exp(-dt / 900));
       moving = true;
     } else if (
@@ -1523,6 +1734,8 @@ export class Earth {
       this.opts.spin &&
       !reducedMotion()
     ) {
+      // west to east, like the real one; closer in, it turns slower, so the ground glides instead of racing
+      // past. It starts gently rather than at full speed.
       this.spinK = Math.min(1, this.spinK + dt / SPIN_RAMP_MS);
       this.view.lon -= ((dt / 1000) * this.opts.spin * easeInOut(this.spinK)) / Math.max(1, this.view.zoom ** 0.85);
       spinning = true;
@@ -1576,28 +1789,36 @@ export class Earth {
     }
     const zooming = Math.abs(this.zoomTo - this.view.zoom) > 1e-4;
     if (zooming) {
+      // Fingers on the glass are followed closely; a wheel's steps are made one smooth move.
       this.view.zoom += (this.zoomTo - this.view.zoom) * (1 - Math.exp(-dt / (this.pinch ? 45 : 130)));
       moving = true;
     }
     if (zooming || this.pinch) this.keepUnder();
     else this.under = null;
+    // Leaned in, the map is magnified: a sharper one comes for it, once.
     if (this.opts.zoom && this.zoomTo > this.lookedAt + 0.15) {
       this.lookedAt = this.zoomTo;
       void this.sharpen();
     }
     const pulsing = this.dots.some((d) => d.live) && !reducedMotion();
     const busy = moving || spinning || pulsing || this.said.size > 0 || this.drag !== null;
+    // Turning is drawn every frame (half the frames looked like a stutter, worst when close in). Dots that
+    // only pulse on a still planet are drawn every other frame, which nobody can tell apart and saves
+    // battery. Alone on a screen for hours, it turns so slowly that every other frame is as smooth, for half
+    // the power.
     if (this.calmK === 1 && spinning && !moving && !this.said.size) {
       if (this.skip++ % 2 === 0) this.render();
     } else if (moving || spinning || this.said.size) this.render();
     else if (pulsing && this.skip++ % 2 === 0) this.render();
     if (busy) this.raf = requestAnimationFrame(this.tick);
     else if (this.opts.spin && t < this.idleUntil && !reducedMotion()) {
+      // Asleep until the idle turn is due: wake up then, so it starts again by itself.
       clearTimeout(this.resumeTimer);
       this.resumeTimer = window.setTimeout(() => this.kick(), this.idleUntil - t + 30);
     }
   };
 
+  /** Camera distance that makes the planet r pixels wide; the picture is shifted so it sits at (cx, cy). */
   private aimCamera() {
     const { cx, cy, fit } = this.frame();
     const r = fit * (this.frameFixed ? 1 : this.view.zoom);
@@ -1609,9 +1830,12 @@ export class Earth {
     return { cx, cy, r, dist: this.camDist };
   }
 
+  /** Zooming keeps the place under the pointer under the pointer, as a map does. */
   private holdOn(x: number, y: number) {
+    // The same gesture going on keeps the very same place, so nothing creeps.
     if (this.under && Math.hypot(this.under.x - x, this.under.y - y) < 4) return;
     const p = this.hit(x, y);
+    // At the planet's edge a tiny move is a huge turn: there it zooms to the middle.
     this.under = p && p[2] > 0.42 ? { geo: this.toGeo(p), x, y } : null;
   }
 
@@ -1668,6 +1892,7 @@ export class Earth {
     const pv = mul(proj, viewM);
     this.mvp = mul(pv, this.model);
 
+    // The sun, where it really is right now (or where the page wants it).
     const now = Date.now() + this.opts.clockSkew;
     const { sunFrom } = this.opts;
     if (sunFrom) this.sunLocal = latLonToVec(sunFrom[0], this.view.lon + sunFrom[1]);
@@ -1706,6 +1931,7 @@ export class Earth {
       : null;
     if (struck) this.impacts!.under(struck);
 
+    // the glow of the air around the edge
     {
       const P = this.progs.halo;
       gl.useProgram(P.p);
@@ -1723,6 +1949,7 @@ export class Earth {
       this.off(P);
     }
 
+    // the planet
     {
       const P = this.progs.globe;
       gl.useProgram(P.p);
@@ -1731,6 +1958,7 @@ export class Earth {
       gl.uniformMatrix4fv(P.u.uMvp!, false, this.mvp);
       gl.uniform3fv(P.u.uSun!, this.sunLocal);
       gl.uniform3fv(P.u.uCam!, camLocal);
+      // Deep space shows only as much night as asked for (none, unless a replay moves the sun).
       const nk = this.opts.space ? this.nightK : 1;
       gl.uniform3f(P.u.uNight!, 1 + (th.night[0]! - 1) * nk, 1 + (th.night[1]! - 1) * nk, 1 + (th.night[2]! - 1) * nk);
       gl.uniform3fv(P.u.uNightTone!, th.nightTone);
@@ -1743,6 +1971,7 @@ export class Earth {
       gl.uniform1f(P.u.uHazeSun!, th.hazeSun);
       gl.uniform1f(P.u.uHasLights!, this.hasLights);
       gl.uniform1f(P.u.uGlint!, th.glint);
+      // One step on the lights map; sharpening starts once a lights pixel covers more than a screen pixel.
       const lw = this.lightsSize || 2048;
       gl.uniform2f(P.u.uTexel!, 1 / lw, 2 / lw);
       gl.uniform1f(P.u.uSharp!, Math.max(0, Math.min(1.4, (this.view.zoom - 1.2) * 0.55)));
@@ -1762,6 +1991,7 @@ export class Earth {
       this.off(P);
     }
 
+    // borders
     if (this.lineCount && this.progs.line && this.inst && this.buf.lines) {
       const P = this.progs.line;
       const ext = this.inst;
@@ -1797,6 +2027,7 @@ export class Earth {
       this.off(P);
     }
 
+    // dots
     if (this.dotCount && this.buf.dots) {
       const P = this.progs.dot;
       gl.useProgram(P.p);
@@ -1826,6 +2057,12 @@ export class Earth {
     this.drawNames();
   }
 
+  // names: countries, cities and seas, like a map
+
+  /**
+   * Names from Natural Earth (public domain). A country shows in the viewer's own language when it has a
+   * code.
+   */
   private async loadNames() {
     try {
       const res = await fetch(`${this.opts.assets}labels.json`);
@@ -1873,11 +2110,17 @@ export class Earth {
     } catch {}
   }
 
+  /**
+   * One name, drawn once into a small picture and reused every frame: text is slow to draw, pictures are
+   * quick.
+   */
   private sprite(text: string, kind: NameKind, size: number, light: boolean): HTMLCanvasElement {
     const D = this.dpr;
     const key = `${kind}|${light ? 1 : 0}|${D}|${size}|${text}`;
     const had = this.sprites.get(key);
     if (had) return had;
+    // Like a printed atlas: countries in a calm medium weight, towns small beside their dot, seas in spaced
+    // italics.
     const weight = kind === 'sea' ? 'italic 500' : kind === 'country' ? (size >= 13 ? '600' : '560') : '500';
     const font = `${weight} ${size}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, Roboto, sans-serif`;
     const lines = kind === 'sea' ? text.split(' ').map((w) => w.split('').join('\u2009')) : [text];
@@ -1923,6 +2166,12 @@ export class Earth {
     return s;
   }
 
+  /**
+   * The names that fit: the more of the planet the screen shows, the more names, most important first, never
+   * on top of each other or of a person's pin. They fade out before the planet's edge, and read light on its
+   * night side.
+   */
+  /** A face that stands aside for its neighbours keeps a fine line to the very spot its person is at. */
   private drawSpots(c: CanvasRenderingContext2D, D: number) {
     for (const pin of this.pins.values()) {
       const off = pin.aside;
@@ -1970,6 +2219,7 @@ export class Earth {
     const dist = this.camDist;
     const sun = this.sunLocal;
     const dark = this.theme === 'dark';
+    // People's pins come first: no name hides under a face.
     const boxes: number[] = [...this.pinBoxes];
     let shown = 0;
     for (const n of N.all) {
@@ -1986,12 +2236,14 @@ export class Earth {
       const x = ((X / W + 1) / 2) * this.w;
       const y = ((1 - Y / W) / 2) * this.h;
       if (x < -60 || y < -20 || x > this.w + 60 || y > this.h + 20) continue;
+      // In deep space the night side is only an evening shade, so names stay dark on it.
       const night = !this.opts.space && v[0] * sun[0] + v[1] * sun[1] + v[2] * sun[2] < -0.06;
       const size =
         n.kind === 'country' ? (n.rank <= 2 ? 13.5 : n.rank <= 4 ? 12.5 : 11.5) : n.kind === 'city' ? 11 : 11.5;
       const img = this.sprite(n.text, n.kind, size, (dark && !this.opts.space) || night);
       const w = img.width / D;
       const h = img.height / D;
+      // Countries and seas centre on their spot; a city's dot sits on its spot with the name to the right.
       const x0 = n.kind === 'city' ? x - 5.5 : x - w / 2;
       const y0 = y - h / 2;
       let free = true;
@@ -2022,6 +2274,12 @@ export class Earth {
     for (const loc of Object.values(P.a)) if (loc >= 0) this.gl.disableVertexAttribArray(loc);
   }
 
+  /**
+   * People in neighbouring cities stand side by side, not on top of each other. Each is drawn back to their
+   * own place all the time and steps aside only as far as the others need, so leaning in puts everybody
+   * exactly where they are. Towards the planet's edge they need less and less: nobody is pushed off it into
+   * space.
+   */
   private makeRoom() {
     const at: Array<{ pin: EarthPin; need: number; x: number; y: number; x0: number; y0: number }> = [];
     for (const pin of this.pins.values()) {
@@ -2052,6 +2310,7 @@ export class Earth {
           if (Math.abs(dx) >= want || Math.abs(dy) >= want) continue;
           let d = Math.hypot(dx, dy);
           if (d >= want) continue;
+          // the very same spot: each its own direction, always the same one
           if (d < 0.5) [dx, dy, d] = [Math.cos(j * 2.4), Math.sin(j * 2.4), 1];
           const push = (want - Math.min(d, want)) / 2 / d;
           a.x -= dx * push;
@@ -2068,6 +2327,7 @@ export class Earth {
     }
   }
 
+  /** Put each HTML pin over its place; it fades out as it turns away over the edge. */
   private placePins() {
     const taken = this.pinBoxes;
     taken.length = 0;
@@ -2103,6 +2363,7 @@ export class Earth {
           t = y + box[1],
           r = x + box[2],
           b = y + box[3];
+        // Near the edge the planet squeezes places together: the later pin steps aside rather than cover one.
         if (giveWay) {
           for (let i = 0; i < taken.length; i += 4) {
             if (l < taken[i + 2]! - 2 && r > taken[i]! + 2 && t < taken[i + 3]! - 2 && b > taken[i + 1]! + 2) {
@@ -2114,6 +2375,8 @@ export class Earth {
         if (fade > 0.3) taken.push(l, t, r, b);
       }
       el.style.visibility = 'visible';
+      // Moved only, never scaled, and on whole screen pixels: a pin drawn once at a smaller size and then
+      // grown stays blurred in some browsers, and half a pixel off softens its edges.
       const D = this.dpr;
       el.style.transform = `translate3d(${(Math.round(x * D) / D).toFixed(2)}px, ${(Math.round(y * D) / D).toFixed(2)}px, 0)`;
       el.style.opacity = fade.toFixed(3);

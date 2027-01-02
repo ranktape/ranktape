@@ -8,9 +8,15 @@ import { reach } from './tapeMarks';
 import { between, bubbleRows, dayMonth, dayNo, needle, SHEET, sheets, type Sheet } from './weekLines';
 import { pageName } from './pageName';
 
+/**
+ * The eight pictures of This week, each in two sizes: a stamp on the tape, and the same picture with its
+ * numbers on it. All are drawn from what was counted. What isn't known is left out, never drawn as nothing.
+ */
+
 const n0 = (n: number) => Math.round(n).toLocaleString('en-US');
 type Of<K extends LookPicture['kind']> = Extract<LookPicture, { kind: K }>;
 
+/** Small: the size it has on the tape. */
 const W = 148;
 const H = 78;
 
@@ -22,6 +28,12 @@ function Svg({ w, h, children }: { w: number; h: number; children: ReactNode }) 
   );
 }
 
+// did Google move, or did you?
+
+/**
+ * Your clicks, a bar a week, over Google's own line: flat while it is quiet, shaking while one of its updates
+ * runs.
+ */
 function Google({ p, w, h, big }: { p: Of<'google'>; w: number; h: number; big?: boolean }) {
   const { weeks } = p;
   const top = big ? 30 : 4;
@@ -47,6 +59,8 @@ function Google({ p, w, h, big }: { p: Of<'google'>; w: number; h: number; big?:
     );
   };
   const px = w / Math.max(1, to - from);
+  // Names under the shakes, as many as fit beside each other: core updates before the others, then the
+  // newest.
   const said: Array<{ at: number; half: number; text: string }> = [];
   if (big) {
     const core = (name: string) => Number(/\bcore\b/i.test(name));
@@ -98,9 +112,13 @@ function Google({ p, w, h, big }: { p: Of<'google'>; w: number; h: number; big?:
   );
 }
 
+// where do you stand on Google?
+
 const STEP = ['Page 3 on', 'Page 2', 'Page 1', 'Top 3', 'First'];
+/** The step a search leaves to get into this one. */
 const LEAVES: Record<string, number> = { back: 0, two: 0, one: 1, three: 2, first: 3 };
 
+/** Five steps to first place with your searches on them, and the one closest to the next. */
 function Place({ p, w, h, big }: { p: Of<'place'>; w: number; h: number; big?: boolean }) {
   const each = w / 5;
   const foot = big ? h - 26 : h;
@@ -157,12 +175,16 @@ function Place({ p, w, h, big }: { p: Of<'place'>; w: number; h: number; big?: b
   );
 }
 
+// do the AI apps name you?
+
+/** A speech bubble, `size` wide, with its tail under it. */
 function bubble(x: number, y: number, size: number): string {
   const [tall, r] = [size / 1.06, size * 0.28];
   const b = tall * 0.8;
   return `M${x + r} ${y}h${size - 2 * r}q${r} 0 ${r} ${r}v${b - 2 * r}q0 ${r} ${-r} ${r}h${-(size * 0.42)}l${-(size * 0.2)} ${tall * 0.2}v${-(tall * 0.2)}h${-(size * 0.38 - 2 * r)}q${-r} 0 ${-r} ${-r}v${-(b - 2 * r)}q0 ${-r} ${r} ${-r}z`;
 }
 
+/** A line of answers for each AI app: blue where it named you. One app alone gets three lines. */
 function Named({ p }: { p: Of<'named'> }) {
   const [one] = p.apps.length === 1 ? bubbleRows(p.apps, 21) : [];
   const rows = one
@@ -191,14 +213,17 @@ function Named({ p }: { p: Of<'named'> }) {
   );
 }
 
+/** Google's own AI has Google's mark; an app we have no mark for gets the plain one. */
 export function AppMark({ name }: { name: string }) {
   const brand = name.startsWith('Google AI') ? 'Google AI' : name;
   return hasBrand(brand) ? <BrandIcon name={brand} size={22} /> : <Icon name="ai" size={22} />;
 }
 
+/** Each AI app on a line, its answers as bubbles, and in how many it named you. */
 function AppRows({ apps, w }: { apps: Of<'named'>['apps']; w: number }) {
   const rows = bubbleRows(apps);
   const cols = Math.max(1, ...rows.map((r) => r.cells));
+  // Beside the app's name where there is room, else under it.
   const beside = w >= 420;
   const wide = beside ? w - 250 : w;
   const [gap, size] = [5, Math.min(26, (wide - (cols - 1) * 5) / cols)];
@@ -259,6 +284,12 @@ function NamedBig({ p, w }: { p: Of<'named'>; w: number }) {
   );
 }
 
+// is your domain getting stronger?
+
+/**
+ * A piece of the tape measure of the web: how far you reach, your rivals over it, and how far the next link
+ * would pull it.
+ */
 function Links({ p }: { p: Of<'links'> }) {
   const at = (place: number) => strengthAt(place, p.of);
   const you = p.place === null ? 0 : at(p.place);
@@ -266,6 +297,7 @@ function Links({ p }: { p: Of<'links'> }) {
   const to = reach([you, next, ...p.rivals.map((r) => at(r.place))]);
   const px = (W - 8) / to;
   const [y, tall] = [44, 26];
+  // One link moves you by a hair on this scale: it gets three pixels, so it can be seen.
   const more = Math.max(next * px, you * px + 5);
   return (
     <Svg w={W} h={H}>
@@ -325,6 +357,9 @@ function LinksBig({ p, domain }: { p: Of<'links'>; domain: string }) {
   );
 }
 
+// which pages went out of date?
+
+/** A sheet of paper with a corner folded over. */
 const sheet = (x: number, y: number, w: number, h: number, fold: number) =>
   `M${x + 4} ${y}H${x + w - fold}L${x + w} ${y + fold}V${y + h - 4}q0 4 -4 4H${x + 4}q-4 0 -4 -4V${y + 4}q0 -4 4 -4z`;
 const text = (x: number, y: number, widths: number[], step: number, tall: number, className = 'wk-ink-line') =>
@@ -332,6 +367,7 @@ const text = (x: number, y: number, widths: number[], step: number, tall: number
     <rect key={i} x={x} y={y + i * step} width={w} height={tall} rx={tall / 2} className={className} />
   ));
 
+/** One sheet for a site that is up to date; the old year struck through on those that aren't. */
 function Old({ p }: { p: Of<'old'> }) {
   const old = p.pages.slice(0, 3);
   const n = Math.max(1, old.length);
@@ -361,6 +397,10 @@ function Old({ p }: { p: Of<'old'> }) {
   );
 }
 
+/**
+ * A page from far away: a block and some lines, each its own way. Numbers are x, y, width (and height) on a
+ * sheet of 36 by 46.
+ */
 const LAYOUTS: Array<{ blocks: Array<[number, number, number, number]>; lines: Array<[number, number, number]> }> = [
   {
     blocks: [[6, 9, 15, 8]],
@@ -471,8 +511,13 @@ const LAYOUTS: Array<{ blocks: Array<[number, number, number, number]>; lines: A
   },
 ];
 
+/** The ones with a title on their first line, for a page whose title is old. */
 const TITLED = [1, 3, 5, 2, 6, 4];
 
+/**
+ * One sheet of a site. A copy is its pile's sheet with one word swapped; an old one has its first line in
+ * red.
+ */
 function Page({ s, old }: { s: Sheet; old?: boolean }) {
   const { blocks, lines } = LAYOUTS[old ? TITLED[s.nth % TITLED.length]! : s.nth % LAYOUTS.length]!;
   return (
@@ -508,6 +553,7 @@ function Page({ s, old }: { s: Sheet; old?: boolean }) {
   );
 }
 
+/** Every page that was read, as a sheet of its own; copies on their piles. */
 function Pages({
   read,
   piles = [],
@@ -542,6 +588,7 @@ function Pages({
   );
 }
 
+/** The words as they stand on the page, the old year struck out in them. */
 function Struck({ line, says }: { line: string; says: string }) {
   const at = line.lastIndexOf(says);
   if (at < 0) return <>{line}</>;
@@ -581,6 +628,9 @@ function OldBig({ p, w }: { p: Of<'old'>; w: number }) {
   );
 }
 
+// are your pages copies of each other?
+
+/** Three sheets, fanned out. Copies are the same sheet with one word swapped; pages of their own look like it. */
 function Made({ p }: { p: Of<'made'> }) {
   const same = p.groups.length > 0;
   const own = [
@@ -622,6 +672,9 @@ function Made({ p }: { p: Of<'made'> }) {
   );
 }
 
+// what do people do after the click?
+
+/** Who came, who stayed, who looked at the prices, who paid: each bar a part of the first. */
 function After({ p, w, h, big }: { p: Of<'after'>; w: number; h: number; big?: boolean }) {
   const rows = [
     { says: 'came', n: p.came, of: 'wk-you-soft' },
@@ -666,8 +719,12 @@ function After({ p, w, h, big }: { p: Of<'after'>; w: number; h: number; big?: b
   );
 }
 
+// what should you build next?
+
+/** One result of Google's page one, as a sheet with the thing itself on it. */
 const TILE = { w: 26, h: 36 };
 
+/** What stands on the sheet: a calculator has keys, a list has dots. `fg` draws, `bg` cuts out of it. */
 function Drawn({ is, word, fg, bg }: { is: PageOneTile; word: BuildWord | null; fg: string; bg: string }) {
   const bars = (r: number, ...list: Array<[number, number, number, number]>) =>
     list.map(([x, y, w, h]) => <rect key={`${x}-${y}`} x={x} y={y} width={w} height={h} rx={r} className={fg} />);
@@ -780,8 +837,13 @@ function Drawn({ is, word, fg, bg }: { is: PageOneTile; word: BuildWord | null; 
   }
 }
 
+/** It is the thing people wish for. */
 const isIt = (r: PageOneResult, word: BuildWord) => r.is === (word === 'template' ? 'template' : 'tool');
 
+/**
+ * The things people wish for stand out in grey, one of yours in blue; everything else on page one is a pale
+ * sheet.
+ */
 function Result({ r, word, x, y, k = 1 }: { r: PageOneResult; word: BuildWord; x: number; y: number; k?: number }) {
   const on = isIt(r, word);
   return (
@@ -803,6 +865,7 @@ function Result({ r, word, x, y, k = 1 }: { r: PageOneResult; word: BuildWord; x
   );
 }
 
+/** Page one as ten sheets, first place first. */
 function PageOne({ p }: { p: Of<'build'> }) {
   return (
     <Svg w={W} h={H}>
@@ -813,15 +876,22 @@ function PageOne({ p }: { p: Of<'build'> }) {
   );
 }
 
+/** "#639", "#32k", "#7.2M": a place among all websites, in short. */
 const inShort = (place: number): string => {
   const [n, unit] = place < 1000 ? [place, ''] : place < 999_500 ? [place / 1000, 'k'] : [place / 1e6, 'M'];
   return `#${n < 9.95 && unit ? n.toFixed(1).replace('.0', '') : Math.round(n)}${unit}`;
 };
 
+/**
+ * The same ten in one row, and at its end the place that is empty: yours. Under each, how strong its website
+ * is, with a line at yours, so it can be seen who you would stand among. Without a map of the web only the
+ * row is drawn.
+ */
 function PageOneBig({ p, w }: { p: Of<'build'>; w: number }) {
   const all = p.tiles.slice(0, 10);
   const there = all.some((r) => r.you);
   const n = all.length + (there ? 0 : 1);
+  // The empty place stands a little apart from the ten.
   const apart = there ? 0 : w >= 420 ? 14 : 8;
   const gap = w >= 420 ? 7 : 4;
   const wide = Math.min(46, (w - apart - gap * (n - 1)) / n);
@@ -830,8 +900,10 @@ function PageOneBig({ p, w }: { p: Of<'build'>; w: number }) {
   const x = (i: number) => i * (wide + gap) + (!there && i === n - 1 ? apart : 0);
   const [row, long] = [58, w >= 420 ? 88 : 70];
   const foot = row + tall + 44 + long;
+  /** the word fits on the empty place itself; on a phone it stands under it */
   const inside = wide >= 33;
   const { map, people } = p;
+  // The search is whole wherever it can be: its number gives way first.
   const beside = (note: string) => Math.floor((w - 60 - (note ? note.length * 7.2 + 18 : 0)) / 7.4);
   const notes = !people
     ? ['']
@@ -930,6 +1002,8 @@ function PageOneBig({ p, w }: { p: Of<'build'>; w: number }) {
   );
 }
 
+// both sizes
+
 export function Stamp({ p }: { p: LookPicture }) {
   switch (p.kind) {
     case 'google':
@@ -951,6 +1025,7 @@ export function Stamp({ p }: { p: LookPicture }) {
   }
 }
 
+/** The same picture with its numbers, `w` wide. */
 export function Figure({ p, w, domain }: { p: LookPicture; w: number; domain: string }) {
   switch (p.kind) {
     case 'google':
@@ -972,6 +1047,7 @@ export function Figure({ p, w, domain }: { p: LookPicture; w: number; domain: st
   }
 }
 
+/** The shape each picture will have. Drawn in grey and without a number, so nobody reads it as an answer. */
 const SHAPE: { [K in LookPicture['kind']]: Extract<LookPicture, { kind: K }> } = {
   google: {
     kind: 'google',
@@ -1009,6 +1085,7 @@ const SHAPE: { [K in LookPicture['kind']]: Extract<LookPicture, { kind: K }> } =
   },
 };
 
+/** Nothing known yet: only the shape of the picture that will stand here. */
 export function Ghost({ kind }: { kind: LookPicture['kind'] }) {
   return (
     <span className="wk-ghost">

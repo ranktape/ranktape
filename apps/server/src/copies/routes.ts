@@ -18,17 +18,26 @@ function needsAccount(c: Context<AppEnv>) {
 interface CopiesView {
   copies: SiteCopy[];
   mine: SiteCopy[];
+  /** the site's own address leads here: its visits count. `main`: it could be the site's address from now on */
   moved: Array<SiteCopy & { main: boolean }>;
+  /** a domain running the tag of a site still at a free address: only its owner knows */
   maybe: SiteCopy[];
+  /** the app's free address, next to its own domain */
   spare: SiteCopy[];
   unproven: number;
 }
 
+/**
+ * The site's other addresses by what they are, and how many we couldn't prove (seen from a few people at
+ * least).
+ */
 async function copiesView(site: Pick<Site, 'id' | 'domain'>): Promise<CopiesView> {
   const all = (await copiesOf(site.id)).filter((c) => c.host !== site.domain);
   return {
     copies: all.filter((c) => c.status === 'copy' || c.status === 'theirs'),
     mine: all.filter((c) => c.status === 'mine'),
+    // A domain that only forwards to the free address is where people land, yet nobody should call the site
+    // by it.
     moved: all.filter((c) => c.status === 'moved').map((c) => ({ ...c, main: !freeHostOf(c.host) })),
     maybe: all.filter((c) => c.status === 'maybe'),
     spare: all.filter((c) => c.status === 'spare'),
@@ -42,6 +51,7 @@ copyRoutes.get('/:site/copies', async (c) => {
   return c.json(await copiesView(site));
 });
 
+/** "That's mine": the owner's word on an address. A new domain of theirs is counted from then on (markMine). */
 copyRoutes.post('/:site/copies/mine', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ host?: unknown; mine?: unknown }>(c, 2_000);
@@ -51,15 +61,22 @@ copyRoutes.post('/:site/copies/mine', async (c) => {
   return c.json(await copiesView(site));
 });
 
+/**
+ * The site is at this address from now on: every report, check and search uses it, and the old one stays
+ * counted.
+ */
 copyRoutes.post('/:site/move', async (c) => {
   const { site, role } = await siteAccess(c, c.req.param('site'), 'admin');
   const body = await readJson<{ host?: unknown }>(c, 2_000);
   const host = typeof body?.host === 'string' ? body.host : '';
+  // Only an address where this site's tag was found, and that is the owner's by proof or by their own word.
   const known = (await copiesOf(site.id)).find((x) => x.host === host && (x.status === 'moved' || x.status === 'mine'));
   if (!known || freeHostOf(host)) throw new HttpError(404, 'No such address.');
   try {
     const moved = await moveSite(site.id, host);
     await db.run('DELETE FROM site_copies WHERE site_id = ? AND host = ?', site.id, host);
+    // Whoever pressed it is looking: read the site at its new address in front of everything nobody is
+    // waiting for.
     lookAt(moved, { now: true });
     void followMove(moved)
       .then((p) => (p ? syncGsc(moved, { days: 90 }) : null))

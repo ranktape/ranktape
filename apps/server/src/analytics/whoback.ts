@@ -1,11 +1,19 @@
 import { localDateKey } from '../api/period';
 
 const DAY = 86_400_000;
+/** The Monday of the week a moment is in, on the site's own calendar. */
 export function mondayOf(at: Date, tz: string): string {
   const d = new Date(localDateKey(at, tz));
   return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * DAY).toISOString().slice(0, 10);
 }
 
+/**
+ * Each group of people and how many of them came back, week by week up to this one. The database only has
+ * rows for weeks somebody came back in: a week with nobody is a 0 here, never a gap, or the groups nobody
+ * returned from would fall out of the average and make it better than the truth. `average` is over the groups
+ * for which that week is over; the week still going is in the rows (the last number of each) but not in the
+ * average.
+ */
 export function whoCameBack(rows: Array<{ cohort: string; n: number; people: number }>, thisWeek: string) {
   const groups = new Map<string, number[]>();
   for (const r of rows) {

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-areas-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-areas-'));
 
 const { createSite, updateSite, getSite } = await import('../db/app');
 const { processHit, visitOf } = await import('../ingest/collect');
@@ -14,6 +14,7 @@ const { rolesOfTraits } = await import('../ingest/identity');
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
 let who = 0;
+/** Another person each time: the visitor id is made from the browser and the address. */
 const person = () => {
   const ua = `${UA} Person/${who++}`;
   return (now: number) => ({ ua, ip: '203.0.113.9', country: 'IN', now });
@@ -116,6 +117,7 @@ describe('an area the owner left out', () => {
       );
       expect(r).toEqual({ ok: false, reason: 'unwatched' });
     }
+    // A whole host left out.
     expect(
       await processHit({ s: 'app.test', t: 'pageview', u: 'https://admin.app.test/users', pid: 'a3' }, at(T0 + 90_000)),
     ).toEqual({ ok: false, reason: 'unwatched' });

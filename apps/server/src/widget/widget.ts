@@ -9,6 +9,14 @@ import { tell } from '../lib/fellback';
 
 export const EARTH_RANGES = ['30m', '1d', '2d', '3d', '30d', '60d'] as const;
 
+/**
+ * What the owner switched on, for the tracker that's already on their website: it loads these itself, so
+ * turning the Earth or the live bubble on in the dashboard is all it takes. Nothing else to paste.
+ */
+/**
+ * `base` is the address the site's tag came from: a page that only lets that address in must get the rest
+ * from it too.
+ */
 export function extrasFor(
   site: Site,
   base = config.appUrl,
@@ -20,6 +28,8 @@ export function extrasFor(
 } {
   const w = widgetSettings(site);
   const rec = recExtra(site, base);
+  // The owner's key, whether or not recordings are on: a signed-in user is locked with it in their own
+  // browser.
   const key = site.settings.rec?.key ?? '';
   return {
     ...(PUBLIC_KEY_RE.test(key) ? { id: { src: `${base}/js/id.js`, key } } : {}),
@@ -29,6 +39,16 @@ export function extrasFor(
   };
 }
 
+/**
+ * The "live visitors" trust widget customers can show on their own websites.
+ *
+ * Honest by design (and so it stays legal under India's Dark Patterns Guidelines 2023 and the US FTC rules on
+ * fake social proof):
+ *  - numbers come straight from RankTape's live data; the site owner can't type a number in
+ *  - no padding, no fake "minimum" counts; owners may only HIDE the widget below a threshold
+ *  - recent activity is real events only, anonymized ("Someone in Pune"), never names or emails
+ *  - every widget links to a public "Verified by RankTape" page explaining how numbers are counted
+ */
 export const WIDGET_DEFAULTS: WidgetSettings = {
   enabled: false,
   scope: 'site',
@@ -55,6 +75,7 @@ export function widgetSettings(site: Site): WidgetSettings {
 
 export type WidgetPatch = Partial<Omit<WidgetSettings, 'earth'>> & { earth?: Partial<EarthSettings> };
 
+/** Validate settings coming from the dashboard. */
 export function cleanWidgetSettings(input: WidgetPatch): WidgetPatch {
   const out: WidgetPatch = {};
   if (input.earth && typeof input.earth === 'object') {
@@ -91,6 +112,7 @@ export function cleanWidgetSettings(input: WidgetPatch): WidgetPatch {
   for (const k of ['textSite', 'textPage'] as const) {
     if (input[k] !== undefined) {
       const t = String(input[k]).replace(/[<>]/g, '').slice(0, 80);
+      // The real number must always be shown.
       if (!t.includes('{n}')) throw new Error('Widget text must include {n}, the live number.');
       out[k] = t;
     }
@@ -132,6 +154,7 @@ const dbRecent = new Map<
   { at: number; rows: Array<{ ts: number; name: string; country: string; city: string }> }
 >();
 
+/** Recent qualifying events from the database (covers quiet sites and restarts). Cached 60 s. */
 async function recentFromDb(
   site: Site,
   names: string[],
@@ -148,6 +171,7 @@ async function recentFromDb(
       { site: site.id, names },
     );
   } catch (e) {
+    // The live feed still shows.
     tell('[widget] the last two days', site.domain, e);
   }
   dbRecent.set(key, { at: Date.now(), rows });
@@ -211,16 +235,23 @@ export async function widgetData(site: Site, path: string, now = Date.now()) {
   return body;
 }
 
+/** A tiny live badge for places that don't run scripts (READMEs, docs). */
+/** Where the badge with a site's Domain Performance is, and whether the owner has switched it on. */
 export const badgeOf = (site: Site) => ({
   on: widgetSettings(site).dp === true,
   picture: `${config.appUrl}/w/${site.public_key}/dp.svg`,
   page: `${config.appUrl}/verified/${encodeURIComponent(site.domain)}`,
 });
 
+/**
+ * "Domain Performance 34.2", and how far it grew when it did. Null: the owner hasn't switched it on, or it
+ * can't be read now.
+ */
 export function dpBadge(p: Pick<Performance, 'dp' | 'grown'> | null): string {
   const label = 'Domain Performance';
   const up = p?.grown?.sure && p.grown.points > 0 ? p.grown.points.toFixed(1) : '';
   const value = p ? p.dp.toFixed(1) : '–';
+  // How wide digits are at these sizes; a dot is half of one.
   const wide = (s: string, digit: number) => [...s].reduce((sum, c) => sum + (c === '.' ? digit / 2 : digit), 0);
   const lw = 130;
   const end = lw + wide(value, 7.9);

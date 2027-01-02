@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { asking, makeLine, SAVING_VISITS, TooBusy, type Lane } from './line';
 
+/** A question that finishes when the test says so. */
 function held() {
   let done!: () => void;
   const finished = new Promise<void>((r) => (done = r));
@@ -70,11 +71,13 @@ describe('the line at the database door', () => {
     await tick();
     const small = asking({ lane: 'soon', site: 'small' }, () => line.turn(async () => void order.push('small')));
     await tick();
+    // The big site holds 2 places; the small site's question went in at once, before any big one finished.
     expect(order).toEqual(['big soon 0', 'big soon 1', 'small']);
     await small;
     slow[0]!.done();
     await tick();
     await tick();
+    // A place freed by the big site goes to its own top numbers first.
     expect(order.slice(3)).toEqual(['big now 8']);
     for (const h of slow) h.done();
     await Promise.all(big);
@@ -135,6 +138,7 @@ describe('every read waits in the line', () => {
     }
     expect(offenders).toEqual([]);
     const own = await Bun.file(`${root}/db/clickhouse.ts`).text();
+    // query(), which takes its turn first.
     expect(own.match(/\bch\.query\(/g)?.length).toBe(1);
   });
 });

@@ -1,5 +1,15 @@
 import { CLAIMS, counts, type Claim } from './rulebook';
 
+/**
+ * The experts. An expert is a part of the rulebook with a name: it may only say what its own claims say, and
+ * only after it passes a true/false exam built from the rulebook. Every claim it may use is a true statement;
+ * every D claim (a myth an official page says is wrong) is a false one. "No source, no sentence":
+ * `checkAdvice` turns down any sentence that names no claim, names one that is out of date or graded D, or
+ * says a myth's words.
+ *
+ * The exam is for whatever does the wording.
+ */
+
 export type ExpertId =
   | 'technical'
   | 'content'
@@ -20,7 +30,9 @@ export type ExpertId =
 export interface Expert {
   id: ExpertId;
   name: string;
+  /** what you would ask it, in a person's words */
   asks: string;
+  /** which claims are its own */
   owns: (c: Claim) => boolean;
 }
 
@@ -124,11 +136,14 @@ export const EXPERTS: Expert[] = [
   { id: 'keeping', name: 'Keeping customers', asks: 'Why do people stop coming back?', owns: () => false },
 ];
 
+/** An expert speaks only with at least this many current sources behind it; below that it says it is waiting. */
 export const MIN_SOURCES = 5;
+/** The exam's pass mark for true statements. Myths have no slack: one myth taken as true fails the exam. */
 export const PASS_TRUE = 0.95;
 
 export const expertOf = (id: string): Expert | undefined => EXPERTS.find((e) => e.id === id);
 
+/** The claims an expert may use today: its own, in date, and not a myth. */
 export function sourcesOfExpert(
   id: ExpertId,
   today = new Date().toISOString().slice(0, 10),
@@ -138,6 +153,7 @@ export function sourcesOfExpert(
   return e ? claims.filter((c) => e.owns(c) && counts(c, today)) : [];
 }
 
+/** Every myth in the rulebook: no expert may say any of them, whatever its subject. */
 export const mythsOf = (claims: Claim[] = CLAIMS): Claim[] => claims.filter((c) => c.grade === 'D');
 
 export interface ExpertStatus {
@@ -161,6 +177,7 @@ export interface ExamItem {
   claim: string;
 }
 
+/** True statements from the expert's own sources, false ones from every myth. */
 export function examOf(
   id: ExpertId,
   today = new Date().toISOString().slice(0, 10),
@@ -177,10 +194,13 @@ export interface ExamResult {
   passed: boolean;
   right: number;
   total: number;
+  /** myths it took as true: any one fails the exam */
   mythsBelieved: string[];
+  /** true statements it denied, or would not answer */
   truthsMissed: string[];
 }
 
+/** Puts every statement to `answer` (true, false, or null for "I don't know", which counts as wrong). */
 export async function takeExam(
   id: ExpertId,
   answer: (statement: string) => boolean | null | Promise<boolean | null>,
@@ -218,6 +238,10 @@ export type AdviceProblem =
   | 'a myth'
   | 'says a myth';
 
+/**
+ * "No source, no sentence": each sentence must name a claim the expert owns, in date and not a myth, and must
+ * not say any myth's words. Returns the sentences to turn down, with why.
+ */
 export function checkAdvice(
   id: ExpertId,
   sentences: { text: string; claim?: string }[],
@@ -256,6 +280,7 @@ const wordsOf = (s: string) =>
       .filter((w) => w.length >= 3 && !STOP.has(w)),
   );
 
+/** The expert's sources that share the most words with a question, best first. No match: its A claims first. */
 export function sourcesFor(
   id: ExpertId,
   question: string,

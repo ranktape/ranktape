@@ -17,6 +17,7 @@ describe('which AI a connection is', () => {
     expect(aiOfApp('mcp', '["https://antigravity.google/oauth-callback"]')).toBe('antigravity');
     expect(aiOfApp('GitHub Copilot CLI')).toBe('copilot');
     expect(aiOfApp('GitHub Copilot')).toBe('vscode');
+    // Words that only hold a name are not that app.
     for (const n of ['Lightning Bolt CRM helper', 'Organized agent', 'Inclined', 'claudette'])
       expect([n, aiOfApp(n)]).toEqual([n, 'other']);
     expect(aiOfApp('Some agent', '["http://localhost:9000/cb"]')).toBe('other');
@@ -25,6 +26,7 @@ describe('which AI a connection is', () => {
   test('keys the CLI made inside an AI', () => {
     expect(aiOfKey("Sam's MacBook · Claude Code")).toBe('code');
     expect(aiOfKey('build-box · Cursor')).toBe('cursor');
+    // Was 'other': the server's own list had no Codex, though the screen offered it.
     expect(aiOfKey('laptop · Codex')).toBe('codex');
     expect(aiOfKey('laptop · ranktape CLI')).toBeNull();
     expect(aiOfKey('My script key')).toBeNull();

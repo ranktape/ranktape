@@ -12,6 +12,10 @@ import { BrandIcon } from './logos';
 const PulseChart = page(() => import('./PulseChart'));
 const BringOld = page(() => import('./BringOld'));
 
+/**
+ * A line, the tool's logo and its name: the chart's key for a line that isn't ours. Press it to take the line
+ * off, or put it on.
+ */
 export function OldKey({ lines, on, onPick }: { lines: OldLine[]; on: OldLine | null; onPick?: (id: string) => void }) {
   const here = inDates(lines);
   return (
@@ -41,11 +45,16 @@ export function OldKey({ lines, on, onPick }: { lines: OldLine[]; on: OldLine | 
   );
 }
 
+/**
+ * A site that brought its old numbers before anybody was counted here: its past year is on the first screen
+ * at once, under what we read of the site.
+ */
 export function OldYear() {
   const { base, site } = useApp();
   const phone = usePhone();
   const old = useData<{ old: OldLine[] }>(`${base}/old?period=12m`);
   useLiveEvent<{ type: string }>(base, 'grow', (m) => m.type === 'connect' && old.reload());
+  // Numbers that ended longer ago than that: their own newest year.
   const all = old.data?.old ?? [];
   const far = all.length && !inDates(all).length ? all[0]! : null;
   const older = useData<{ old: OldLine[] }>(
@@ -80,6 +89,7 @@ export function OldYear() {
   );
 }
 
+/** The way in for somebody who comes from another tool: its logo, and the one thing to press. */
 export function OldDoor({ line = false }: { line?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
@@ -134,6 +144,7 @@ export function OldDoor({ line = false }: { line?: boolean }) {
   );
 }
 
+/** The same door on a new site's first screen, until something came through it. */
 export function NewDoor() {
   const { base } = useApp();
   const old = useData<{ old: OldLine[] }>(`${base}/old?period=12m`);

@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { Site } from '../db/app';
 import { EARLIER_SQL, forgetEarlier, withEarlier, type Earlier } from './earlier';
 
+/**
+ * A visit with no trail is traced back to what first brought the person. One question for a whole list, never
+ * asked twice about the same person, and never in the way of the list itself.
+ */
+
 const site = { id: 'earlier-site' } as Site;
 const day = (d: number, h = 10) => Date.UTC(2026, 10, d, h);
 const at = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace('Z', '');
@@ -56,24 +61,34 @@ describe('what first brought a visitor with no trail', () => {
       visit('s7', 'a_link', day(13), 'direct', 'lnk1'),
     ];
     const out = await withEarlier(site, list, day(13, 0), day(14, 0), ask, day(13, 12));
+    // Google sent them ten days ago; today they came by themselves.
     expect(out[0]!.earlier).toEqual({
       first_seen: '2026-11-03 10:00:00.000',
       source: 'Google',
       channel: 'organic_search',
     });
+    // Came by themselves the first time too.
     expect(out[1]!.earlier).toEqual({ first_seen: '2026-11-01 10:00:00.000', source: 'Direct', channel: 'direct' });
+    // A site that remembers people can say "first visit"...
     expect(out[2]!.earlier).toBeNull();
+    // ...one that forgets them overnight can't: "first today" says nothing, so nothing is said.
     expect('earlier' in out[3]!).toBe(false);
+    // But a return the same day is seen without any id.
     expect(out[4]!.earlier).toMatchObject({ source: 'ChatGPT', channel: 'ai_search' });
+    // A visit that has a trail, or came through one of the owner's links, is left alone and never asked
+    // about.
     expect('earlier' in out[5]!).toBe(false);
     expect('earlier' in out[6]!).toBe(false);
     expect(asked).toHaveLength(1);
     expect(asked[0]!.vids).toEqual(['a_google', 'a_own', 'a_new', 'hash-today', 'hash-back']);
     expect(asked[0]!.site).toBe('earlier-site');
+    // ninety days before the day the list starts
     expect(asked[0]!.hist).toBe('2026-08-15 00:00:00.000');
   });
 
   test('one visit cut in two is still one visit', async () => {
+    // It began 70 minutes before midnight; a list of "today" sees it start at midnight. Same visit: not "came
+    // back".
     const ask = async () => [
       first('a_night', day(12, 22) + 50 * 60_000, 's-night'),
       first('a_restart', day(13, 9), 's-before'),
@@ -104,6 +119,7 @@ describe('what first brought a visitor with no trail', () => {
     const again = await withEarlier(site, [b, a], day(13, 0), day(14, 0), ask, day(13, 11));
     expect(asked).toEqual([['a_one'], ['a_two']]);
     expect(again.map((v) => v.earlier?.source)).toEqual(['Reddit', 'Reddit']);
+    // the same person twice in a list is one name in the question
     asked = [];
     await withEarlier(
       site,
@@ -114,11 +130,14 @@ describe('what first brought a visitor with no trail', () => {
       day(13, 15),
     );
     expect(asked).toEqual([['a_three']]);
+    // a list that reaches further back than we looked asks again, and what it learns covers the nearer lists
+    // too
     asked = [];
     await withEarlier(site, [a], day(1, 0), day(14, 0), ask, day(13, 16));
     expect(asked).toEqual([['a_one']]);
     await withEarlier(site, [a], day(13, 0), day(14, 0), ask, day(13, 16));
     expect(asked).toHaveLength(1);
+    // another site's people are other people
     await withEarlier({ id: 'other-site' } as Site, [a], day(13, 0), day(14, 0), ask, day(13, 16));
     expect(asked).toHaveLength(2);
   });
@@ -136,6 +155,7 @@ describe('what first brought a visitor with no trail', () => {
     expect(asked).toBe(1);
     await withEarlier(site, list, day(13, 0), day(14, 0), tooLong, 11 * 60_000);
     expect(asked).toBe(2);
+    // any other fault: the list still comes back, and the next list tries again
     forgetEarlier();
     const broken = async () => {
       asked++;

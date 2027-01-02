@@ -15,6 +15,12 @@ import { Icon } from './icons';
 import { EARTH_ASSETS } from './LiveGlobe';
 import { Modal, Seg, Spinner } from './ui';
 
+/**
+ * A picture of your Earth to post: the planet among the real stars, a face wherever people came from (or
+ * everybody who is here right now, ringed like a story), and the numbers, sized for each place people post.
+ * Drawn on this device from the same planet as the dashboard, at full sharpness.
+ */
+
 interface Size {
   id: string;
   name: string;
@@ -30,6 +36,7 @@ const SIZES: Size[] = [
   { id: 'linkedin', name: 'LinkedIn', w: 1200, h: 627 },
 ];
 
+/** Where everything goes on each size (output pixels). */
 interface Plan {
   planet: { cx: number; cy: number; r: number };
   text?: {
@@ -50,6 +57,7 @@ function plan(s: Size, numbers: boolean): Plan {
       planet: { cx: w / 2, cy: h / 2 - Math.min(w, h) * 0.02, r: Math.min(w, h) * 0.4 },
       badge: { x: w / 2, y: h - Math.min(w, h) * 0.05, align: 'center', size: Math.round(Math.min(w, h) * 0.024) },
     };
+  // [y of the line's middle, font px]
   switch (s.id) {
     case 'story':
       return {
@@ -86,6 +94,7 @@ function plan(s: Size, numbers: boolean): Plan {
 
 const FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, Roboto, sans-serif';
 
+/** A face as a picture (the same drawing as on the dashboard). */
 async function faceImage(seed: string): Promise<HTMLImageElement> {
   const host = document.createElement('div');
   const root = createRoot(host);
@@ -102,11 +111,13 @@ interface Content {
   domain: string;
   total: number;
   countries: number;
+  /** the people here this moment, not a stretch of days */
   live: boolean;
   when: string;
   places: Array<Place & { face?: string }>;
 }
 
+/** Someone on the site right now (pages/Live.tsx). */
 export interface Here {
   id: string;
   lat: number | null;
@@ -114,6 +125,7 @@ export interface Here {
   country: string;
 }
 
+/** Draws one picture. Throws if this device can't draw the planet. */
 async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
   const p = plan(size, numbers);
   const k = 2;
@@ -139,6 +151,8 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
     if (!earth.ok) throw new Error('no-webgl');
     earth.setFrame(p.planet.cx / k, p.planet.cy / k, p.planet.r / k);
     await earth.sharp(15_000);
+    // Faces where people came from, the ones nearest us on top. People here now each have their own, side by
+    // side; a stretch of days has one for each place, with how many.
     const crowd = c.places.length;
     const fr = Math.max(
       c.live ? 20 : 26,
@@ -148,6 +162,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
     const near = c.live
       ? [...c.places].slice(0, 90)
       : gatherPlaces(c.places, 14, Math.max(6, ((fr * 2.4) / p.planet.r) * (180 / Math.PI)));
+    // The planet's names keep clear of the faces and their numbers (the engine counts in its own CSS pixels).
     const right = (n: number) => (n > 1 ? fr + fs * 0.3 + fs * 0.64 * compact(n).length : fr);
     const pins = near.map(
       (s): EarthPin => ({
@@ -172,6 +187,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
     out.width = size.w;
     out.height = size.h;
     const g = out.getContext('2d')!;
+    // deep space, a little lighter behind the planet
     const bg = g.createRadialGradient(
       p.planet.cx,
       p.planet.cy,
@@ -195,6 +211,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
         y = at.y * k;
       const a = Math.min(1, (at.facing - 0.16) / 0.25);
       g.globalAlpha = a;
+      // just the face, no frame, lifted by a soft shadow
       g.save();
       g.shadowColor = 'rgba(2, 6, 20, 0.6)';
       g.shadowBlur = fr * 0.8;
@@ -204,6 +221,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
       g.arc(x, y, fr * 0.98, 0, Math.PI * 2);
       g.fill();
       g.restore();
+      // here right now: the same ring as on the live Earth
       if (c.live) {
         for (const [wide, colour] of [
           [0.2, '#17c96a'],
@@ -223,6 +241,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
       g.restore();
       if (!c.live && s.n > 1) {
         const t = compact(s.n);
+        // how many, as a plain number beside the face: ink with a thin white edge, like the map's own names
         const tx = x + fr + fs * 0.3,
           ty = y + fs * 0.04;
         g.font = `700 ${fs}px ${FONT}`;
@@ -238,6 +257,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
       g.globalAlpha = 1;
     });
 
+    // the numbers
     if (p.text) {
       const t = p.text;
       g.textAlign = t.align;
@@ -267,6 +287,7 @@ async function draw(size: Size, numbers: boolean, c: Content): Promise<Blob> {
       g.fillText(c.when, t.x, t.when[0]);
     }
 
+    // our badge: the mark and the name, quiet
     {
       const b = p.badge;
       g.font = `600 ${b.size}px ${FONT}`;
@@ -306,8 +327,10 @@ export default function EarthShare({ onClose, now }: { onClose: () => void; now?
   const rows = useData<Row[]>(`${base}/breakdown?${statsQuery(route, { dim: 'country', limit: '250', compare: '1' })}`);
   const places = placesData.data?.places;
   const total = (rows.data ?? []).reduce((n, r) => n + r.visitors, 0);
+  // Those that sent somebody now: the list also has the ones that only did in the days before.
   const countries = (rows.data ?? []).filter((r) => r.visitors > 0).length;
   const loaded = Boolean(places && rows.data);
+  // Who was here when the picture was asked for: it doesn't redraw itself each time somebody comes or goes.
   const [here] = useState(() => (now?.some((v) => v.lat !== null) ? { people: now, at: new Date() } : null));
   const [live, setLive] = useState(Boolean(here));
   const [size, setSize] = useState<Size>(SIZES.find((x) => x.id === (here ? 'story' : 'post'))!);
@@ -413,6 +436,8 @@ export default function EarthShare({ onClose, now }: { onClose: () => void; now?
             <img
               src={pic.url}
               alt={`Your Earth, ${size.name}`}
+              // A page whose security header refuses blob: pictures still shows it: the same picture, as
+              // data.
               onError={(e) => {
                 const img = e.currentTarget;
                 if (img.src.startsWith('data:')) return;

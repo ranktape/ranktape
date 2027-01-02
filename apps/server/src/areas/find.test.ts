@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FetchResult, Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-find-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-find-'));
 
 const { createSite } = await import('../db/app');
 const { findAreas, meaning, modelOf, routesIn } = await import('./find');
 
+/** A pretend website: each address answers what the map says; anything else is "not found". */
 function fakeSite(pages: Record<string, Partial<FetchResult> & { text?: string }>): {
   fetcher: Fetcher;
   asked: string[];
@@ -108,7 +109,9 @@ describe('finding the parts of a website', () => {
       people: 14,
     });
     expect(by['/dashboard']).toMatchObject({ kind: 'app', clues: ['code'] });
+    // A blog, a cart and the API are the public website, never an area.
     for (const w of ['/blog', '/cart', '/api']) expect(by[w]).toBeUndefined();
+    // Sign-in first, then the app, then staff, then other roles.
     expect(found.areas.map((a) => a.kind)).toEqual(
       [...found.areas.map((a) => a.kind)].sort(
         (a, b) => ['signin', 'app', 'staff', 'role'].indexOf(a) - ['signin', 'app', 'staff', 'role'].indexOf(b),
@@ -118,7 +121,9 @@ describe('finding the parts of a website', () => {
     expect(found.roles).toEqual([{ name: 'seller', people: 14 }]);
     expect(found.total).toEqual({ views: 1520, people: 470 });
     expect(found.read).toEqual({ robots: true, home: true, scripts: 2, visits: true });
+    // Another website's links and scripts are never opened.
     expect(asked.some((u) => u.includes('evil.test') || u.includes('cdn.other.test'))).toBe(false);
+    // A page coming back proves nothing about a sign-in, so it isn't claimed.
     expect(by['/seller']!.clues).not.toContain('door');
   });
 

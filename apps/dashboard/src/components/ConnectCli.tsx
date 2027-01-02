@@ -14,15 +14,23 @@ import { Input, LiveDot, Select, Spinner } from './ui';
 interface DeviceInfo {
   code: string;
   name: string;
+  /** the computer's name */
   computer: string;
+  /** the AI on it, when we can tell */
   agent: string | null;
+  /** the website it asked for ('' when the folder didn't say) */
   domain: string;
+  /** the city and country the request came from */
   place: string | null;
   createdAt: number;
   expiresAt: number;
+  /** the site they asked for isn't in any account yet, and this person can add it */
   canAdd: boolean;
+  /** this person can add websites at all */
   canAddOther: boolean;
+  /** the site they asked for belongs to someone else */
   takenElsewhere: boolean;
+  /** what setup would do, as the computer found it. Missing for a plain sign-in */
   plan: SetupPlan | null;
   options: SetupOptions;
 }
@@ -42,6 +50,11 @@ const leave = () => {
 
 const NEW = '__new__';
 
+/**
+ * The one time a person has to step in: letting their computer or their AI into their account, and choosing
+ * what it may do there. The code on screen must match the one in the terminal, which is what stops someone
+ * from tricking you into approving their computer. Once approved, this page shows the setup happening, live.
+ */
 export function ConnectCli({ code }: { code: string }) {
   const [info, setInfo] = useState<DeviceInfo | null>(null);
   const [sites, setSites] = useState<Site[]>([]);
@@ -60,11 +73,14 @@ export function ConnectCli({ code }: { code: string }) {
       .then(([i, s]) => {
         setInfo(i);
         setOptions(i.options);
+        // The setup screen in the other tab shows who is connecting, right now.
         tellOtherTabs({ type: 'asking', agent: i.agent, computer: i.computer, domain: i.domain });
         const usable = s.filter((x) => x.role !== 'viewer');
         setSites(usable);
         const host = i.domain.replace(/^www\./, '');
         const match = usable.find((x) => x.domain === host);
+        // Asked for a site of theirs: that one. A new one they can add: add it. Didn't say: their first, or a
+        // new one.
         setSite(match?.id ?? (i.canAdd ? '' : !i.domain && !usable.length ? NEW : (usable[0]?.id ?? '')));
       })
       .catch((e: Error) => setError(e instanceof ApiError ? e.message : 'Could not load this request.'));
@@ -79,6 +95,7 @@ export function ConnectCli({ code }: { code: string }) {
     .replace(/^www\./, '')
     .replace(/[/?#].*$/, '');
 
+  /** false: it didn't go through, and the reason is on the screen */
   const act = async (approve: boolean): Promise<boolean> => {
     if (!info) return false;
     let ok = false;
@@ -118,6 +135,7 @@ export function ConnectCli({ code }: { code: string }) {
       }
       ok = true;
     } catch (e) {
+      // A problem with what was typed (a taken or made-up address) keeps the screen; an expired code doesn't.
       if (e instanceof ApiError && e.status === 404 && /expired|already been used/.test(e.message)) setError(e.message);
       else setProblem((e as Error).message);
     }
@@ -322,6 +340,11 @@ function Screen({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * After saying yes: the setup as one picture, live. The website, a line to RankTape, and a bead for each
+ * thing that has to work. No names, files or commands on this screen; anyone glancing at it learns only
+ * whether it's working. The details stay in Settings and with the AI doing the work.
+ */
 function Approved({
   site,
   setup,
@@ -337,14 +360,18 @@ function Approved({
   const live = useSetup(base);
   const s = live.status;
   const todo = s?.todo ?? [];
+  // A site that had visits once but has lost its tag isn't live, however many visits it had before.
   const broken = Boolean(s?.tracking.broken);
   const receiving = Boolean(s?.tracking.receiving || (s?.tracking.ever && !broken));
   const tagLive = !broken && (receiving || Boolean(s?.page?.has_tag));
   const blocked = Boolean(s?.server_is_public && s.page?.blocked_by_security_header);
+  // Set up on our side (the secret is saved) is not the same as working: only a sale or a test that arrived
+  // proves it.
   const setUp = (s?.payments ?? []).filter((p) => p.has_secret || p.status === 'ok');
   const proven = setUp.filter((p) => p.receiving ?? p.status === 'ok');
   const payOwed = todo.some((t) => t.key.startsWith('pay:')) || (s?.payments ?? []).some((p) => p.status === 'error');
   const showPay = payments || setUp.length > 0 || payOwed;
+  // Once the AI says it has finished, nothing keeps spinning: what isn't done by then is waiting on someone.
   const finished = live.steps.some((x) => x.step === 'done');
 
   const tag: BeadState = tagLive
@@ -358,6 +385,7 @@ function Approved({
   const waitingForSale =
     tag === 'done' && visits === 'done' && showPay && setUp.length > 0 && !payOwed && pay !== 'done';
 
+  // Each real visit runs along the line as it happens.
   const [packets, setPackets] = useState<number[]>([]);
   useLiveEvent(setup ? base : null, 'feed', () => setPackets((p) => [...p.slice(-5), Date.now() + Math.random()]));
 

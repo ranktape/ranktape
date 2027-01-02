@@ -14,22 +14,47 @@ import { isPublicDomain, siteHost, type SocialPost } from './posts';
 import { lookupsFor, saveLookup, savePosts, type Lookup } from './store';
 import { saveMentions, saveNameHits } from '../mentions/store';
 
+/**
+ * The post finder: looks for public posts that link to a site, on platforms with a free public search.
+ *
+ * Kept very light on purpose:
+ *  - only on demand: a site is searched on a platform only when that platform sent it visitors recently
+ *    and someone looks at the reports (there is no sweep over all sites);
+ *  - one request at a time for the whole server, with a gap between two calls to the same platform, and
+ *    the platform's own rate-limit headers, Retry-After and 429s respected with growing pauses;
+ *  - each site and platform is searched again only after a few hours;
+ *  - only the site's public domain is sent, through safeFetch (short timeout, size cap, no private addresses).
+ *
+ * The same worker runs name searches (NAME_PROVIDERS): posts that say the site's name, with or without a
+ * link. They share each platform's gaps and limits with the link searches, so a platform is never asked twice
+ * as often.
+ */
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const UA = `RankTapePostFinder/1.0 (+${BOT_INFO_URL})`;
+/** More waiting searches than this and new ones wait for the next look. */
 const MAX_JOBS = 200;
 
 export interface Provider {
   id: string;
+  /** the source name visits from it carry */
   platform: string;
+  /** what one search asks for, in order (name searches: by the site's names) */
   urls(domain: string, names: string[]): string[];
   parse(text: string, ctx: ParseCtx): SocialPost[];
   accept: string;
+  /** least time between two calls to this platform */
   gapMs: number;
+  /** how long one search stays fresh for a site */
   ttlMs: number;
+  /** a 404 means the platform has nothing for this domain */
   emptyOn404?: boolean;
+  /** a name search: keeps what says the name, saved as mentions */
   mode?: 'name';
+  /** whose gaps and limits it shares (the platform's link search) */
   limiter?: string;
+  /** how many results the whole search has, per name (one address per name) */
   total?(text: string): number | null;
 }
 
@@ -37,6 +62,8 @@ export const PROVIDERS: Provider[] = [
   {
     id: 'reddit',
     platform: 'Reddit',
+    // Posts that mention or link the domain, then link posts to it. The anonymous budget is about one call a
+    // minute.
     urls: (d) => [
       `https://www.reddit.com/search.rss?q=${encodeURIComponent(d)}&sort=new&t=all&limit=50`,
       `https://www.reddit.com/domain/${encodeURIComponent(d)}/new.rss?limit=50`,
@@ -81,6 +108,7 @@ export const PROVIDERS: Provider[] = [
   {
     id: 'stackoverflow',
     platform: 'Stack Overflow',
+    // Without a key Stack Exchange allows 300 calls a day per server, so searches stay fresh longer.
     urls: (d) => [
       `https://api.stackexchange.com/2.3/search/excerpts?order=desc&sort=creation&q=${encodeURIComponent(d)}&site=stackoverflow&pagesize=50`,
     ],
@@ -93,6 +121,7 @@ export const PROVIDERS: Provider[] = [
 
 const quoted = (n: string) => encodeURIComponent(`"${n}"`);
 
+/** Searches by name. Each address is checked again by findName: only text that says the name is kept. */
 const NAME_PROVIDERS: Provider[] = [
   {
     id: 'name:hackernews',
@@ -135,6 +164,8 @@ const NAME_PROVIDERS: Provider[] = [
   {
     id: 'name:github',
     platform: 'GitHub',
+    // Without a key GitHub allows 10 searches a minute per server: issues and pull requests, then
+    // repositories.
     urls: (_d, names) =>
       names.flatMap((n) => [
         `https://api.github.com/search/issues?q=${quoted(n)}&sort=created&order=desc&per_page=50`,
@@ -166,11 +197,16 @@ const NAME_PROVIDERS: Provider[] = [
 const providerFor = (platform: string) => PROVIDERS.find((p) => p.platform === platform);
 const limiterOf = (p: Provider) => p.limiter ?? p.id;
 
+/**
+ * searching: the first search is waiting or running · found / none: searched · error, blocked: the platform
+ * didn't answer (we try again later) · unsupported: no free search there · private: not a public website
+ */
 export type FinderStatus = 'searching' | 'found' | 'none' | 'error' | 'blocked' | 'unsupported' | 'private';
 
 export interface FinderState {
   status: FinderStatus;
   checked_at: number;
+  /** a new search is waiting or running */
   refreshing: boolean;
 }
 
@@ -179,20 +215,28 @@ type Fetcher = (
   opts: { timeoutMs: number; maxBytes: number; headers: Record<string, string> },
 ) => Promise<Pick<FetchResult, 'status' | 'headers' | 'text'>>;
 let fetcher: Fetcher = safeFetch;
+/** Tests replace the network. */
+export function setFetcher(f: Fetcher | null): void {
+  fetcher = f ?? safeFetch;
+}
 
 interface Job {
   siteId: string;
   domain: string;
+  /** name searches: the names asked for */
   names: string[];
   provider: Provider;
   step: number;
   found: SocialPost[];
+  /** name searches: results the whole search has, per name */
   totals: Record<string, number>;
   tries: number;
 }
 
 const jobs = new Map<string, Job>();
+/** per platform: no call before this time */
 const nextAt = new Map<string, number>();
+/** per platform: rate limits in a row */
 const strikes = new Map<string, number>();
 let running = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -213,6 +257,10 @@ function statusOf(l: Lookup | undefined): FinderStatus {
   return l.status === 'ok' ? (l.found ? 'found' : 'none') : l.status === 'blocked' ? 'blocked' : 'error';
 }
 
+/**
+ * The site wants posts from this platform (it sent visitors). Starts a search when the last one is stale, and
+ * says where things stand. Never waits for the network.
+ */
 export async function want(
   site: { id: string; domain: string },
   platform: string,
@@ -240,6 +288,10 @@ export async function want(
   return { status: statusOf(l), checked_at: l?.checked_at ?? 0, refreshing: true };
 }
 
+/**
+ * Someone is looking at who says the site's name: starts each name search whose last one is stale, and says
+ * where each stands. Never waits for the network. New names start fresh (forgetNameSearches).
+ */
 export async function wantNames(
   site: { id: string; domain: string },
   names: string[],
@@ -292,6 +344,7 @@ function schedule(ms: number): void {
   (timer as { unref?: () => void }).unref?.();
 }
 
+/** The one worker: picks the next search whose platform may be called now. */
 async function pump(): Promise<void> {
   if (running) return;
   running = true;
@@ -347,6 +400,7 @@ async function step(job: Job): Promise<void> {
   } catch (e) {
     return retry(job, 2 * MIN, (e as Error).message || 'network error');
   }
+  // The platform's own budget: when it says none is left, wait for its reset.
   const remaining = Number(res.headers.get('x-ratelimit-remaining') ?? NaN);
   const reset = seconds(res.headers.get('x-ratelimit-reset'));
   if (Number.isFinite(remaining) && remaining < 1 && reset !== null)
@@ -367,6 +421,7 @@ async function step(job: Job): Promise<void> {
     return finish(job, 'blocked', `refused (${res.status})`);
   }
   if (res.status === 404 && job.provider.emptyOn404) {
+    // Nothing on this platform for the domain.
   } else if (res.status !== 200) {
     return finish(job, 'error', `HTTP ${res.status}`);
   } else {
@@ -409,6 +464,7 @@ async function finish(job: Job, status: 'ok' | 'error' | 'blocked', error = ''):
     } else if (job.found.length) await savePosts(job.siteId, job.found, now);
     const prev = (await lookupState(job.siteId))[job.provider.id];
     const ttl = status === 'ok' ? job.provider.ttlMs : status === 'blocked' ? 24 * HOUR : 2 * HOUR;
+    // A little randomness so many sites don't come due at the same moment.
     const next = now + ttl + Math.round(Math.random() * Math.min(ttl * 0.2, 45 * MIN));
     const l: Lookup = {
       provider: job.provider.id,
@@ -429,7 +485,17 @@ async function finish(job: Job, status: 'ok' | 'error' | 'blocked', error = ''):
   }
 }
 
+/** The site's names changed: drop its waiting name searches and what we remember of the last ones. */
 export function forgetNameSearches(siteId: string): void {
   for (const p of NAME_PROVIDERS) jobs.delete(`${siteId}|${p.id}`);
   states.delete(siteId);
+}
+
+/** Run every waiting search now, ignoring the gaps (tests only). */
+export async function drainForTests(): Promise<void> {
+  for (let i = 0; i < 500 && (jobs.size || running); i++) {
+    nextAt.clear();
+    await pump();
+    await Bun.sleep(1);
+  }
 }

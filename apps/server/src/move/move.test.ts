@@ -87,6 +87,7 @@ describe('taking a website along', () => {
     expect((await readTicket(token, now + 1000))?.site.id).toBe(site.id);
     expect(await readTicket(token, now + 25 * 3_600_000)).toBeNull();
     expect(await readTicket('b'.repeat(43), now)).toBeNull();
+    // Only its print is kept: whoever reads the database can't take a website along.
     expect(JSON.stringify(await db.all('SELECT k, v FROM kv'))).not.toContain(token);
   });
 
@@ -110,7 +111,6 @@ describe('taking a website along', () => {
   const said = async (domain: string, ...rest: Line[]) => {
     const user = await createUser({ email: `${domain}@example.com`, password: 'correct horse battery', name: 'A' });
     const team = await createTeam('T', user.id);
-    await db.run("UPDATE teams SET plan = 'scale', billing_status = 'active' WHERE id = ?", team.id);
     const site = await createSite({ domain, teamId: team.id });
     const head: Line = {
       ranktape: 1,

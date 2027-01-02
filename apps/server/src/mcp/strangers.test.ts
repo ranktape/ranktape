@@ -6,6 +6,7 @@ import type { Principal } from '../auth/middleware';
 import { createSite, db } from '../db/app';
 import { buildServer } from './server';
 
+// Loading the app loads every route file, and each one adds its tools.
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
 const made = { users: [] as string[], teams: [] as string[], sites: [] as string[] };
@@ -33,6 +34,7 @@ type Schema = {
   default?: unknown;
 };
 
+/** The smallest answer each argument accepts, so the tool itself runs instead of the argument check. */
 function sample(s: Schema | undefined): unknown {
   if (!s) return 'x';
   if (s.enum?.length) return s.enum[0];
@@ -42,6 +44,8 @@ function sample(s: Schema | undefined): unknown {
   if (type === 'boolean') return false;
   if (type === 'array') return Array.from({ length: s.minItems ?? 0 }, () => sample(s.items));
   if (type === 'object') return Object.fromEntries((s.required ?? []).map((k) => [k, sample(s.properties?.[k])]));
+  // A written shape (a month): the first of these that fits it, so the tool runs and not only its argument
+  // check.
   const fits = s.pattern && ['28d', '2026-11', '2026-11-01'].find((v) => new RegExp(s.pattern!).test(v));
   if (fits) return fits;
   return 'x'.repeat(Math.max(1, s.minLength ?? 1));
@@ -98,6 +102,8 @@ test('every AI tool refuses a site in another workspace, and no answer carries i
         text = (e as Error).message;
         refused = true;
       }
+      // The other site's name may be repeated back in a refusal ("No site ..."), never its id, and never in
+      // an answer.
       if (text.includes(other.id) && ask !== other.id) leaks.push(`${t.name}: its answer has the other site's id`);
       if (named && !(refused && /No site|No access/.test(text)))
         answered.push(`${t.name} (${ask === other.id ? 'by id' : 'by name'}): ${text.slice(0, 120)}`);

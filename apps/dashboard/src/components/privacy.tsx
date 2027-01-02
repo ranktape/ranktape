@@ -12,6 +12,11 @@ const WHO: Array<[Who, string, string, string]> = [
   ['public', 'Everyone', 'globe', 'Anyone can look. Good for building in public.'],
 ];
 
+/**
+ * Who can see this site's numbers, in one place: private (the default), a private link, or everyone. Outside
+ * the team people only ever get totals; the server holds that line (apps/server/src/auth/guest.ts), so what's
+ * said here is what happens.
+ */
 export function WhoSees() {
   const { site, base, me, reloadSites } = useApp();
   const sh = site.shared ?? {

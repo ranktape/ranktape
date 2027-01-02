@@ -38,6 +38,7 @@ describe('what keeps a page from being ready', () => {
     );
     expect(r.facts.empty).toBe(true);
     expect(r.verdict).toBe('fix');
+    // What can't be seen is never called good.
     expect(r.tests.filter((t) => t.verdict === 'pass').map((t) => t.id)).toEqual(['found']);
   });
   test('the tool stands under a long story', () => {

@@ -1,5 +1,6 @@
 import type { Fetcher } from './http';
 
+/** Places where every name in front is somebody else: "ann.github.io" and "bob.github.io" are strangers. */
 export const FREE_HOSTS = [
   'github.io',
   'gitlab.io',
@@ -48,6 +49,7 @@ export const FREE_HOSTS = [
   'azurestaticapps.net',
   'run.app',
   'zeabur.app',
+  // previews: gone when the work stops
   'replit.dev',
   'lovableproject.com',
   'csb.app',
@@ -56,9 +58,11 @@ export const FREE_HOSTS = [
   'trycloudflare.com',
 ] as const;
 
+/** The host's own name behind a free address, and null for a domain somebody bought. */
 export const freeHostOf = (host: string): string | null =>
   FREE_HOSTS.find((h) => host.toLowerCase().endsWith(`.${h}`)) ?? null;
 
+/** `URL.parse`, which Node 20.0 doesn't have and 20.20 does (we ran both): the CLI promises every Node 20. */
 export function urlOf(address: string, from?: string): URL | null {
   try {
     return new URL(address, from);
@@ -71,6 +75,11 @@ const hostOf = (address: string, from?: string): string =>
     ?.hostname.toLowerCase()
     .replace(/^www\./, '') ?? '';
 
+/**
+ * An app keeps its free address after its owner connects a domain, and the host then points that address at
+ * the domain and hides it from Google, so the same site isn't there twice. Advice about a hidden home page
+ * would undo it. This gives the domain, or null when there is none and the page is what it seems.
+ */
 export function ownAddress(page: string, canonical: string): string | null {
   const at = hostOf(page);
   if (!canonical || !freeHostOf(at)) return null;
@@ -79,11 +88,16 @@ export function ownAddress(page: string, canonical: string): string | null {
   return own;
 }
 
+/**
+ * open: it answers by itself. dead: it didn't open, twice. back: it sends people to the free address again.
+ * unsure: it was slow, or turned us away.
+ */
 export interface OwnSite {
   host: string;
   state: 'open' | 'dead' | 'back' | 'unsure';
 }
 
+/** Does the domain a free address stands aside for really open? Google then has no address to list. */
 export async function ownSite(page: string, canonical: string, ask: Fetcher): Promise<OwnSite | null> {
   const host = ownAddress(page, canonical);
   if (!host) return null;

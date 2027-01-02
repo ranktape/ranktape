@@ -2,6 +2,11 @@ import { NodeType, parse, type HTMLElement, type Node } from 'node-html-parser';
 import { calm } from './calm';
 import { urlOf } from './hosts';
 
+/**
+ * A page as an AI tool likes to read it: its own words in Markdown, without the menu, the footer, the code
+ * and the drawings. The same page, about a tenth of the size.
+ */
+
 const LEFT_OUT = new Set(
   'script style noscript template svg nav footer form input select textarea iframe canvas video audio dialog head'.split(
     ' ',
@@ -18,6 +23,7 @@ const tagOf = (n: Node): string =>
 const shown = (n: Node): boolean => {
   if (n.nodeType !== NodeType.ELEMENT_NODE) return n.nodeType === NodeType.TEXT_NODE;
   const el = n as HTMLElement;
+  // "Copy" and "Menu" are for a hand. A question that opens its answer when pressed is part of the page.
   if (tagOf(n) === 'button' && !/\?\s*$/.test(n.text) && n.text.trim().split(/\s+/).length < 4) return false;
   return (
     !LEFT_OUT.has(tagOf(n)) && el.getAttribute('hidden') === undefined && el.getAttribute('aria-hidden') !== 'true'
@@ -55,6 +61,9 @@ export function asMarkdown(html: string, url: string): string {
     }
     return text;
   };
+  // Two pieces a style sheet sets apart ("86% fewer" over "Google views a day") need a space in plain text.
+  // Each bold part is taken whole, one after another: the end of one was once read as the start of the next,
+  // and "** safe**" came out.
   const apart = (text: string) =>
     text.replace(/(\*\*(?:[^*\n]|\*(?!\*))+\*\*)([\p{L}\p{N}])?/gu, (_, bold: string, next?: string) =>
       next ? `${bold} ${next}` : bold,
@@ -98,6 +107,7 @@ export function asMarkdown(html: string, url: string): string {
       .filter(Boolean)
       .join('\n');
   };
+  /** Apps often draw a table out of plain boxes, and say so in their roles. */
   const roleOf = (n: Node): string =>
     n.nodeType === NodeType.ELEMENT_NODE ? ((n as HTMLElement).getAttribute('role') ?? '') : '';
   const drawn = (n: Node): boolean =>
@@ -119,6 +129,7 @@ export function asMarkdown(html: string, url: string): string {
     return [row(rows[0]!), `|${' --- |'.repeat(wide)}`, ...rows.slice(1).map(row)].join('\n');
   };
 
+  /** A term and what stands beside it, one pair a line: "- Search: 26.6". */
   const pairs = (el: HTMLElement): string => {
     const rows: Array<{ term: string; says: string[] }> = [];
     const read = (n: Node) => {
@@ -148,6 +159,7 @@ export function asMarkdown(html: string, url: string): string {
     for (const c of n.childNodes) {
       if (!shown(c)) continue;
       const tag = tagOf(c);
+      // A link drawn as a card holds whole paragraphs: read like any other box.
       if (!tag || (INLINE.has(tag) && !hasBlocks(c))) {
         run += inline(c);
         continue;
@@ -164,6 +176,7 @@ export function asMarkdown(html: string, url: string): string {
       else if (tag === 'details') {
         const at = out.length;
         walk(el);
+        // A menu that only jumps about the page leaves nothing behind but its own name.
         if (out.length === at + 1 && el.childNodes.some((c) => tagOf(c) === 'summary')) out.length = at;
       } else if (tag === 'hr') continue;
       else if (tag === 'blockquote') {

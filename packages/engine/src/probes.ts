@@ -5,13 +5,25 @@ import { wordsOn } from './onepass';
 import { allowed, type Robots } from './robots';
 import { PRIVATE_PAGE, surelyDead } from './sure';
 
+/** The crawlers that decide whether you show up in AI answers and search. */
 export interface BotInfo {
+  /** the name used in robots.txt */
   token: string;
   company: string;
+  /** what this crawler is for */
   purpose: 'search' | 'answers' | 'training';
   label: string;
+  /** undefined for names that only exist in robots.txt and never visit under that name */
   ua?: string;
+  /**
+   * comes only when a person asks for a page: robots.txt on it does not decide whether you are in the search
+   * answers
+   */
   onlyWhenAsked?: true;
+  /**
+   * a name for training whose line also decides whether this app may answer from your pages
+   * (g-extended-grounding)
+   */
   alsoAnswers?: string;
 }
 
@@ -137,9 +149,13 @@ export const BOTS: BotInfo[] = [
 
 export interface BotProbe {
   bot: BotInfo;
+  /** what robots.txt says */
   allowed: boolean;
+  /** what the server did when asked as this crawler. null = this name never visits, or we skipped it. */
   status: number | null;
+  /** refused, while a normal browser was let in */
   refused: boolean;
+  /** got a page with much less on it than a browser gets */
   thin: boolean;
 }
 
@@ -175,6 +191,7 @@ export async function probeBots(
   return { browserStatus: browser.status, browserWords, bots };
 }
 
+/** The plain-text version of a page, served to AI tools that ask for it. */
 export interface TwinFacts {
   acceptWorks: boolean;
   acceptStatus: number;
@@ -184,6 +201,10 @@ export interface TwinFacts {
   tokens: boolean;
   mdUrlWorks: boolean;
   linkAlternate: boolean;
+  /**
+   * `text` is the file itself; `dead` and `moved` are its links to the site's own pages that lead nowhere, or
+   * on to another page
+   */
   llms: {
     exists: boolean;
     lines: number;
@@ -234,11 +255,13 @@ export async function probeTwin(
           bare(new URL(u).host) === bare(new URL(origin).host) &&
           !/\.(?:zip|dmg|exe|pdf|png|jpe?g|svg|xml|txt|md|json|m?js|css|sh)$/i.test(new URL(u).pathname),
       )
+      // "/js/pa-XXXXX.js" and "/users/{id}" show the shape of an address, not one.
       .filter((u) => !/X{3,}|[{}<>*]|%7B|%3C|\byour[-_]|:\w+$/i.test(new URL(u).pathname));
     const plain = (u: string) => bare(new URL(u).host) + (new URL(u).pathname.replace(/\/$/, '') || '/');
     await pool(own.slice(0, 25), 4, async (url) => {
       const r = await fetcher(url, { headers: { 'User-Agent': BROWSER_UA }, timeoutMs: 8000, maxBytes: 100_000 });
       if (surelyDead(url, r.status)) dead.push(url);
+      // A page behind a door sends a stranger to the sign-in page. It hasn't moved.
       else if (r.status === 200 && r.url && plain(r.url) !== plain(url) && !PRIVATE_PAGE.test(new URL(r.url).pathname))
         moved.push({ url, to: r.url });
     });
@@ -269,9 +292,11 @@ export interface PsiResult {
   lcpMs: number | null;
   cls: number | null;
   inpMs: number | null;
+  /** from real Chrome users, not just a lab run */
   field: boolean;
 }
 
+/** Google's speed test. It needs your own free key: without one, Google answers 429. */
 export async function probeSpeed(url: string, key: string, fetcher: Fetcher): Promise<PsiResult | null> {
   const api = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?strategy=mobile&category=performance&url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}`;
   const res = await fetcher(api, { timeoutMs: 70_000, maxBytes: 12_000_000, headers: { Accept: 'application/json' } });
@@ -305,10 +330,12 @@ export async function probeSpeed(url: string, key: string, fetcher: Fetcher): Pr
 export interface RenderedCheck {
   rawWords: number;
   renderedWords: number;
+  /** the share of what people read that only exists after JavaScript runs */
   jsShare: number;
   headingsOnlyInJs: string[];
 }
 
+/** Compare what's in the page with what a browser ends up showing. */
 export function compareRendered(rawText: string, rawHeadings: string[], renderedHtml: string): RenderedCheck {
   const root = parse(renderedHtml, { blockTextElements: { script: false, style: false, noscript: false, pre: true } });
   const body = root.querySelector('body') ?? root;

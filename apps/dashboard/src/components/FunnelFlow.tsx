@@ -4,6 +4,11 @@ import { usePhone } from '../media';
 import { Icon } from './icons';
 import { Sideways } from './ui';
 
+/**
+ * A funnel you can see: how many people are left at every step, drawn as one shape that narrows where they
+ * leave. The same green line and soft fill as the dashboard's chart, because it's the same thing: people.
+ * Only the step that loses the most is red, so the eye goes to the one worth fixing.
+ */
 interface FlowStep {
   label: string;
   kind?: string;
@@ -15,6 +20,7 @@ interface FlowStep {
   median_seconds: number | null;
 }
 
+/** What is counted at a moment RankTape finds by itself (server: analytics/found.ts). */
 const COUNTED: Record<string, string> = {
   came: 'Opened a page',
   signup: 'Sent a sign-up form that went through, or continued with Google and the like',
@@ -24,8 +30,13 @@ const COUNTED: Record<string, string> = {
 
 const H = 200;
 const COL = 100;
+/** How much of a step is flat before the shape bends down to the next one. */
 const FLAT = 0.52;
 
+/**
+ * The line along the top of the shape, from the first step to the last. Never thinner than a hair, so a step
+ * still shows.
+ */
 export function flowLine(pcts: number[], height = H): string {
   const y = (pct: number) => Math.round((height - Math.max(1.5, Math.min(100, pct)) * (height / 100)) * 10) / 10;
   let d = `M0 ${y(pcts[0] ?? 0)}`;
@@ -39,6 +50,10 @@ export function flowLine(pcts: number[], height = H): string {
   return d;
 }
 
+/**
+ * On a phone the steps stand under each other, each as wide as what is left of everybody, with what was lost
+ * between them.
+ */
 function FunnelDown({ steps, onDrop, worst }: { steps: FlowStep[]; onDrop: (i: number) => void; worst: number }) {
   return (
     <ol>
@@ -116,17 +131,17 @@ export function FunnelFlow({ steps, onDrop }: { steps: FlowStep[]; onDrop: (i: n
           <svg
             viewBox={`0 0 ${width} ${H}`}
             preserveAspectRatio="none"
-            className="omh-draw block h-[200px] w-full"
+            className="rt-draw block h-[200px] w-full"
             role="img"
             aria-label={steps.map((s) => `${s.label}: ${s.count}`).join(', ')}
           >
             <defs>
-              <linearGradient id="omh-flow" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id="rt-flow" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0" stopColor="var(--d1)" stopOpacity="0.26" />
                 <stop offset="1" stopColor="var(--d1)" stopOpacity="0.06" />
               </linearGradient>
             </defs>
-            <path d={`${line} V${H} H0 Z`} fill="url(#omh-flow)" />
+            <path d={`${line} V${H} H0 Z`} fill="url(#rt-flow)" />
             <path
               d={line}
               fill="none"

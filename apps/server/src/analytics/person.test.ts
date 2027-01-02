@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { Glob } from 'bun';
 import { join } from 'node:path';
 
+// "By user, else by browser" splits everybody who signs up into two people: the one who looked, and the one
+// who paid.
 test('one person has one rule (person.ts)', async () => {
   const src = join(import.meta.dir, '..');
   const found: string[] = [];

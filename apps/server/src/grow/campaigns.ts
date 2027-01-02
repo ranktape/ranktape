@@ -9,6 +9,22 @@ import { localDateKey, localMidnight, resolvePeriod } from '../api/period';
 import { randomId } from '../lib/crypto';
 import { HttpError } from '../lib/http';
 
+/**
+ * Campaigns: a goal, a few blocks and one combined result.
+ *
+ * A block is one door people come in by, the same doors Home can filter on: a channel ("AI Search"), a source
+ * ("Reddit"), the page they landed on ("/vs/notion") or a tagged link (utm_campaign "launch"). A campaign
+ * adds up the people, sales and money that came in by its blocks over its dates, in the site's time zone.
+ *
+ * Each person counts once, for the first block in the list that they came in by; each sale and refund counts
+ * once, for the first block its visit fits. So a campaign's result is exactly the sum of its blocks' results,
+ * and the first block alone is exactly Home with that filter over the same dates (screens-check compares the
+ * two).
+ *
+ * Beside it, the same blocks over the same length of time just before the campaign started: what these doors
+ * brought anyway, so a campaign is never praised for traffic that was already there.
+ */
+
 export const BRICK_KINDS = ['channel', 'source', 'entry_path', 'utm_campaign'] as const;
 type BrickKind = (typeof BRICK_KINDS)[number];
 export interface Brick {
@@ -24,6 +40,7 @@ export const MAX_DAYS = 180;
 const MAX_GOAL = 140;
 const MAX_VALUE = 300;
 const MAX_TARGET = 10_000_000;
+/** A row that fits no block. */
 const NONE = 255;
 const DAY = 86_400_000;
 
@@ -32,6 +49,7 @@ export interface Campaign {
   goal: string;
   measure: Measure;
   target: number;
+  /** first and last day, YYYY-MM-DD in the site's time zone */
   starts: string;
   ends: string;
   bricks: Brick[];
@@ -51,19 +69,27 @@ export interface BrickResult extends Counts {
 }
 
 export interface CampaignResult extends Omit<Campaign, 'bricks'> {
+  /** waiting: its first day hasn't come; running: today is one of its days; over: its last day has passed */
   state: 'waiting' | 'running' | 'over';
+  /** which day of the campaign today is (capped at `days`), and how many days it has */
   day: number;
   days: number;
   currency: string;
   total: Counts;
+  /** the same blocks over the same length of time just before the first day */
   before: Counts;
   bricks: BrickResult[];
+  /**
+   * at this rate, the measure on the last day (a straight line, said so); null when waiting, over or under 2
+   * days in
+   */
   pace: number | null;
   measured: { from: string; to: string; beforeFrom: string } | null;
 }
 
 const ZERO: Counts = { people: 0, sales: 0, money: 0 };
 
+/** What a block is called on the screen. Pure. */
 export function brickLabel(b: Brick): string {
   if (b.kind === 'channel') return CHANNEL_LABELS[b.value as Channel] ?? b.value;
   if (b.kind === 'source') return `From ${b.value}`;
@@ -72,6 +98,7 @@ export function brickLabel(b: Brick): string {
 }
 
 const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+/** Days since 1970 for a YYYY-MM-DD, or null when it isn't a real day. Pure. */
 export function dayNumber(s: string): number | null {
   const m = DAY_RE.exec(s);
   if (!m) return null;
@@ -82,6 +109,7 @@ export function dayNumber(s: string): number | null {
   return t / DAY;
 }
 
+/** A campaign as sent by the screen or an AI, checked and tidied, or a 400 saying what to fix. Pure. */
 export function checkCampaign(x: unknown): Omit<Campaign, 'id' | 'createdAt'> {
   const bad = (why: string): never => {
     throw new HttpError(400, why);
@@ -123,6 +151,10 @@ export function checkCampaign(x: unknown): Omit<Campaign, 'id' | 'createdAt'> {
   return { goal, measure, target, starts, ends, bricks };
 }
 
+/**
+ * Which block a row fits: 0 for the first, NONE for none. The columns come from a fixed list and every value
+ * is a query parameter. Pure.
+ */
 export function brickSql(bricks: Brick[]): { expr: string; params: Record<string, string> } {
   if (!bricks.length) return { expr: String(NONE), params: {} };
   const params: Record<string, string> = {};
@@ -134,6 +166,7 @@ export function brickSql(bricks: Brick[]): { expr: string; params: Record<string
   return { expr: `multiIf(${parts.join(', ')}, ${NONE})`, params };
 }
 
+/** The campaign's dates against now: its state, today's day number and its length. Pure. */
 export function campaignDays(
   c: Pick<Campaign, 'starts' | 'ends'>,
   tz: string,
@@ -160,6 +193,10 @@ interface MoneyRow {
   money: number;
 }
 
+/**
+ * The result from the database's rows: each block's counts in the campaign (w = 1) and before it (w = 0), and
+ * the totals as their sum. Pure.
+ */
 export function assemble(
   c: Campaign,
   people: PeopleRow[],
@@ -179,11 +216,13 @@ export function assemble(
   return { total: sum(bricks), before: sum(bricks.map((b) => b.before)), bricks };
 }
 
+/** At this rate, where the measure ends up on the last day: a straight line from what came so far. Pure. */
 export function paceOf(so: number, elapsedMs: number, wholeMs: number): number | null {
   if (elapsedMs < 2 * DAY || wholeMs <= elapsedMs) return null;
   return Math.round((so / elapsedMs) * wholeMs);
 }
 
+/** One campaign's result, from the database. */
 export async function campaignResult(site: Site, c: Campaign, now = Date.now()): Promise<CampaignResult> {
   const tz = site.timezone || 'UTC';
   const { state, day, days } = campaignDays(c, tz, now);
@@ -218,6 +257,7 @@ export async function campaignResult(site: Site, c: Campaign, now = Date.now()):
     ),
   ]);
   const r = assemble(c, people, money);
+  // The whole campaign, first midnight to the midnight after its last day, in the site's time zone.
   const whole = localMidnight(...dayAfter(c.ends), tz).getTime() - p.from.getTime();
   const pace =
     state === 'running'
@@ -235,6 +275,8 @@ function dayAfter(s: string): [number, number, number] {
   const m = DAY_RE.exec(s)!;
   return [Number(m[1]), Number(m[2]), Number(m[3]) + 1];
 }
+
+// kept in the app database
 
 interface Row {
   id: string;
@@ -324,11 +366,15 @@ export async function deleteCampaign(siteId: string, id: string): Promise<boolea
   return r.changes > 0;
 }
 
+// blocks to pick from
+
 interface BrickChoice extends Brick {
   label: string;
+  /** people who came in by it in the last 30 days */
   people: number;
 }
 
+/** The doors people used in the last 30 days, most people first: the blocks worth building a campaign from. */
 export async function brickChoices(site: Site, now = Date.now()): Promise<BrickChoice[]> {
   const p = resolvePeriod('30d', site.timezone || 'UTC', new Date(now));
   const { where, params } = await scope(site, p.from, p.to);
@@ -343,6 +389,7 @@ export async function brickChoices(site: Site, now = Date.now()): Promise<BrickC
       ),
     );
   const lists = await Promise.all([top('channel', 6), top('source', 8), top('entry_path', 8), top('utm_campaign', 6)]);
+  // A source named like a channel ("Direct") is the same door as that channel: offer it once.
   const channelNames = new Set(Object.values(CHANNEL_LABELS));
   return lists.flat().filter((b) => !(b.kind === 'source' && channelNames.has(b.value)));
 }

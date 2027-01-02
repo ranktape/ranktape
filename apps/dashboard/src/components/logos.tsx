@@ -40,6 +40,11 @@ import { later } from '../motion';
 import { useTheme } from '../theme';
 import { RARE_NAMES, RARE_ORG_NAMES } from './logoNames';
 
+/**
+ * Real logos instead of words: platforms, search engines, AI assistants, browsers, operating systems and
+ * flags.
+ */
+
 type Glyph = { hex: string; path: string };
 export type Brand = { glyph: Glyph } | { img: string };
 
@@ -47,6 +52,7 @@ const g = (glyph: Glyph): Brand => ({ glyph });
 const img = (src: string): Brand => ({ img: src });
 
 const BRANDS: Record<string, Brand> = {
+  // social and communities
   'X (Twitter)': g(siX),
   Reddit: g(siReddit),
   LinkedIn: img(linkedinPng),
@@ -63,26 +69,33 @@ const BRANDS: Record<string, Brand> = {
   Telegram: g(siTelegram),
   WhatsApp: g(siWhatsapp),
   GitHub: g(siGithub),
+  // ads (also named by the click id on the link)
   'Google Ads': g(siGoogleads),
   'Google Analytics': g(siGoogleanalytics),
   'Search Console': g(siGooglesearchconsole),
   'Meta Ads': g(siMeta),
+  // search
   Google: g(siGoogle),
   'Google app': g(siGoogle),
   Bing: img(bingPng),
   DuckDuckGo: g(siDuckduckgo),
+  // AI assistants
   ChatGPT: img(chatgptPng),
   Perplexity: g(siPerplexity),
   Claude: g(siClaude),
   Gemini: g(siGooglegemini),
   'Google AI': g(siGoogle),
   Copilot: img(copilotPng),
+  // email
   Gmail: g(siGmail),
+  // tools people link from
   Stripe: g(siStripe),
+  // browsers
   Chrome: g(siGooglechrome),
   Safari: g(siSafari),
   Firefox: g(siFirefoxbrowser),
   Edge: img(edgePng),
+  // operating systems
   macOS: g(siApple),
   iOS: g(siApple),
   iPadOS: g(siApple),
@@ -90,10 +103,12 @@ const BRANDS: Record<string, Brand> = {
   Windows: img(windowsPng),
   Linux: g(siLinux),
   ChromeOS: g(siGooglechrome),
+  // in-app browsers (as the visitor's browser)
   X: g(siX),
   'Google App': g(siGoogle),
 };
 
+/** Sources we can name but have no drawn logo for: show the website's own icon instead. */
 const NAME_DOMAINS: Record<string, string> = {
   'Microsoft Teams': 'teams.microsoft.com',
   Outlook: 'outlook.com',
@@ -109,6 +124,7 @@ const NAME_DOMAINS: Record<string, string> = {
   Seznam: 'seznam.cz',
   Sogou: 'sogou.com',
   Phind: 'phind.com',
+  // AI apps with no drawn logo: their own site's icon.
   'Z.ai': 'z.ai',
   ChatGLM: 'chatglm.cn',
   Pi: 'pi.ai',
@@ -136,6 +152,7 @@ export function knownDomainFor(name: string): string | null {
   return NAME_DOMAINS[name] ?? null;
 }
 
+/** Referrer hosts that belong to a known brand (so "t.co" shows the X logo). */
 const HOST_BRANDS: Array<[RegExp, string]> = [
   [/(^|\.)(t\.co|x\.com|twitter\.com)$/, 'X (Twitter)'],
   [/(^|\.)reddit\.com$/, 'Reddit'],
@@ -192,6 +209,7 @@ export function hasBrand(name: string): boolean {
   return name in BRANDS || RARE_NAMES.has(name);
 }
 
+// The logos few screens show come as one file, the first time one is needed or once the first screen is done.
 let rare: typeof import('./logosRare') | null = null;
 let coming: Promise<void> | null = null;
 const waiting = new Set<() => void>();
@@ -200,6 +218,7 @@ const bringRare = () =>
     rare = m;
     for (const show of waiting) show();
   })).catch((e) => {
+    // Asked for again the next time one is needed.
     coming = null;
     throw e;
   });
@@ -209,6 +228,7 @@ const whenRare = (show: () => void) => {
   return () => void waiting.delete(show);
 };
 
+/** The rare logos, asked for only by somebody who needs one. */
 function useRare(needed: boolean): typeof rare {
   const here = useSyncExternalStore(whenRare, () => rare);
   useEffect(() => {
@@ -219,6 +239,7 @@ function useRare(needed: boolean): typeof rare {
 
 export const looksLikeDomain = (s: string) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(s.replace(/^www\./, ''));
 
+/** Brand colors that would vanish on the current background fall back to the text color. */
 function useInk(hex: string): string {
   const theme = useTheme();
   const n = parseInt(hex, 16);
@@ -254,6 +275,7 @@ function Letter({ text, size }: { text: string; size: number }) {
   );
 }
 
+/** Any website's own icon, with a letter tile when it has none. */
 export function SiteIcon({ domain, size = 16 }: { domain: string; size?: number }) {
   const [failed, setFailed] = useState(false);
   const d = domain.replace(/^www\./, '').toLowerCase();
@@ -273,6 +295,7 @@ export function SiteIcon({ domain, size = 16 }: { domain: string; size?: number 
   );
 }
 
+/** A brand by its name (as RankTape names sources), or null if we don't know it. */
 export function BrandIcon({ name, size = 16 }: { name: string; size?: number }) {
   const isRare = RARE_NAMES.has(name);
   const more = useRare(isRare);
@@ -295,9 +318,12 @@ function Drawn({ brand, size }: { brand: Brand; size: number }) {
   );
 }
 
+/** Holds a logo's place for the moment it takes to arrive, so nothing moves when it does. */
 const OnItsWay = ({ size }: { size: number }) => (
   <span aria-hidden className="inline-block shrink-0" style={{ width: size, height: size }} />
 );
+
+// channels (no single brand): small filled glyphs, drawn for this product
 
 const CHANNEL_GLYPHS: Record<string, ReactNode> = {
   direct: <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.2L5 21V4a1 1 0 0 1 1-1Z" />,
@@ -349,6 +375,8 @@ export function ChannelIcon({ channel, size = 16 }: { channel: string; size?: nu
   );
 }
 
+// devices
+
 const DEVICE_GLYPHS: Record<string, ReactNode> = {
   desktop: (
     <path d="M3 4h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-7v2h3v2H7v-2h3v-2H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v8h16V6H4Z" />
@@ -373,6 +401,9 @@ export function DeviceIcon({ kind, size = 16 }: { kind: string; size?: number })
   );
 }
 
+// flags
+
+// Each is a file of its own: a screen fetches the ten it shows, not all 260 before its first number.
 const FLAGS = import.meta.glob('../../node_modules/flag-icons/flags/4x3/*.svg', {
   query: '?url&no-inline',
   import: 'default',
@@ -382,6 +413,7 @@ const FLAG_BY_CODE = new Map(
   Object.entries(FLAGS).map(([path, url]) => [path.slice(path.lastIndexOf('/') + 1, -4), url]),
 );
 
+/** A real flag (SVG), so it shows on Windows too (Windows has no flag emoji). */
 export function Flag({ code, size = 16, round = false }: { code: string; size?: number; round?: boolean }) {
   const url = FLAG_BY_CODE.get(code.toLowerCase());
   const h = round ? size : Math.round(size * 0.75);
@@ -402,6 +434,12 @@ export function Flag({ code, size = 16, round = false }: { code: string; size?: 
   );
 }
 
+// one entry point for breakdown rows
+
+/**
+ * The right picture for a row in a breakdown: a brand, a website icon, a flag, a device or a channel glyph.
+ * Returns null when a picture would add nothing (pages, campaigns).
+ */
 export function DimIcon({ dim, value, size = 16 }: { dim: string; value: string; size?: number }) {
   if (dim === 'country') return value ? <Flag code={value} size={size} /> : null;
   if (dim === 'channel')
@@ -459,6 +497,7 @@ export function DimIcon({ dim, value, size = 16 }: { dim: string; value: string;
   return null;
 }
 
+/** A logo sitting on a small raised tile, for places where the logo is the hero (live feed, sources). */
 export function LogoTile({
   children,
   size = 32,
@@ -475,6 +514,7 @@ export function LogoTile({
   );
 }
 
+/** A person: where they came from (logo on a key) and where they are (flag). Used instead of avatars. */
 export function VisitorBadge({
   source,
   country,
@@ -500,6 +540,8 @@ export function VisitorBadge({
   );
 }
 
+// companies behind bots and crawlers
+
 const ORG_BRANDS: Record<string, Brand> = {
   OpenAI: img(chatgptPng),
   Google: g(siGoogle),
@@ -524,6 +566,7 @@ const ORG_DOMAINS: Record<string, string> = {
   Timpi: 'timpi.io',
 };
 
+/** The logo of the company that runs a bot (OpenAI, Anthropic, Google…). */
 export function OrgIcon({ org, size = 16 }: { org: string; size?: number }) {
   const isRare = RARE_ORG_NAMES.has(org);
   const more = useRare(isRare);
@@ -539,6 +582,7 @@ const BRAND_NAMES = [...Object.keys(BRANDS), ...RARE_NAMES]
   .filter((n) => !/App$/.test(n))
   .sort((a, b) => b.length - a.length);
 
+/** The first known brand mentioned in a piece of text ("Link created: Reddit · r/SaaS" → "Reddit"). */
 export function findBrand(text: string): string | null {
   const t = text.toLowerCase();
   for (const n of BRAND_NAMES) {
@@ -550,6 +594,7 @@ export function findBrand(text: string): string | null {
   return null;
 }
 
+/** An AI app's logo, or its company's when the app has none of its own. */
 export function AppLogo({ app, org, size = 18 }: { app: string; org: string; size?: number }) {
   return hasBrand(app) ? <BrandIcon name={app} size={size} /> : <OrgIcon org={org} size={size} />;
 }

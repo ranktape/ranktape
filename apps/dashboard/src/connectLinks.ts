@@ -1,6 +1,7 @@
 import { aiOfApp, CLAUDE_PAGE, OUR_MCP, type AiApp } from '@ranktape/shared/src/ai-apps';
 export type { AiApp };
 
+/** [id, the name people know it by, its logo] */
 type App = [AiApp, string, string | null];
 export const AI_APPS: App[] = [
   ['claude', 'Claude', 'Claude'],
@@ -13,6 +14,7 @@ export const AI_APPS: App[] = [
   ['lovable', 'Lovable', 'Lovable'],
   ['other', 'Other', null],
 ];
+/** Under "Other": the rest whose own way in we have read on their makers' pages. */
 export const MORE_APPS: App[] = [
   ['replit', 'Replit', 'Replit'],
   ['perplexity', 'Perplexity', 'Perplexity'],
@@ -26,6 +28,7 @@ export const MORE_APPS: App[] = [
   ['kiro', 'Kiro', null],
   ['cline', 'Cline', 'Cline'],
 ];
+/** Every one that is an app of its own, for finding which is connected. */
 export const ALL_APPS: App[] = [...AI_APPS.slice(0, -1), ...MORE_APPS, AI_APPS.at(-1)!];
 
 const NAME = 'ranktape';
@@ -38,6 +41,7 @@ export const cursorLink = (url: string): string =>
 export const vscodeLink = (url: string): string =>
   `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: NAME, type: 'http', url }))}`;
 
+/** Claude shows the name to the person, so it is our name as people write it. */
 const claudeLink = (url: string): string =>
   `https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=RankTape&connectorUrl=${encodeURIComponent(url)}`;
 
@@ -54,6 +58,7 @@ const opencodeLine = (url: string): string => `opencode mcp add ${NAME} --global
 const replitLink = (url: string): string =>
   `https://replit.com/integrations?mcp=${encodeURIComponent(base64(JSON.stringify({ displayName: 'RankTape', baseUrl: url })))}`;
 
+/** By hand: the file to put it in, and what to put. */
 export function byHand(app: 'cursor' | 'vscode' | 'windsurf' | 'kiro', url: string): { file: string; text: string } {
   const json = (o: unknown) => JSON.stringify(o, null, 2);
   switch (app) {
@@ -69,13 +74,19 @@ export function byHand(app: 'cursor' | 'vscode' | 'windsurf' | 'kiro', url: stri
 }
 
 export interface Way {
+  /** what the one button says */
   button: string;
+  /** a link the button follows (an app's own install link) */
   href?: string;
+  /** a page the button opens in a new tab, after copying `copy` */
   page?: string;
+  /** what the press puts on the clipboard; beside an `href`, the address to type by hand if the link fails */
   copy?: string;
+  /** the one line under the button: what happens next, in the app's own words for its buttons */
   then: string;
 }
 
+/** The one press for each app, and what the person does after it. */
 export function wayIn(app: AiApp, url: string): Way {
   switch (app) {
     case 'claude':
@@ -251,6 +262,10 @@ export function startWay(app: AiApp, ask: string): Way {
   }
 }
 
+/**
+ * Which app a connected AI is, from the name it gave when it signed in. A key from a computer is some AI in a
+ * terminal.
+ */
 export function appOf(agent: { name: string; via: 'mcp' | 'cli' } | null): AiApp | null {
   if (!agent) return null;
   const app = aiOfApp(agent.name);

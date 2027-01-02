@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { flowFrom } from './flow';
 
+// The database sends rows in no set order. The same rows must always make the same picture (the screenshot
+// check saw the Sources flow change between two loads of the same data).
 test('the same rows in any order give the same flow, equal numbers ordered by name', () => {
   const rows = [
     { source: 'Reddit', page: '/a', outcome: 'Left' as const, visits: 14, revenue: 0 },

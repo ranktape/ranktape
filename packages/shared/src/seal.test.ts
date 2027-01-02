@@ -39,6 +39,7 @@ describe('the lock on a recording', () => {
     const changed = box.slice();
     changed[changed.length - 1]! ^= 1;
     await expect(openBox(owner.pair, changed, label)).rejects.toThrow();
+    // Two boxes of the same words look nothing alike: each has its own one-time key.
     const again = await lockBox(owner.publicKey, plain, label);
     expect(again).not.toEqual(box);
   });

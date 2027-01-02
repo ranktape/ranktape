@@ -123,6 +123,7 @@ test('the ladder: who stands above the owner’s own height, and nothing when no
   expect(l.steps.map((x) => x.is)).toEqual(['over', 'you', 'under', 'under']);
   expect(ladderSays(l)).toBe('You match 2 of 3 for strength');
   expect(ladderSays(ladder({ ...g, you: 5, results: g.results.slice(0, 2) })!)).toBe('Everybody else here is stronger');
+  // A website the map hasn't met yet is new, not strong: it stands at the bottom.
   expect(ladder({ ...g, you: null })!.you).toBe(0);
   expect(ladder({ at: 1, place: 2, results: g.results })).toBeNull();
   expect(ladder({ ...g, results: g.results.map((r) => ({ ...r, strength: null })) })).toBeNull();

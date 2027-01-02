@@ -33,10 +33,12 @@ test('the board reaches past you, so what comes next is in sight, and no further
 test('what was there from the start stands before the months; the line stands where the months say', () => {
   const ages = [0, 0, 0, 0, 0, 0, 5, 5, 12, 30, 40];
   const at = seats(ages, 24).map((s) => px(s, 600));
+  // Six from the start still fit in their own room, and nobody hides another completely.
   for (let i = 1; i < 6; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThan(10);
   expect(at[5]!).toBeLessThan(104 - 26);
   expect(at[7]! - at[6]!).toBeCloseTo(15, 0);
   expect(at[8]!).toBeCloseTo(px(place(12, 24), 600), 0);
+  // Later than the board: at its end, the last of them on the end itself and none past it.
   expect(at[10]!).toBeCloseTo(600, 0);
   expect(at[9]!).toBeCloseTo(585, 0);
   expect(px(place(0, 24), 600)).toBe(104);
@@ -70,6 +72,7 @@ test('what is said about them is true: at your age, younger than you, or within 
   expect(leadOf(m(2, 0, who('a.com', 3), who('b.com', 5)), 12, told)).toBe('At your age, 2 of 3 had');
   expect(leadOf(m(3, 0, who('a.com', 3), who('b.com', 5), who('c.com', 7)), 12, told)).toBe('At your age, all 3 had');
   expect(leadOf(m(2, 0, who('a.com', 3), who('b.com', 5)), 12, told.slice(0, 2))).toBe('At your age, both had');
+  // b.com was never 12 months old: it has it, and nobody else does yet.
   expect(leadOf(m(1, 1, who('b.com', 5), who('a.com', 20)), 12, told)).toBe('Younger than you, 1 of 3 already has');
   expect(leadOf(m(1, 0, who('b.com', 5)), 12, [told[1]!])).toBe('Younger than you, Bb already has');
   expect(leadOf(m(0, 2, who('a.com', 15), who('c.com', 20)), 12, told)).toBe(

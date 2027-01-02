@@ -15,8 +15,13 @@ import {
 } from './devices';
 import { pushPublicKey } from './webpush';
 
+/**
+ * Notifications on a person's own devices. Only a signed-in person can switch them on, for the browser they
+ * are using: never a key, never an AI. What is sent is decided by the alerts of each website.
+ */
 export const pushRoutes = new Hono<AppEnv>();
 
+/** The sign-in this request came with: a device is tied to it. */
 function signIn(c: Ctx): { userId: string; session: string } {
   const user = personOnly(c, 'switch notifications on');
   const p = c.get('principal');
@@ -47,6 +52,7 @@ pushRoutes.delete('/devices', async (c) => {
   return c.json({ ok: true, devices: await listDevices(userId) });
 });
 
+/** "Send a test": one notification to the browser asking, so the person sees what an alert will look like. */
 pushRoutes.post('/test', async (c) => {
   const { userId } = signIn(c);
   if (!limits.heavy.take(`push-test:${userId}`)) throw new HttpError(429, 'One moment. Try again in a few seconds.');

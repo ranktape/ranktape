@@ -11,6 +11,7 @@ import {
 import { changeResults, type ChangeResult } from './results';
 import { blindSentence, pagesSeen, readsSince, type Mark, type PageSeen, type Pair } from './seen';
 
+/** Pages watched per release: the first ones it named. */
 const MAX_PAGES = 5;
 
 export interface ReleasePrediction extends Graded {
@@ -24,7 +25,9 @@ export interface ReleasePrediction extends Graded {
   author: Prediction['author'];
   at: number;
   hash: string;
+  /** it still hashes to what was locked */
   intact: boolean;
+  /** the prediction in words */
   words: string;
 }
 
@@ -34,10 +37,12 @@ export interface Release {
   what: string[];
   ids: string[];
   pages: PageSeen[];
+  /** the engines RankTape can't see reading this site, once for the release ('' if none) */
   blind: string;
   predictions: ReleasePrediction[];
 }
 
+/** The pages a release changed, each with when its newest version that day went live. */
 function pairsOf(
   c: ChangeResult,
   deploys: Map<string, { at: number; page: string; pages?: string[] }>,
@@ -60,6 +65,10 @@ function pairsOf(
   return [...since].slice(0, MAX_PAGES).map(([page, at]) => ({ page, since: at }));
 }
 
+/**
+ * What the Seen-It Clock says for a prediction about AI answers or Google: when the engine first read its
+ * page after the release ({ at: null }: not yet), or null when RankTape can't see those engines on this site.
+ */
 export function readFor(measure: Prediction['measure'], marks: Mark[] | undefined): { at: number | null } | null {
   if (!marks || (measure !== 'ai' && measure !== 'google')) return null;
   const mine = marks.filter((m) => (measure === 'google' ? m.engine === 'google' : m.engine !== 'google'));

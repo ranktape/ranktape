@@ -10,8 +10,22 @@ import {
   type ReactNode,
 } from 'react';
 
+/**
+ * A column that fills from the top. Cards that each wait for their own answer (and may show nothing at all)
+ * would pop in whenever theirs arrives and push everything under them down: the page jumps while you read it.
+ * Here every card loads at once, as before, but a card is shown only when every card above it has its answer.
+ * One that is slow holds the ones under it for at most `waitMs`. Then they show without it, and when its
+ * answer comes it goes under them: whatever is on screen stays where it is.
+ *
+ * A card says whether it has its answer with `useInOrderReady(…)`; outside a column that does nothing. One
+ * that never says has nothing to wait for.
+ */
 const Slot = createContext<((ready: boolean) => void) | null>(null);
 
+/**
+ * The place of each card in the column: 1 is the top, 0 is not shown yet. A place once given is kept.
+ * `answered`: false while a card waits for its answer, undefined for one that never waits.
+ */
 export function places(answered: ReadonlyArray<boolean | undefined>, late: boolean, had: readonly number[]): number[] {
   let last = Math.max(0, ...had);
   let above = true;
@@ -47,6 +61,7 @@ export function InOrder({
       return next.length === had.length && next.every((p, i) => p === had[i]) ? had : next;
     });
   }, [count]);
+  // The cards have said whether they wait by now: what is inside speaks before what is around it.
   useLayoutEffect(settle, [settle]);
   useLayoutEffect(() => {
     const t = setTimeout(() => {
@@ -82,6 +97,7 @@ export function InOrder({
   );
 }
 
+/** Inside an InOrder column: this card has its answer (whether or not it shows anything). */
 export function useInOrderReady(ready: boolean): void {
   const say = useContext(Slot);
   useLayoutEffect(() => {

@@ -17,6 +17,7 @@ async function site(tag: string) {
 
 type Page = { status?: number; html?: string; to?: string; headers?: Record<string, string> };
 
+/** A pretend website. `to` is where the address sends people; a page that isn't listed answers "not found". */
 function web(pages: Record<string, Page>, seen: string[] = []): Fetcher {
   return async (url) => {
     const first = new URL(url);
@@ -122,6 +123,7 @@ describe('what one page is now', () => {
     expect((await at(pages, '/preview'))?.state).toBe('ok');
     expect(await at(pages, '/copy')).toEqual({ state: 'copy', detail: 'canonical' });
     expect((await at(pages, '/own'))?.state).toBe('ok');
+    // the home page naming itself is right
     expect(
       (
         await checkPage(base, '/', {
@@ -137,6 +139,7 @@ describe('what one page is now', () => {
       state: 'blocked',
       detail: 'robots.txt',
     });
+    // told to stay out ourselves: we don't open it, and we don't guess
     expect(await checkPage(base, '/own', { fetcher: web(pages, seen), robots })).toBeNull();
     expect(seen).toEqual([]);
   });
@@ -172,6 +175,7 @@ describe('watching the pages people visit', () => {
     expect(await watchPages(s, { fetcher: web(all), pages: list, now: 1000 })).toBe(0);
     expect(await searchRisks(s)).toMatchObject({ checked_at: 1000, watched: 5, total: 0, groups: [] });
 
+    // a new version: two tools now go to the home page, a post is gone, one page picked up "noindex"
     const after = {
       '/': fine,
       '/tools/merge': { to: '/' },
@@ -192,11 +196,14 @@ describe('watching the pages people visit', () => {
     ]);
     for (const g of risks.groups) expect(g.why.length > 20 && g.fix.length > 20).toBe(true);
 
+    // looking again reports nothing new, and keeps the day it went wrong
     expect(await watchPages(s, { fetcher: web(after), pages: list, now: 3000 })).toBe(0);
     expect((await searchRisks(s)).groups[0]!.pages[0]!.since).toBe(2000);
 
+    // the owner's AI is told the same thing, in the same words
     expect((await firstLook(s)).risks?.groups[0]!.title).toBe('2 pages now send people to your home page');
 
+    // one is put back: it leaves the list by itself
     expect(await watchPages(s, { fetcher: web({ ...after, '/tools/merge': fine }), pages: list, now: 4000 })).toBe(0);
     const later = await searchRisks(s);
     expect(later.total).toBe(3);
@@ -209,6 +216,7 @@ describe('watching the pages people visit', () => {
     const up = { '/': fine, '/pricing': fine, '/about': fine, '/blog/first': fine };
     expect(await watchPages(s, { fetcher: web(up), pages: [], listed, now: 1000 })).toBe(0);
     expect((await searchRisks(s)).watched).toBe(4);
+    // a redesign drops two of them
     expect(
       await watchPages(s, {
         fetcher: web({ '/': fine, '/pricing': { to: '/' }, '/blog/first': fine }),
@@ -218,6 +226,7 @@ describe('watching the pages people visit', () => {
       }),
     ).toBe(2);
     const risks = await searchRisks(s);
+    // nobody has visited them, so the words don't say anybody did
     expect(risks.groups.map((g) => g.title).sort()).toEqual([
       '1 page is gone',
       '1 page now sends people to your home page',
@@ -235,6 +244,7 @@ describe('watching the pages people visit', () => {
     await watchPages(s, { fetcher: web({ '/': fine, '/old': fine }), pages: visits([['/old', 50]]), now: 1000 });
     await watchPages(s, { fetcher: web({ '/': fine }), pages: visits([['/old', 50]]), now: 2000 });
     expect((await searchRisks(s)).total).toBe(1);
+    // nobody visits it any more, so the visits no longer name it
     const seen: string[] = [];
     await watchPages(s, { fetcher: web({ '/': fine }, seen), pages: [], now: 3000 });
     expect(seen).toContain('/old');
@@ -254,6 +264,9 @@ describe('watching the pages people visit', () => {
       '/typo': { status: 404 },
       '/quiet': { html: '<meta name="robots" content="noindex">' },
     };
+    // /feed and /secret were only ever opened by people already on the site; /guide and /deal were found on
+    // Google; /typo was reached once from a mistyped link; /quiet has always been hidden, so that is on
+    // purpose
     const fresh = await watchPages(s, {
       fetcher: web(pages),
       pages: visits([
@@ -286,8 +299,10 @@ describe('watching the pages people visit', () => {
     expect((await searchRisks(s)).groups[0]!.pages.map((p) => p.path)).toEqual(['/b']);
     expect(await dismissRisks(s, undefined, 2600)).toBe(1);
     expect((await searchRisks(s)).total).toBe(0);
+    // still gone a week later: still quiet
     expect(await watchPages(s, { fetcher: web({ '/': fine }), pages: list, now: 3000 })).toBe(0);
     expect((await searchRisks(s)).total).toBe(0);
+    // it comes back, then breaks again: that is news
     await watchPages(s, { fetcher: web(up), pages: list, now: 4000 });
     expect(await watchPages(s, { fetcher: web({ '/': fine, '/b': fine }), pages: list, now: 5000 })).toBe(1);
     expect((await searchRisks(s)).groups[0]!.pages).toEqual([{ path: '/a', visits: 10, since: 5000 }]);
@@ -316,8 +331,10 @@ describe('watching the pages people visit', () => {
     expect(risks.groups[0]!.fix).toContain('Disallow: /');
     expect(seen).toEqual(['/robots.txt']);
 
+    // robots.txt can't be read this time (the server is struggling): nothing is taken back on a guess
     await watchPages(s, { fetcher: web({ ...up, '/robots.txt': { status: 503 } }), pages: list, now: 3000 });
     expect((await searchRisks(s)).total).toBe(2);
+    // the line is removed
     await watchPages(s, { fetcher: web(up), pages: list, now: 4000 });
     expect((await searchRisks(s)).total).toBe(0);
   });
@@ -347,6 +364,7 @@ describe('watching the pages people visit', () => {
     expect(autoGap(id, t0 + 2 * HOUR)).toBe(HOUR);
     noteAutoLook(id, t0 + 2 * HOUR);
     expect(autoGap(id, t0 + 3 * HOUR)).toBe(6 * HOUR);
+    // a day later the count starts again
     expect(autoGap(id, t0 + 27 * HOUR)).toBe(HOUR);
   });
 

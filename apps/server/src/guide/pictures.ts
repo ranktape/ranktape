@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 const DIR = join(import.meta.dir, '../../assets/guides');
 
+/** Left, top, width and height of the button, in thousandths of the picture. */
 export type Spot = [number, number, number, number];
 interface Shot {
   pic: string;
@@ -19,6 +20,10 @@ const known = new Set(
     .flatMap((s) => (s ? [s.pic] : [])),
 );
 const kept = new Map<string, Uint8Array<ArrayBuffer>>();
+/**
+ * One picture, by its name. Only names the index gives: nothing else in the folder, or outside it, can be
+ * asked for.
+ */
 export function picture(name: string): Uint8Array<ArrayBuffer> | null {
   if (!known.has(name)) return null;
   let file = kept.get(name);
@@ -26,6 +31,8 @@ export function picture(name: string): Uint8Array<ArrayBuffer> | null {
     try {
       file = new Uint8Array(readFileSync(join(DIR, name)));
     } catch (e) {
+      // A picture that isn't there must not take the steps away with it: they are the answer, the picture
+      // only helps.
       console.error('[guide] a picture could not be read:', name, (e as Error).message);
       return null;
     }

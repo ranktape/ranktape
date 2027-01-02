@@ -1,3 +1,7 @@
+/**
+ * Approximate country centers (lat, lon). Used to place a visitor on the globe when the CDN gives us only a
+ * country (no city coordinates). Accuracy of a few degrees is fine for a dot.
+ */
 export const COUNTRY_CENTERS: Record<string, [number, number]> = {
   AD: [42.5, 1.5],
   AE: [24, 54],
@@ -242,10 +246,12 @@ export const COUNTRY_CENTERS: Record<string, [number, number]> = {
   ZW: [-20, 30],
 };
 
+/** Round coordinates to ~11 km so a visitor can never be pinpointed. */
 export function coarse(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+/** Best position for a visitor: city coordinates if we have them, else the country center. */
 export function visitorPosition(country: string, lat?: number, lon?: number): [number, number] | null {
   if (
     typeof lat === 'number' &&

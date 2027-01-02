@@ -9,6 +9,7 @@ import { DEMO_EMAIL } from './routes';
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 let ipSeq = 10;
 
+/** A browser (cookie jar) or an API client talking to the app in memory. */
 class Client {
   cookie = '';
   ip = `198.51.100.${ipSeq++}`;
@@ -31,7 +32,7 @@ class Client {
       }),
     );
     const set = res.headers.get('set-cookie');
-    if (set?.startsWith('omh_s=')) this.cookie = /^omh_s=;|Max-Age=0/.test(set) ? '' : set.split(';')[0]!;
+    if (set?.startsWith('rt_s=')) this.cookie = /^rt_s=;|Max-Age=0/.test(set) ? '' : set.split(';')[0]!;
     return { status: res.status, json: (await res.json().catch(() => null)) as any };
   }
 }
@@ -43,6 +44,7 @@ async function signup(email: string): Promise<Client> {
   expect(r.status).toBeLessThan(300);
   return c;
 }
+/** The link in the last email sent to someone. */
 function lastLink(to: string): string {
   const mail = [...sentForTests].reverse().find((m) => (Array.isArray(m.to) ? m.to : [m.to]).includes(to));
   expect(mail?.action?.url).toBeTruthy();
@@ -56,6 +58,7 @@ let siteId: string;
 beforeAll(async () => {
   owner = await signup('owner@example.com');
   teamId = (await owner.req('GET', '/api/auth/me')).json.teams[0].id;
+  // Confirm the email (needed before inviting people).
   const verify = new URL(lastLink('owner@example.com'));
   await owner.req('GET', verify.pathname + verify.search);
   const site = await owner.req('POST', '/api/sites', { domain: 'acme-auth.com', teamId });
@@ -63,11 +66,12 @@ beforeAll(async () => {
 });
 
 describe('accounts', () => {
-  test('sign up makes a workspace on Hobby, with nothing running out, and a session', async () => {
+  test('sign up makes a workspace and a session', async () => {
     const me = await owner.req('GET', '/api/auth/me');
     expect(me.json.user.email).toBe('owner@example.com');
     expect(me.json.user.email_verified_at).toBeTruthy();
     expect(me.json.user.has_password).toBe(true);
+    // Never the stored password (or anything else from the raw row).
     expect(Object.keys(me.json.user).sort()).toEqual([
       'created_at',
       'email',
@@ -91,6 +95,7 @@ describe('accounts', () => {
     expect(await me()).toMatchObject({ pro: true, proOnPhone: true, toured: true, email: 'owner@example.com' });
     await owner.req('PATCH', '/api/auth/me', { pro: false });
     expect(await me()).toMatchObject({ pro: false, proOnPhone: true });
+    // A word instead of yes or no changes nothing, and a name alone leaves the choice as it is.
     await owner.req('PATCH', '/api/auth/me', { pro: 'maybe', proOnPhone: 1, toured: false });
     await owner.req('PATCH', '/api/auth/me', { name: 'Olive Owner' });
     expect(await me()).toMatchObject({ pro: false, proOnPhone: true, toured: true, name: 'Olive Owner' });
@@ -212,8 +217,10 @@ describe('API keys and share links', () => {
       'live',
       'revenue?period=7d',
     ]) {
+      // Refused either way: 403 "private to the team", or 401 "log in" for what only members can open.
       expect([401, 403]).toContain((await get(what)).status);
     }
+    // Money opens only when the owner shows it; single visits never do.
     await owner.req('PATCH', `/api/sites/${siteId}`, { settings: { share: { money: true } } });
     expect((await get('revenue?period=7d')).status).not.toBe(403);
     expect([401, 403]).toContain((await get('sessions?period=7d')).status);
@@ -235,6 +242,7 @@ describe('what the browser is told', () => {
     expect(policy.match(/sha256-/g)?.length).toBe(1);
     expect(policy).toContain("connect-src 'self'");
     expect(policy).toContain("object-src 'none'");
+    // The Earth picture to post is made in the page as a blob: without it the preview is an empty frame.
     expect(policy.split('; ').find((d) => d.startsWith('img-src'))).toContain('blob:');
     expect(policy).not.toContain('unsafe-eval');
     expect(policy.split('; ').find((d) => d.startsWith('script-src'))).not.toContain('unsafe-inline');
@@ -257,6 +265,7 @@ describe('demo account', () => {
     expect((await c.req('POST', '/api/teams', { name: 'Mine now' })).json.code).toBe('demo');
     expect((await c.req('DELETE', '/api/auth/me', { confirm: DEMO_EMAIL })).json.code).toBe('demo');
     expect((await c.req('POST', '/api/auth/password', { password: 'hijacked password' })).json.code).toBe('demo');
+    // The link generator preview is a read, so it stays available.
     expect((await c.req('POST', `/api/sites/${siteId}/links/suggest`, { text: 'reddit r/SaaS' })).json?.code).not.toBe(
       'demo',
     );
@@ -265,9 +274,6 @@ describe('demo account', () => {
 });
 
 describe('deleting', () => {
-  const pays = (id: string) => db.run("UPDATE teams SET plan = 'growth', billing_status = 'active' WHERE id = ?", id);
-  beforeAll(async () => void (await pays(teamId)));
-
   test('a site needs its domain typed, then everything about it goes', async () => {
     const s = await owner.req('POST', '/api/sites', { domain: 'gone-auth.com', teamId });
     const id = s.json.site.id;
@@ -300,14 +306,15 @@ describe('deleting', () => {
   test("a workspace's last website takes every AI connection with it", async () => {
     const solo = await signup('last-site@example.com');
     const team = (await solo.req('GET', '/api/auth/me')).json.teams[0].id;
-    await pays(team);
     const a = (await solo.req('POST', '/api/sites', { domain: 'first-ai-link.com', teamId: team })).json.site.id;
     const b = (await solo.req('POST', '/api/sites', { domain: 'second-ai-link.com', teamId: team })).json.site.id;
     const ai = new Client(
       (await solo.req('POST', `/api/teams/${team}/keys`, { name: 'Claude Code', scope: 'write' })).json.key,
     );
+    // One of two goes: the AI carries on with the other.
     expect((await solo.req('DELETE', `/api/sites/${a}`, { confirm: 'first-ai-link.com' })).json.aiEnded).toBe(0);
     expect((await ai.req('GET', `/api/sites/${b}`)).status).toBe(200);
+    // The last one goes: nothing it let in keeps working, and adding the site again means approving again.
     expect((await solo.req('DELETE', `/api/sites/${b}`, { confirm: 'second-ai-link.com' })).json.aiEnded).toBe(1);
     expect((await ai.req('GET', '/api/sites')).status).toBe(401);
     await solo.req('POST', '/api/sites', { domain: 'second-ai-link.com', teamId: team });
@@ -382,13 +389,14 @@ describe('deleting', () => {
   test('without a password (Google, a link by email), only a sign-in from the last ten minutes can delete', async () => {
     const user = await createUser({ email: 'no-password@example.com', verified: true });
     const c = new Client();
-    c.cookie = `omh_s=${await createSession(user.id)}`;
+    c.cookie = `rt_s=${await createSession(user.id)}`;
     await db.run('UPDATE auth_sessions SET created_at = created_at - ? WHERE user_id = ?', 11 * 60_000, user.id);
     const stale = await c.req('DELETE', '/api/auth/me', { confirm: 'no-password@example.com' });
     expect(stale.status).toBe(403);
     expect(stale.json.code).toBe('reauth');
     expect(await findUserByEmail('no-password@example.com')).toBeTruthy();
-    c.cookie = `omh_s=${await createSession(user.id)}`;
+    // Signing in again starts a new sign-in: now it goes.
+    c.cookie = `rt_s=${await createSession(user.id)}`;
     expect((await c.req('DELETE', '/api/auth/me', { confirm: 'no-password@example.com' })).status).toBe(200);
     expect(await findUserByEmail('no-password@example.com')).toBeNull();
   });
@@ -405,6 +413,7 @@ describe('deleting', () => {
     const added = await after.req('POST', '/api/sites', { domain: 'starting-over.com' });
     expect(added.status).toBe(201);
     expect(added.json.site.id).not.toBe(old);
+    // The script already on the website names it by its domain, so its visits go to the new account.
     expect(getSite('starting-over.com')?.id).toBe(added.json.site.id);
     expect(await db.get('SELECT count(*) AS n FROM links WHERE site_id = ?', added.json.site.id)).toEqual({ n: 0 });
   });
@@ -420,6 +429,7 @@ describe('a live server with no email service', () => {
       expect((await c.req('POST', '/api/auth/magic', { email: 'owner@example.com' })).json.code).toBe('no_email');
       expect((await c.req('POST', '/api/auth/forgot', { email: 'owner@example.com' })).json.code).toBe('no_email');
 
+      // Signed up with a password, so never confirmed by email: inviting still works.
       const fresh = await signup('no-email-owner@example.com');
       const team = (await fresh.req('GET', '/api/auth/me')).json.teams[0].id;
       const inv = await fresh.req('POST', `/api/teams/${team}/invites`, {

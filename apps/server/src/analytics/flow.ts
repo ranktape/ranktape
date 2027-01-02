@@ -4,6 +4,12 @@ import { EVENTS, query } from '../db/clickhouse';
 import type { Period } from '../api/period';
 import { scope, tzLiteral, type Filters } from '../api/stats';
 
+/**
+ * The traffic river: where visits come from → the page they land on → how the visit ended. `ends` skips the
+ * page (source → ending), which is what the dashboard draws. Every visit is counted once. Endings: "Bought"
+ * (any revenue), "Looked around" (more than one page or any action), "Left" (one page, nothing else). Small
+ * sources and pages fold into "Other" so it stays readable.
+ */
 export type Outcome = 'Bought' | 'Looked around' | 'Left';
 export interface FlowData {
   visits: number;
@@ -11,8 +17,11 @@ export interface FlowData {
   sources: Array<{ name: string; visits: number; revenue: number }>;
   pages: Array<{ name: string; visits: number; revenue: number }>;
   outcomes: Array<{ name: Outcome; visits: number; revenue: number }>;
+  /** source → page */
   in: Array<{ source: string; page: string; visits: number; revenue: number }>;
+  /** page → outcome */
   out: Array<{ page: string; outcome: Outcome; visits: number; revenue: number }>;
+  /** source → outcome */
   ends: Array<{ source: string; outcome: Outcome; visits: number; revenue: number }>;
 }
 
@@ -22,6 +31,8 @@ export async function flow(site: Site, p: Period, f: Filters, width = 6): Promis
   const w = Math.min(10, Math.max(3, width));
   const { where, params } = await scope(site, p.from, p.to, f);
   params.w = w;
+  // Small sources and pages fold into "Other" inside the database, so the answer stays small on big sites.
+  // Leaving through a link to another site is not "looking around".
   const rows = await query<FlowRow>(
     `SELECT if(sr <= {w:UInt32}, src, '${OTHER}') AS source, if(pr <= {w:UInt32}, pg, '${OTHER}') AS page, outcome, sum(n) AS visits, sum(r) AS revenue
      FROM (SELECT src, pg, outcome, n, r,
@@ -46,6 +57,10 @@ export async function flow(site: Site, p: Period, f: Filters, width = 6): Promis
 
 type FlowRow = { source: string; page: string; outcome: Outcome; visits: number; revenue: number };
 
+/**
+ * The rows, shaped for the picture. The database sends rows in no set order, so equal numbers are put in
+ * order by name: the same data always draws the same picture.
+ */
 export function flowFrom(rows: FlowRow[]): FlowData {
   const add = <K extends string>(m: Map<K, { visits: number; revenue: number }>, k: K, v: number, r: number) => {
     const t = m.get(k) ?? { visits: 0, revenue: 0 };
@@ -99,6 +114,7 @@ export function flowFrom(rows: FlowRow[]): FlowData {
   };
 }
 
+/** When people come: visits by weekday (1 = Monday) and hour, in the site's time zone. */
 export async function rhythm(
   site: Site,
   p: Period,
@@ -107,6 +123,8 @@ export async function rhythm(
   const { where, params } = await scope(site, p.from, p.to, f);
   const tz = tzLiteral(p.tz);
   const cells = await query<{ d: number; h: number; visits: number; revenue: number }>(
+    // Visits are the ones with a page in these dates (analytics/counted.ts); a payment with no visit still
+    // adds its money.
     `SELECT toDayOfWeek(t, 0, ${tz}) AS d, toHour(t, ${tz}) AS h, countIf(pv > 0) AS visits, sum(rev) AS revenue FROM (
        SELECT session_id, min(ts) AS t, sum(revenue) AS rev, countIf(${OPENED_PAGE}) AS pv FROM ${EVENTS} WHERE ${where} GROUP BY session_id
      ) GROUP BY d, h`,

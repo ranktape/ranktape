@@ -54,6 +54,7 @@ const GENERATORS: Array<[RegExp, string, string]> = [
   [/gatsby/i, 'gatsby', 'Gatsby'],
 ];
 
+/** What the site is built with, so every fix can name the right file. */
 export function detectStack(home: PageFacts | null, headers: Headers, html: string, hinted?: Stack | null): Stack {
   if (hinted) return hinted;
   const gen = home?.generator ?? '';

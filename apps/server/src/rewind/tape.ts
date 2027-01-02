@@ -4,24 +4,44 @@ import { answeredBy } from './asks';
 import type { Front } from './front';
 import { isSection, KINDS, kindOf, partOf, plain, type Kind, type Page } from './kinds';
 
+/**
+ * From what each old copy holds of one website to the story of how it was built. Nothing here reads anything:
+ * it is given the copies in order, and the same copies always tell the same story.
+ */
+
+/** One copy of the web, as far as one website goes. */
 export interface Copy {
   no: number;
   month: string;
   pages: Page[];
+  /** pages the site had in this copy, when it was too big to read every line; else the length of `pages` */
   about?: number;
   front?: Front | null;
 }
 
+/** A part with a name of its own is worth showing from this many pages. */
 const OWN_PART = 8;
+/**
+ * A site with this many parts that its own front page never leads to is full of its users' pages
+ * (cal.com/somebody). Those are people, not moves: they are counted together, and never named.
+ */
 const STRANGERS = 12;
+/**
+ * On such a site the front page can lead to a user too, shown for a month or two (typefully.com/somebody).
+ * What it leads to in this many copies is the makers' own (linear.app/method).
+ */
 const LED_IN = 3;
+/** Pages about people. Their addresses are shown only when the site's own front page leads there. */
 const PEOPLE = new Set<Kind | null>(['made', 'about', 'jobs', 'community', 'wishes', 'stories', null]);
+/** A site nobody saw for this long came back as another one: the name was let go, and somebody else took it. */
 const AWAY = 20;
+/** What a page says when nobody lives there. */
 export const EMPTY =
   /\b(domain (name )?(is |may be )?for sale|buy this domain|parked|hugedomains|godaddy|sedo|dan\.com|afternic|namecheap|default web ?page|apache2? (ubuntu )?default|welcome to nginx|coming soon - |index of \/|account suspended|under construction)\b/i;
 
 const letters = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** Words any website's title may hold: sharing one of them says nothing about who owns it. */
 const ANYBODY = new Set(
   'about best build business company free from home homepage hosting index into make more online page platform portal simple site software that this tool tools welcome website with your'.split(
     ' ',
@@ -32,10 +52,18 @@ const wordsOf = (f: Front): string[] =>
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length >= 4 && !ANYBODY.has(w));
+/** Fewer pages than this on one side of a change say too little. */
 const ENOUGH_PAGES = 5;
 
+/**
+ * The last time the name got a new owner, or 0. From one copy to the next, nothing lives on: hardly any
+ * address of its own seen before is ever seen again (an /about says nothing, everybody has one), and no word
+ * of its front pages is either. A website that is only made again keeps some of both. supabase.com was a
+ * hosting company's in 2019.
+ */
 export function* newOwner(copies: Copy[], site: string): Generator<undefined, number, undefined> {
   const label = site.split('.')[0]!;
+  /** The first and the last copy that hold each word, or each page. */
   const span = { first: new Map<string, number>(), last: new Map<string, number>() };
   const put = (to: typeof span, id: string, i: number) => {
     if (!to.first.has(id)) to.first.set(id, i);
@@ -43,6 +71,8 @@ export function* newOwner(copies: Copy[], site: string): Generator<undefined, nu
   };
   copies.forEach((c, i) => c.front && wordsOf(c.front).forEach((w) => put(span, w, i)));
   const fronts = copies.map((c, i) => (c.front && (c.front.title || c.front.big) ? i : -1)).filter((i) => i >= 0);
+  // The words first: for nearly every website they settle it, and its thousands of pages needn't be looked
+  // at.
   const maybe = copies.flatMap((c, k) => {
     const before = fronts.filter((i) => i < k);
     if (!before.length || before.length === fronts.length || !c.pages.length) return [];
@@ -73,6 +103,7 @@ export function* newOwner(copies: Copy[], site: string): Generator<undefined, nu
   return 0;
 }
 
+/** Where this website's own story starts: a name often had another owner before. */
 export function* startOf(copies: Copy[], site: string): Generator<undefined, number, undefined> {
   let start = yield* newOwner(copies, site);
   let last = -1;
@@ -85,10 +116,16 @@ export function* startOf(copies: Copy[], site: string): Generator<undefined, num
   return start >= copies.length || !copies.slice(start).some((c) => c.pages.length) ? 0 : start;
 }
 
+/** A headline written twice for two sizes of screen is one headline. */
 const once = (s: string) => s.replace(/^(.{8,}?)(?:\s+\1)+(?=\s|$)/, '$1');
 
+/** Two lines that say the same, whatever the smileys, the numbers and the dashes do. */
 const same = (a: string, b: string) => letters(a).replace(/\d+/g, '') === letters(b).replace(/\d+/g, '');
 
+/**
+ * A generator, because a big site's story is a long sum (lib/gently.ts): it stops for a moment after every
+ * copy.
+ */
 export function* tapeOf(
   site: string,
   all: Copy[],
@@ -106,8 +143,11 @@ export function* tapeOf(
   interface Growing {
     kind: Kind | null;
     name: string;
+    /** its pages, and the sections of the first page that say it; true when the front page leads there */
     known: Map<string, { page: Page; led: boolean }>;
+    /** how many of those are pages */
     pages: number;
+    /** the copies whose front page leads there */
     led: Set<number>;
     at: string;
     not: string | null;
@@ -118,6 +158,7 @@ export function* tapeOf(
   const size: Array<[number, number]> = [];
   const words: RewindWords[] = [];
   let before: string | null = null;
+  // The same page is in many copies: what it is for is worked out once.
   const known = new Map<string, Kind | null>();
 
   for (const c of held) {
@@ -129,6 +170,7 @@ export function* tapeOf(
       if (!kind) {
         if (plain(p)) return;
         const own = partOf(p).toLowerCase();
+        // Known by its own name once the front page has led to it; until then it may be somebody's.
         if (!led && !parts.has(own)) {
           strangers.add(own);
           if (strangers.size < STRANGERS) return;
@@ -158,6 +200,8 @@ export function* tapeOf(
         if (!isSection(p)) part.pages++;
       } else if (led) had.led = true;
     };
+    // What its front page led to that day was there too, whether or not this copy holds it. Read first: it
+    // says which parts are the makers' own.
     for (const p of c.front?.links ?? []) add(p, true);
     for (const p of c.pages) add(p, false);
     let own = 1;
@@ -190,6 +234,8 @@ export function* tapeOf(
     }))
     .sort((x, y) => x.age - y.age || y.grew.at(-1)![1] - x.grew.at(-1)![1]);
 
+  // A year in, told from one copy only: the way the launches it is laid beside were read
+  // (shared/src/launches.ts).
   const [from, to] = A_YEAR_IN;
   const year = held
     .filter((c) => c.front && age(c.month) >= from && age(c.month) <= to)
@@ -211,10 +257,13 @@ export function* tapeOf(
   };
 }
 
+/** Three pages to look at: the ones its own front page leads to first, then the ones whose names read best. */
 function examples(pages: Array<{ page: Page; led: boolean }>, ledOnly: boolean): Page[] {
   const hard = ({ page, led }: { page: Page; led: boolean }) => {
     const parts = page.path.split('/').filter(Boolean);
     const name = parts.at(-1) ?? '';
+    // A code nobody can read says nothing: "/p/8f3a9c", "/blog/page/7". And a page of its own goes before a
+    // section.
     return (
       (isSection(page) ? 60 : 0) +
       (led ? -10 : 0) +

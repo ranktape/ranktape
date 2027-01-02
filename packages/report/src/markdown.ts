@@ -13,6 +13,10 @@ function evidence(c: Check): string {
   return `${c.evidence.map((e) => `  - ${e.url ? `${e.url}: ` : ''}${(e.saw ?? '').replace(/\n/g, ' / ')}`).join('\n')}\n`;
 }
 
+/**
+ * The report as Markdown. This is the version your AI agent reads, so it has everything the PDF has, plus all
+ * of the evidence.
+ */
 export function renderMarkdown(r: Report): string {
   const host = r.host.replace(/^www\./, '');
   const out: string[] = [];
@@ -130,6 +134,7 @@ export function renderMarkdown(r: Report): string {
   for (const id of SECTION_ORDER) {
     out.push(`### ${SECTIONS[id].title}: ${SECTIONS[id].question}`);
     for (const c of r.checks.filter((x) => x.section === id)) {
+      // No source, no sentence: the reason links to the page it comes from (the graded rulebook).
       const src = (c.sources ?? [])
         .map(claimOf)
         .filter((x) => x && x.grade !== 'D')

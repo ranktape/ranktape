@@ -4,10 +4,16 @@ import type { Bucket } from './backup';
 import { BUCKET_KEEP, CHECK_FILE, copiesToRemove, removeOldCopies, writeAndRemove } from './bucket-copies';
 import { signV4 } from './sigv4';
 
+/**
+ * Old backups leave the bucket for good. The stand-in bucket behaves like Backblaze (every upload is a new
+ * version, a plain delete only hides the file, lists come in small pages) or like Cloudflare R2 (no
+ * versions). It checks every request's signature, and nothing here reaches the network.
+ */
+
 const KEY = 'test-key-id-1';
 const SECRET = 'test-secret-key-1';
 const ORIGIN = 'https://s3.us-west-004.backblazeb2.com';
-const NAME = 'omh-backups';
+const NAME = 'rt-backups';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const amzTime = (s: string) =>
@@ -46,6 +52,7 @@ function standIn(o: {
     return `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>${NAME}</Name><Prefix>${esc(prefix)}</Prefix><IsTruncated>${more}</IsTruncated>${body}${more ? `<NextContinuationToken>${start + page}</NextContinuationToken>` : ''}</ListBucketResult>`;
   };
   const versionList = (prefix: string, keyMarker: string, idMarker: string) => {
+    // Newest version first within each file, files in name order, as S3 does.
     const all = [...versions.entries()]
       .filter(([k]) => k.startsWith(prefix))
       .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -70,6 +77,7 @@ function standIn(o: {
     const path = `/${u.pathname.slice(1).split('/').map(decodeURIComponent).join('/')}`;
     const q: Record<string, string> = {};
     for (const [k, v] of u.searchParams) q[k] = v;
+    // What was sent is what was signed.
     const again = signV4({
       method,
       origin: u.origin,
@@ -118,10 +126,12 @@ function standIn(o: {
     key: KEY,
     secret: SECRET,
   });
+  /** every file still there, hidden versions included */
   const left = () => (o.versions ? [...versions.keys()] : [...files]).sort();
   return { f, put, bucket, versions, files, calls, left };
 }
 
+/** One day's copy: the accounts file, and ClickHouse's files with ".backup" written last when it finished. */
 const day = (stamp: string, prefix = '', finished = true) => [
   `${prefix}app/app-${stamp}.jsonl.gz`,
   `${prefix}clickhouse/${stamp}/data/ranktape/events/all_1_1_0/data.bin`,
@@ -153,11 +163,15 @@ describe('which copies go', () => {
   });
 
   test("a failed copy of the visitor numbers isn't counted as one of the seven", () => {
+    // Days 1-8 finished, day 3 has a second, failed try, day 9 failed, day 10 is still being written.
     const s = stamps(10);
     const keys = [...s.slice(0, 8).flatMap((x) => day(x)), ...day(s[8]!, '', false), ...day(s[9]!, '', false)];
     const go = copiesToRemove(keys, '');
     const visitsGone = new Set([...go].filter((k) => k.startsWith('clickhouse/')).map((k) => k.split('/')[1]));
+    // Seven finished ones stay (days 2-8), so only day 1's finished copy goes; days 9 and 10 are newer than
+    // the newest finished one and might still be on their way.
     expect([...visitsGone]).toEqual([s[0]]);
+    // The accounts copies count by themselves: days 4-10 stay.
     expect([...go].filter((k) => k.startsWith('app/')).sort()).toEqual(
       s.slice(0, 3).map((x) => `app/app-${x}.jsonl.gz`),
     );
@@ -190,6 +204,8 @@ describe('taking old copies out of the bucket', () => {
     const b = standIn({ versions: true, page: 3 });
     const s = stamps(9);
     for (const x of s) for (const k of day(x)) b.put(k);
+    // An old accounts copy uploaded twice and then hidden by a plain delete: three versions, one a removal
+    // mark.
     b.put(`app/app-${s[0]}.jsonl.gz`);
     const hide = signV4({
       method: 'DELETE',
@@ -201,14 +217,18 @@ describe('taking old copies out of the bucket', () => {
     });
     await b.f(hide.url, { method: 'DELETE', headers: hide.headers });
     expect(b.versions.get(`app/app-${s[0]}.jsonl.gz`)?.length).toBe(3);
+    // Not ours, with an awkward name: it stays.
     b.put('notes/my file+1 é.txt');
+    // An old copy's file with an awkward name: it goes, so the name must be sent the way it was signed.
     b.put(`clickhouse/${s[1]}/odd name+é.bin`);
 
     b.calls.length = 0;
     const removed = await removeOldCopies(b.bucket(), b.f);
     expect(removed).toBe(3 + 4 + 4);
     expect(b.left()).toEqual([...s.slice(2).flatMap((x) => day(x)), 'notes/my file+1 é.txt'].sort());
+    // Every version of what went is gone: nothing hidden stays behind.
     expect([...b.versions.keys()].some((k) => k.includes(s[0]!) || k.includes(s[1]!))).toBe(false);
+    // Listing went page by page, and each removal named its version.
     expect(b.calls.filter((c) => c.startsWith('GET')).length).toBeGreaterThan(5);
     expect(b.calls.filter((c) => c.startsWith('DELETE')).every((c) => c.includes('versionId='))).toBe(true);
   });

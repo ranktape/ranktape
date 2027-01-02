@@ -5,6 +5,10 @@ import { aThing } from './human';
 import { runTest, toldContext, type Fetcher, type Report } from './index';
 import { compactName } from './text';
 
+/**
+ * A small page as a site would write it. The rules are about how sites say what they are, so each test is one
+ * way of saying it.
+ */
 const page = (o: {
   title?: string;
   h1?: string;
@@ -49,6 +53,7 @@ describe('what kind of thing a site is', () => {
         body: `<table><tr><td>${rows}</td></tr></table>`,
       }),
     ).toBe('website analytics');
+    // And when nothing up front says it, the examples still don't.
     expect(
       read('Tapey', { title: 'Tapey', h1: 'Find the searches that bring customers.', body: `<p>${rows}</p>` }),
     ).toBe('');
@@ -282,6 +287,7 @@ describe('a wrong guess is not repeated for ever', () => {
     };
     const report = await runTest({ url: 'https://x.test', fetcher, pauseMs: 0 });
     expect(report.kind).toMatchObject({ text: '', from: 'site' });
+    // A question for the owner, not a fault of the site: we are the ones who couldn't tell.
     expect(report.notes!.find((n) => n.id === 'kind')).toMatchObject({
       tone: 'fact',
       says: expect.stringContaining('What is it'),

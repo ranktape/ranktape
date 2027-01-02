@@ -12,6 +12,7 @@ import { firstPage, frontView, mineView, setMore, setStart } from './mine';
 import { shelfSays } from './shelf';
 import { readToday } from './today';
 
+/** The owner's own screen: their site and the ones they watch, at the same age. */
 export const rewindSiteRoutes = new Hono<AppEnv>();
 
 rewindSiteRoutes.get('/:site/rewind', async (c) => {
@@ -24,6 +25,7 @@ rewindSiteRoutes.get('/:site/rewind/front', async (c) => {
   return c.json(await frontView(site));
 });
 
+/** Learn from one more website, or stop. */
 rewindSiteRoutes.post('/:site/rewind/more', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const b = await readJson<{ website?: unknown; on?: unknown }>(c);
@@ -37,6 +39,7 @@ rewindSiteRoutes.post('/:site/rewind/more', async (c) => {
   return c.json(await mineView(site));
 });
 
+/** The month it started, when our guess is wrong. */
 rewindSiteRoutes.post('/:site/rewind/start', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const month = (await readJson<{ month?: unknown }>(c))?.month;
@@ -48,6 +51,8 @@ rewindSiteRoutes.post('/:site/rewind/start', async (c) => {
   return c.json(await mineView(site));
 });
 
+// for the owner's AI
+
 const WHAT =
   'Dates are "seen by then", from copies of the web taken about once a month: a page can be older. It shows what they built and when, not why they grew.';
 const partFor = (p: Rewind['parts'][number]) => ({
@@ -58,6 +63,7 @@ const partFor = (p: Rewind['parts'][number]) => ({
   ...(p.eg.length ? { pages: p.eg } : {}),
 });
 
+/** The stairs in words, for an AI. */
 function standing(f: FirstPage) {
   if (f.is === 'reading') return { state: 'being read now: ask again in a few seconds' };
   const n = answered(f);

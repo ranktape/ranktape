@@ -14,6 +14,7 @@ type Candidate = import('./pick').Candidate;
 type Past = import('./pick').Past;
 type Kept = import('../linkmap/linkmap').KeptLinkMap;
 
+/** A small made-up web. Every address opened is written down, so "nothing was sent" can be shown, not hoped. */
 const RIVALS = [
   { name: 'Contoso', host: 'contoso.example' },
   { name: 'Fabrikam', host: 'fabrikam.example' },
@@ -218,6 +219,7 @@ describe('the words', () => {
       `Hi, I read "Best 'invoice' apps 2026". I make Mine (mine.example). It might suit your readers for one thing the others don't do: fills in GST by itself. If it doesn't fit, no problem at all.`,
     );
     expect(message(draft, null, undefined)).toBe(draft);
+    // A title can hold anything, "$&" included: it is put in as it is.
     expect(message(draft, { ...page, title: 'Pay $& less today' }, undefined)).toContain('I read "Pay $& less today".');
   });
 });
@@ -285,11 +287,13 @@ describe('a night', () => {
       needsLine: true,
     });
     expect(night.offer!.words).toStartWith('Hi, I read "Best invoice apps".');
+    // The engine's hole is the very one the owner's line fills (packages/shared/src/ownLine.ts).
     expect(night.offer!.words).toContain(`because ${HOLE}`);
     expect(night.offer!.needsLine).toBe(true);
     const rec = (await trafficView(site)).recommend.find((r) => r.id === 'map:lists.example')!;
     expect(rec.href).toBe('https://lists.example/best-invoice-apps');
     expect(await waitingOffer(site.id)).toMatchObject({ id: 'map:lists.example' });
+    // The morning mail says it too, that morning only, and not once it is answered.
     expect(await mailLines(site.id, '2026-12-24')).toEqual([
       '',
       'One thing for today: Ask lists.example to add you.',
@@ -312,11 +316,14 @@ describe('a night', () => {
       ...good('lists.example'),
     });
     const night = await workNight(site, '2026-12-24', Date.now(), w.fetcher);
+    // It sells links, so it is stopped; the next place is offered; nothing was sent, answered or handed to an
+    // AI.
     expect(night.stopped.map((s) => s.title)).toEqual(['trap.example']);
     expect(night.offer!.id).toBe('map:lists.example');
     expect(night.answer).toBeNull();
     expect(w.opened.every((o) => o.method === 'GET')).toBe(true);
     expect(await library.read(site.id, 'states', {})).not.toHaveProperty(['map:trap.example']);
+    // And the Links screen stops offering a place that sells its links.
     expect((await trafficView(site)).recommend.map((r) => r.id).filter((id) => id.startsWith('map:'))).toEqual([
       'map:lists.example',
     ]);
@@ -419,6 +426,7 @@ describe('a night', () => {
       const at = (day: string) => Date.parse(`${day}T04:00:00Z`);
       await workNight(site, '2026-12-21', at('2026-12-21'), web({}).fetcher);
       await drainDomains();
+      // What was learned that night was learned that night, not when this test ran.
       await db.run(
         'UPDATE domain_checks SET checked_at = ?, free_at = ? WHERE domain LIKE ?',
         at('2026-12-21'),
@@ -476,6 +484,7 @@ describe('a night', () => {
   test("the night asked for Google's numbers: once they are here, the morning says done by itself", async () => {
     const { site } = await owner();
     await workNight(site, '2026-12-22', Date.now(), web({}).fetcher);
+    // Whatever that night picked, this morning's one thing is the Google step.
     const kept = await library.read<{ nights: Array<{ offer: unknown }> }>(site.id, 'night', { nights: [] });
     kept.nights[0]!.offer = {
       id: 'plan:connect',
@@ -496,6 +505,7 @@ describe('a night', () => {
     expect(await waitingOffer(site.id)).toBeNull();
     expect(await mailLines(site.id, '2026-12-22')).toEqual([]);
     expect(await nightView(site)).toMatchObject({ taken: 1, night: { answer: { what: 'done' } } });
+    // Kept, so tomorrow it still counts as one of the nights they took.
     expect(
       (await library.read<{ nights: Array<{ answer: unknown }> }>(site.id, 'night', { nights: [] })).nights[0]!.answer,
     ).toMatchObject({ what: 'done' });
@@ -516,6 +526,7 @@ describe('a night', () => {
     await createApiKey(team.id, 'AI', 'write', user.id);
     await db.run('UPDATE api_keys SET last_used_at = ? WHERE team_id = ?', long - 1000, team.id);
     expect(await sendNight(site, '2027-01-20', long)).toBe(true);
+    // Not for a site on somebody's own computer, the demo among them.
     expect(await sendNight({ ...site, domain: 'shop.local' }, '2027-01-21', long)).toBe(false);
   });
 
@@ -524,7 +535,7 @@ describe('a night', () => {
     await workNight(site, '2026-12-24', Date.now(), web(good('lists.example')).fetcher);
     const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
     const key = (await createApiKey(team.id, 'Reads only', 'read', user.id)).key;
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const call = (method: string, path: string, headers: Record<string, string>, body?: unknown) =>
       app.fetch(
         new Request(`http://localhost:3300/api/sites/${site.id}/night${path}`, {

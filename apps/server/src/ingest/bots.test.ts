@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-bots-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-bots-'));
 
 const { createSite, getSite } = await import('../db/app');
 const { handleBeacon, noteRender, sink, useList, listUrls, verifyBot } = await import('./bots');
@@ -49,6 +49,8 @@ describe("reads reported by the site's own server", () => {
   test("Claude opening a page for someone, from Anthropic's own network, is real and shows live", async () => {
     const CLAUDE =
       'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)';
+    // The crawlers' list holds other addresses: a chat's read comes from Anthropic's outbound network
+    // instead.
     for (const url of listUrls({ name: 'Claude-User', org: 'Anthropic' }) ?? []) useList(url, ['216.73.216.0/22']);
     const site = getSite('reads.test')!;
     const heard: unknown[] = [];
@@ -61,9 +63,11 @@ describe("reads reported by the site's own server", () => {
     expect(v4).toMatchObject({ org: 'Anthropic', bot: 'Claude-User', purpose: 'user_fetch', path: '/', verified: 1 });
     expect(v6?.verified).toBe(1);
     expect(crawlerList?.verified).toBe(1);
+    // Someone only using Claude's name from anywhere else is still a likely fake, and never shown live.
     expect(other?.verified).toBe(2);
     expect(heard).toHaveLength(3);
     expect(await verifyBot({ name: 'Claude-User', org: 'Anthropic' }, '153.61.215.4')).toBe(1);
+    // Anthropic's addresses prove nothing for another company's name.
     expect(await verifyBot({ name: 'ChatGPT-User', org: 'OpenAI' }, '160.79.106.21')).toBe(2);
   });
 
@@ -115,6 +119,7 @@ describe("Google's reads, seen through the tag with nothing added to the site", 
   });
 
   test("when the site's own server reports reads, the tag never counts the same read again", async () => {
+    // reads.test reported a read through its own server in the tests above.
     expect(await noteRender(getSite('reads.test')!, GOOGLEBOT, '/', '66.249.64.5')).toBeNull();
   });
 });

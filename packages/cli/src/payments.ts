@@ -5,12 +5,18 @@ import { readDeps, walk } from './install';
 import { projectFile } from './project';
 import { orElse, tell } from '@ranktape/engine';
 
+/** Connecting a payment company without its dashboard. */
+
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 export interface Created {
+  /** the signing secret; undefined when we chose it ourselves */
   secret?: string;
+  /** live or test */
   mode: 'live' | 'test';
+  /** an endpoint for this address already existed */
   reused: boolean;
+  /** old RankTape webhooks that led nowhere any more, removed */
   removed?: number;
 }
 
@@ -52,6 +58,7 @@ const ENV_FILES = [
   '.dev.vars',
 ];
 
+/** Values from the project's .env files. */
 export function projectEnv(cwd: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const name of ENV_FILES) {
@@ -78,6 +85,10 @@ export function findKey(
   return null;
 }
 
+/**
+ * Where a project keeps a key, when it isn't in an env file: the Mac's Keychain or 1Password. "keys": {
+ * "dodo": "keychain:my-dodo-live" }, or passed as --key-from. The Mac or 1Password may ask the owner first.
+ */
 export const KEY_REF = /^(keychain:([\w.@ -]{1,100})|op:\/\/[^\s'"`$;|&<>]{3,200}|env:[A-Z][A-Z0-9_]{1,80})$/;
 
 export function keyRefFor(cwd: string, provider: string): string | undefined {
@@ -90,6 +101,11 @@ export function keyRefFor(cwd: string, provider: string): string | undefined {
   }
 }
 
+/**
+ * The Keychain item a project's own scripts read a payment key from (`security find-generic-password … -s
+ * <name>`), so a key kept there needs no extra step. Only names that mention the company, live ones first,
+ * and only items that really exist (checked without reading the secret).
+ */
 export function keychainItemFor(
   cwd: string,
   provider: string,
@@ -137,6 +153,7 @@ const KEYCHAIN_WORD: Record<string, string> = {
   cashfree: 'cashfree',
 };
 
+/** Is there such an item? Asks only for its details, never its secret, so the Mac shows no prompt. */
 function keychainHas(account: string | undefined, name: string): boolean {
   if (process.platform !== 'darwin') return false;
   try {
@@ -146,6 +163,7 @@ function keychainHas(account: string | undefined, name: string): boolean {
     });
     return true;
   } catch (e) {
+    // No such item is the usual answer here.
     tell('[payments] asking the keychain for an item', name, e);
     return false;
   }
@@ -159,11 +177,13 @@ export function readKeyRef(ref: string, env: Record<string, string | undefined> 
   if (ref.startsWith('env:')) return env[ref.slice(4)] || undefined;
   const run = (cmd: string, args: string[]): string | undefined => {
     try {
+      // No shell: the name can't run anything. Waits while the Mac or 1Password asks the owner.
       return (
         execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 90_000 }).trim() ||
         undefined
       );
     } catch (e) {
+      // The error names the command and the reference, never the key: its output is never in it.
       tell(`[payments] reading a key with ${cmd}`, ref, e);
       return undefined;
     }
@@ -177,6 +197,7 @@ export function readKeyRef(ref: string, env: Record<string, string | undefined> 
     : run('security', ['find-generic-password', '-s', name, '-w']);
 }
 
+/** Which payment companies this project uses: from its packages and its keys. */
 export function detectPayments(cwd: string, env: Record<string, string | undefined>): string[] {
   const found = new Set<string>();
   const dirs = [
@@ -195,10 +216,13 @@ export function detectPayments(cwd: string, env: Record<string, string | undefin
     for (const dep of Object.keys(deps)) for (const [re, id] of SDKS) if (re.test(dep)) found.add(id);
   }
   for (const [id, names] of Object.entries(KEY_NAMES)) if (names.some((n) => env[n])) found.add(id);
+  // Many projects call the payment company directly (no library) and keep the key only at their host (Vercel,
+  // Supabase, Cloudflare). Their code still names the company's address or its key.
   for (const id of paymentsInCode(cwd)) found.add(id);
   return [...found];
 }
 
+/** Payment companies a project's code talks to: their API or checkout addresses, or their key names. */
 const IN_CODE: Array<[RegExp, string]> = [
   [/api\.stripe\.com|js\.stripe\.com|buy\.stripe\.com|checkout\.stripe\.com|\bSTRIPE_(SECRET|API)_KEY\b/, 'stripe'],
   [/api\.paddle\.com|sandbox-api\.paddle\.com|cdn\.paddle\.com|\bPADDLE_(API|SECRET)_KEY\b/, 'paddle'],
@@ -210,6 +234,7 @@ const IN_CODE: Array<[RegExp, string]> = [
 ];
 const SCANNED = /\.(ts|tsx|js|jsx|mjs|cjs|vue|svelte|astro|py|rb|php|go|rs|html|sql|toml|ya?ml)$/;
 
+// Copied-in code that isn't the project's own: design references, samples, docs, old copies.
 const NOT_OURS =
   /^(design[-_]?refs?|refs?|references?|inspiration|third[-_]?party|samples?|demos?|docs?|archive[sd]?|old|backups?|legacy)$/i;
 
@@ -270,6 +295,12 @@ const json = (key: string, extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
+/**
+ * RankTape webhooks an earlier setup left at the payment company that now lead nowhere: the website was
+ * deleted and added again, say. They fail on every sale, and the payment company keeps retrying and emailing
+ * the owner. Only ours, on this same RankTape, and only when RankTape itself answers that the connection is
+ * gone; anything else (another site's live connection, a server that can't tell, no answer) stays.
+ */
 async function leftovers<T>(items: T[], urlOf: (x: T) => string | undefined, url: string, f: Fetch): Promise<T[]> {
   const ours = url.match(/^(https?:\/\/[^/]+\/api\/webhooks\/[a-z]+\/)[\w-]+$/)?.[1];
   if (!ours) return [];
@@ -305,6 +336,7 @@ async function removeLeftovers<T extends { id: string | number }>(
 async function stripe(key: string, url: string, events: string[], f: Fetch): Promise<Created> {
   const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-www-form-urlencoded' };
   const mode = /_test_/.test(key) ? 'test' : 'live';
+  // A secret can only be read at creation, so an endpoint left over from an earlier run is replaced.
   const list = await answer<{ data: Array<{ id: string; url: string }> }>(
     await f('https://api.stripe.com/v1/webhook_endpoints?limit=100', { headers }),
     'Stripe',
@@ -444,6 +476,7 @@ async function dodo(
       return { secret: got.secret, mode, reused: Boolean(old), ...(removed ? { removed } : {}) };
     } catch (e) {
       lastError = e as Error;
+      // A test key is refused by the live address, and the other way round. Try the other one.
       if (!/refused this key/.test(lastError.message)) throw lastError;
     }
   }
@@ -508,6 +541,10 @@ async function lemonsqueezy(
   return { mode: 'live', reused: Boolean(old), ...(removed ? { removed } : {}) };
 }
 
+/**
+ * Creates (or finds) the webhook at the payment company and returns what RankTape needs to check its
+ * signature.
+ */
 export async function createWebhook(
   provider: string,
   key: string,
@@ -534,17 +571,21 @@ export async function createWebhook(
   }
 }
 
+// matching each sale to its visit
+
 const CHECKOUT_CALLS: Record<string, RegExp> = {
   stripe:
     /checkout\.sessions\.create|paymentIntents\.create|subscriptions\.create|buy\.stripe\.com|\/v1\/checkout\/sessions["'`]/,
   razorpay: /orders\.create|subscriptions\.create|new Razorpay\(|\/v1\/(orders|subscriptions)["'`]/,
   paddle: /Paddle\.Checkout\.open|transactions\.create|["'`]\/transactions["'`]/,
   polar: /checkouts\.create|checkouts\.custom\.create|\/v1\/checkouts(\/custom)?\/?["'`]/,
+  // Called directly too: call("POST", "/checkouts", body)
   dodo: /checkoutSessions\.create|payments\.create|subscriptions\.create|["'`]\/(checkouts|payments|subscriptions)["'`]/,
   lemonsqueezy: /createCheckout|\/checkout\/buy\/|lemonsqueezy\.com\/buy|\/v1\/checkouts["'`]/,
   cashfree: /PGCreateOrder|orders\.create|createOrder|\/pg\/orders["'`]/,
 };
 
+/** A plain API path like "/checkouts" only counts in a file that is about that company. */
 const ABOUT: Record<string, RegExp> = {
   dodo: /dodo/i,
   paddle: /paddle/i,
@@ -556,6 +597,11 @@ const ABOUT: Record<string, RegExp> = {
 };
 const TEST_FILE = /\.(test|spec)\.[a-z]+$|(^|\/)(__mocks__|mocks?)\//;
 
+/**
+ * The exact change, for the place the checkout gets created. `ref` comes from `ranktape.ref()` in the
+ * browser. Where the tag sees for itself which checkout somebody leaves for (Stripe, Dodo), there is nothing
+ * to change.
+ */
 export const SALE_LINK: Record<string, string> = {
   stripe:
     'nothing to add for Stripe Checkout or a Payment Link: the tag sees which checkout somebody leaves for. With a card form of your own, a sale only counts when the payment carries metadata: { ranktape_ref: ref }',
@@ -576,6 +622,10 @@ export interface CheckoutSpot {
 
 const CODE = /\.(ts|tsx|js|jsx|mjs|cjs|vue|svelte|astro|py|rb|php|go)$/;
 
+/**
+ * How likely a line is where a sale starts: a create or POST in the app's own server code, not a one-off
+ * script.
+ */
 function likely(spot: CheckoutSpot): number {
   let n = 0;
   if (/POST|create|new Razorpay|Checkout\.open/i.test(spot.text)) n += 3;
@@ -585,12 +635,14 @@ function likely(spot: CheckoutSpot): number {
   return n;
 }
 
+/** Where the project creates a checkout, so the one-line change can go in the right place. Best guess first. */
 export function findCheckoutCode(cwd: string, provider: string, limit = 5): CheckoutSpot[] {
   const re = CHECKOUT_CALLS[provider];
   if (!re) return [];
   const spots: CheckoutSpot[] = [];
   for (const file of walk(cwd, (n) => CODE.test(n), 4000)) {
     const rel = relative(cwd, file);
+    // Tests and copied-in folders call checkout too, but that's not where a sale starts.
     if (TEST_FILE.test(rel) || rel.split(/[\\/]/).some((part) => NOT_OURS.test(part))) continue;
     let text: string;
     try {
@@ -601,7 +653,7 @@ export function findCheckoutCode(cwd: string, provider: string, limit = 5): Chec
     }
     if (
       !re.test(text) ||
-      /(?:ranktape|omh)(?:_ref|\.ref\()/.test(text) ||
+      /(?:ranktape|rt)(?:_ref|\.ref\()/.test(text) ||
       (ABOUT[provider] && !ABOUT[provider]!.test(text))
     )
       continue;
@@ -614,6 +666,7 @@ export function findCheckoutCode(cwd: string, provider: string, limit = 5): Chec
   const ranked = spots
     .map((spot, i) => ({ spot, i, score: likely(spot) }))
     .sort((a, b) => b.score - a.score || a.i - b.i);
+  // When the app's own checkout call is there, scripts and reads are only noise for whoever makes the change.
   const best = ranked[0]?.score ?? 0;
   return ranked
     .filter((x) => best <= 0 || x.score > 0)

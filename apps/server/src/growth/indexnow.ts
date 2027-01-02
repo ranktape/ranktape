@@ -5,6 +5,7 @@ import { EVENTS, query } from '../db/clickhouse';
 import { safeFetch } from './safe-fetch';
 
 const ENDPOINT = process.env.INDEXNOW_ENDPOINT || 'https://api.indexnow.org/indexnow';
+/** Pages that are private or useless in search. */
 const PRIVATE =
   /^\/(admin|dashboard|account|my-account|login|logout|signin|sign-in|signup|sign-up|register|cart|checkout|wp-admin|wp-login|api|app|settings|billing|search|preview|draft)(\/|$)/i;
 
@@ -16,10 +17,15 @@ interface Row {
   last_status: string | null;
 }
 
+/**
+ * The pages already written down for each site, so a page view doesn't write its page again. A fixed table of
+ * fingerprints (53 bits of the site and path), not the paths: 16 MB however many sites there are.
+ */
 const SLOTS = 1 << 21;
 const prints = new Float64Array(SLOTS);
 let held = 0;
 
+/** Whether this site's page was written down already; remembers it if not. */
 export function rememberPage(siteId: string, path: string): boolean {
   const print = Number(BigInt.asUintN(53, BigInt(Bun.hash(siteId + '\u0001' + path)))) || 1;
   let i = (print >>> 0) & (SLOTS - 1);
@@ -37,11 +43,15 @@ export function rememberPage(siteId: string, path: string): boolean {
   return false;
 }
 
+/** Who wants to know about a page nobody had opened before. */
 export const onNewPage: Array<(siteId: string) => void> = [];
 
+/** How full the table is, and its size (for tests and the health of memory). */
 export const pageMemory = { held: () => held, slots: SLOTS };
 
+/** Called for every real pageview: remember new public URLs on the site's own domain. */
 export async function discover(site: Site, url: URL, status = 0): Promise<void> {
+  // What the page's own server answered, when the browser says: a "not found" with our tag on it is no page.
   if (status >= 400) return;
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
   if (host !== site.domain) return;
@@ -55,6 +65,7 @@ export async function discover(site: Site, url: URL, status = 0): Promise<void> 
     path,
     Date.now(),
   );
+  // Nobody had opened it before: the site's map looks again soon (getfound/map.ts).
   if (changes) for (const fn of onNewPage) fn(site.id);
 }
 
@@ -63,6 +74,8 @@ async function row(site: Site): Promise<Row | null> {
 }
 
 export async function status(site: Site) {
+  // Three questions that don't wait for each other: asked together, they cost one trip to the app database,
+  // not three.
   const [r, counted, recent] = await Promise.all([
     row(site),
     db.get<{ total: number; pending: number }>(
@@ -88,11 +101,14 @@ export async function status(site: Site) {
   };
 }
 
+/** Create the site's IndexNow key and import the pages we already know about. */
 export async function ensureKey(site: Site) {
+  // Nearly always the key is there already, so everything is read at once and that is the answer.
   const now = await status(site);
   if (now.key) return now;
   const key = crypto.randomUUID().replace(/-/g, '');
   await db.run('INSERT INTO indexnow (site_id, key) VALUES (?, ?)', site.id, key);
+  // Backfill: every public page real visitors opened in the last 90 days.
   const paths = await query<{ path: string }>(
     `SELECT DISTINCT path FROM ${EVENTS} WHERE site_id = {site:String} AND type = 'pageview' AND status < 400 AND hostname IN {hosts:Array(String)} AND ts > now() - INTERVAL 90 DAY LIMIT 50000`,
     { site: site.id, hosts: ownHostnames(site) },
@@ -101,6 +117,7 @@ export async function ensureKey(site: Site) {
   return status(site);
 }
 
+/** Check that the key file is live on the customer's site (proves they own it). */
 export async function verify(
   site: Site,
   get: (url: string, o: { maxBytes: number }) => Promise<{ status: number; text: string }> = safeFetch,
@@ -128,11 +145,13 @@ export async function verify(
   }
 }
 
+/** "I updated my site": submit every known page again. */
 export async function resubmitAll(site: Site) {
   await db.run('UPDATE site_urls SET submitted_at = NULL WHERE site_id = ?', site.id);
   return status(site);
 }
 
+/** Send pending URLs for one site. Returns how many were accepted. */
 export async function submitPending(site: Site, fetcher: typeof fetch = fetch): Promise<number> {
   const r = await row(site);
   if (!r?.verified_at) return 0;
@@ -179,6 +198,7 @@ export async function submitPending(site: Site, fetcher: typeof fetch = fetch): 
   return 0;
 }
 
+/** The verified sites with new pages waiting: one question, not one per site every minute. */
 export async function sitesWithPending(): Promise<string[]> {
   const rows = await db.all<{ site_id: string }>(
     'SELECT i.site_id FROM indexnow i WHERE i.verified_at IS NOT NULL AND EXISTS (SELECT 1 FROM site_urls u WHERE u.site_id = i.site_id AND u.submitted_at IS NULL)',
@@ -186,6 +206,10 @@ export async function sitesWithPending(): Promise<string[]> {
   return rows.map((r) => r.site_id);
 }
 
+/**
+ * Background loop: every minute, submit new pages for the verified sites that have some. Never two passes at
+ * once.
+ */
 export function startIndexNowLoop(): () => void {
   let going = false;
   const timer = setInterval(async () => {

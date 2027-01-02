@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { db, isWaitedFor, personWaits } from './sql';
 
+/** db.together: several writes as one statement, so deleting a website or an account is one trip, not dozens. */
+
 beforeAll(async () => {
   await db.exec(`
     CREATE TABLE together_runs (id TEXT PRIMARY KEY, site TEXT NOT NULL, n BIGINT NOT NULL DEFAULT 0);
@@ -36,6 +38,8 @@ describe('db.together', () => {
     } finally {
       run.mockRestore();
     }
+    // The steps were found through runs deleted by the same statement: every write sees the rows as they were
+    // before.
     expect(await ids('together_steps')).toEqual(['s3']);
     expect(await db.all('SELECT id, n FROM together_runs')).toEqual([{ id: 'r3', n: 7 }]);
   });
@@ -58,6 +62,7 @@ describe('db.together', () => {
     await expect(
       db.together([
         ['DELETE FROM together_runs WHERE site = ?', 'a'],
+        // s1 is already there.
         ['INSERT INTO together_steps (id, run_id) VALUES (?, ?)', 's1', 'r1'],
       ]),
     ).rejects.toThrow();
@@ -85,10 +90,15 @@ describe('db.together', () => {
         ]),
       ).rejects.toThrow('plain writes only');
     }
+    // Nothing ran, not even the good write sent with them.
     expect(await ids('together_steps')).toEqual(['s1', 's2', 's3']);
   });
 });
 
+/**
+ * A transaction is carried along by everything started inside it. What goes on after its end may not use its
+ * line any more: by then that is in somebody else's transaction, or closed.
+ */
 describe('after a transaction has ended', () => {
   test('what was started inside and goes on asks on a line of its own', async () => {
     let go = () => {};
@@ -98,6 +108,7 @@ describe('after a transaction has ended', () => {
       await db.get('SELECT 1 AS one');
       late = ended.then(async () => [
         await db.get('SELECT 2 AS two'),
+        // And a transaction it opens is a real one: undone when it fails.
         await db
           .tx(async () => {
             await db.run("INSERT INTO server_state (key, value, at) VALUES ('after-the-end', '1', 1)");
@@ -116,6 +127,7 @@ describe('after a transaction has ended', () => {
     await personWaits(() =>
       db.tx(async () => {
         db.whenSaved(() => void seen.push(`saved, waited for: ${isWaitedFor()}`));
+        // One inside another joins it, and so waits for the outer one.
         await db.tx(async () => db.whenSaved(() => void seen.push('and the one inside')));
         await Bun.sleep(5);
         seen.push('still inside');

@@ -1,11 +1,18 @@
+/**
+ * An AI's answer, cut into the few shapes a person sees: a heading, a line of a list, a paragraph, a row of a
+ * table. Only shapes and plain text come out, never HTML: these are words from outside. Pictures are left out
+ * (they would tell somebody else's server who is looking).
+ */
 export interface Bit {
   text: string;
   bold?: boolean;
   href?: string;
+  /** the owner's own name */
   you?: boolean;
 }
 export interface Block {
   is: 'head' | 'item' | 'text' | 'row';
+  /** "1." for a numbered line, '' for a dot */
   mark?: string;
   deep?: number;
   bits: Bit[];
@@ -22,6 +29,7 @@ const plain = (s: string) =>
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>');
 
+/** The owner's name, as one of its spellings, wherever it stands as a word of its own. */
 function named(b: Bit, names: string[]): Bit[] {
   const known = names.filter((n) => n.trim().length > 1).sort((x, y) => y.length - x.length);
   if (!known.length) return [b];
@@ -35,6 +43,7 @@ function named(b: Bit, names: string[]): Bit[] {
 export function bits(raw: string, names: string[] = []): Bit[] {
   const out: Bit[] = [];
   const line = raw.replace(/!\[(?:[^\]\\]|\\.)*\]\([^)]*\)/g, '');
+  // A link, then bold, then slanted (which is only plain text here).
   const re =
     /\[((?:[^\]\\]|\\.)+)\]\((https?:\/\/[^)\s]+)[^)]*\)|\*\*((?:[^*\\]|\\.|\*(?!\*))+)\*\*|__([^_]+)__|(?<![\p{L}\p{N}*])\*([^*\s][^*]*)\*/gu;
   let at = 0;

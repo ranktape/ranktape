@@ -6,6 +6,7 @@ import type { Principal } from '../auth/middleware';
 import { db } from '../db/sql';
 import { buildServer } from '../mcp/server';
 
+// Loading the app loads every route file, and each one adds its tools.
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
 const principal = {
@@ -41,9 +42,11 @@ describe('ask_expert: an AI asks one of the experts', () => {
     expect(r.job.name).toBe('Move to a new domain or new addresses');
     expect(r.job.card).toContain('Keep the redirects for as long as possible, generally at least 1 year.');
     expect((await ask({ question: 'What do you think of my logo?' })).job).toBeUndefined();
+    // Not sure which: the list, and the card by its name.
     const list = await ask({ question: 'only our homepage is on google' });
     expect([list.job, list.jobs.all.length >= 30]).toEqual([undefined, true]);
     expect((await ask({ question: 'not-listed' })).job.name).toBe('A page that isn’t in Google');
+    // With an expert, both: the steps and what that expert knows.
     const both = await ask({ expert: 'moves', question: 'our traffic dropped last week' });
     expect(both.job.name).toBe('Visitors from Google fell');
     expect(both.claims.length).toBeGreaterThan(0);
@@ -111,6 +114,7 @@ describe('get_rulebook: never more than an AI app can take in one answer', () =>
       expect(one.data.claims.every((c) => c.quote && c.source!.url.startsWith('http'))).toBe(true);
       sizes.push([topic, one.text.length]);
     }
+    // Most apps cut an answer off near 100 KB, and a cut list is no list.
     expect(sizes.filter(([, n]) => n > 90_000)).toEqual([]);
     expect(
       (await said({ ids: ['g-no-doorways', 'g-permanent-redirect'] })).data.claims.map((c) => c.id).sort(),

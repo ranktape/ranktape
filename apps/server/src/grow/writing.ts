@@ -8,21 +8,37 @@ import { addTools, toolArgs, ToolError } from '../mcp/server';
 import { leftOut, toldAbout, toldOf } from './interview';
 import { stem, stemsIn, wordsThatCount } from './words';
 
+/**
+ * check_writing: the open-source draft check, plus what only RankTape knows about the page: the searches that
+ * already bring it clicks from Google, and whether the draft still uses their words, and what the owner said
+ * about it in an interview (interview.ts). The draft's own eleven tests run the same here as on the owner's
+ * computer; nothing is sent anywhere else.
+ */
+
+/**
+ * The words of a search the draft never uses (plurals count as the same word). An empty list: every word is
+ * there.
+ */
 export function wordsMissing(search: string, draft: string): string[] {
   const have = stemsIn(draft);
   return wordsThatCount(search).filter((w) => !have.has(stem(w)));
 }
 
 interface WritingSearches {
+  /** the days Google's numbers cover (it shares them 2-3 days late) */
   from: string;
   to: string;
   rows: Array<{ query: string; clicks: number; impressions: number; words_missing: string[] }>;
+  /** clicks from Google's AI answers to this page; Google doesn't say which searches */
   ai_clicks: number;
 }
 
 export interface WritingCheck extends DraftReport {
+  /** the search the answer-first and make-the-call tests read, and where it came from */
   query: { text: string; from: 'you' | 'search_console' } | null;
+  /** null: no page given, or no Search Console numbers for this site */
   searches: WritingSearches | null;
+  /** what the owner said about it in an interview, and which of it the draft doesn't use */
   only_you_know: {
     owner_said: number;
     not_in_the_draft?: Array<{ question: string; owner_said: string }>;
@@ -35,6 +51,7 @@ export const writingReads = {
   searches: (site: Site, p: Period, path: string): Promise<PageSearches | null> => pageSearches(site, p, path, 10),
 };
 
+/** A path on this site, from a path or a full address on its own domain. */
 export function pathOn(site: Site, page: string): string {
   const raw = page.trim();
   if (raw.startsWith('/')) return raw.split(/[?#]/)[0] || '/';

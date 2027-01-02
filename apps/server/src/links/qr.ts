@@ -1,5 +1,9 @@
 import { encode } from 'uqr';
 
+/**
+ * A clean, print-ready QR code as SVG: round dots and rounded corner markers. Error correction "Q" (25%) so
+ * it still scans when printed small or slightly damaged.
+ */
 export function qrSvg(text: string, opts: { color?: string; background?: string; size?: number } = {}): string {
   const color = /^#[0-9a-f]{3,8}$/i.test(opts.color ?? '') ? opts.color! : '#111827';
   const bg = /^#[0-9a-f]{3,8}$/i.test(opts.background ?? '') ? opts.background! : '#ffffff';

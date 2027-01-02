@@ -1,3 +1,8 @@
+/**
+ * Curated, legitimate places to get real visitors. Each gets a tracked link, so RankTape shows which ones
+ * actually bring visitors AND buyers. No spam, no fake traffic: follow each place's rules. Places that list
+ * any new product stand in the card above it, counted.
+ */
 interface LaunchPlace {
   id: string;
   name: string;

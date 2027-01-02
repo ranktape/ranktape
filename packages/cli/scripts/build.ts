@@ -1,3 +1,4 @@
+// Builds the single file that `npx ranktape` runs, with the fonts and skills next to it.
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -7,6 +8,7 @@ const dist = join(root, 'dist');
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 
+// Only the open package goes to npm, and only it may tell people `npx ranktape`.
 const open = !(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { private?: boolean }).private;
 const out = await Bun.build({
   entrypoints: [join(root, 'src/main.ts')],
@@ -28,12 +30,16 @@ writeFileSync(file, `#!/usr/bin/env node\n${code}`);
 chmodSync(file, 0o755);
 
 cpSync(join(repo, 'packages/report/fonts'), join(dist, 'fonts'), { recursive: true });
+// A copy, made new each time: a file that left skills/ must not live on here.
 rmSync(join(root, 'skills'), { recursive: true, force: true });
 cpSync(join(repo, 'skills'), join(root, 'skills'), { recursive: true });
+// The plugin brings the two guides that need no account.
 for (const name of ['seo-brain', 'ranktape-grow']) {
   rmSync(join(repo, 'brain/skills', name), { recursive: true, force: true });
   cpSync(join(repo, 'skills', name), join(repo, 'brain/skills', name), { recursive: true });
 }
+// NOTICE is the credit owed to the fonts and icons we use. In the open repo the root's notice is about the
+// whole product, and the one for these parts stands beside the engine.
 const notice = [join(repo, 'packages/engine/NOTICE'), join(repo, 'NOTICE')].find((f) => existsSync(f));
 if (notice) cpSync(notice, join(root, 'NOTICE'));
 console.log(`Built ${file}`);

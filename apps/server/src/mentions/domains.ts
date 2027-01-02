@@ -6,13 +6,22 @@ import { siteNames } from './mentions';
 import { hostLine, workLine } from './line';
 
 const DAY = 86_400_000;
+/** A domain's answer is good for a week; one we couldn't read is tried again after a day. */
 const FRESH_MS = 7 * DAY;
 const RETRY_MS = DAY;
+/** Domains checked at once, for the whole server. */
 const AT_ONCE = 6;
+/** Domains waiting, for the whole server. Past this a card says "busy" and asks again later. */
 const MOST_WAITING = 20_000;
+/** Pause between two questions to the same registry. */
 const REGISTRY_GAP_MS = 1_000;
 const UA = `RankTapeNameCheck/1.0 (+${BOT_INFO_URL})`;
 
+/**
+ * The endings checked for every name: the most used generic ones, the ones builders pick (.io, .ai, .app,
+ * .dev, .so), and the biggest countries. Endings one company owns (.google, .apple) are left out: nobody else
+ * can take them.
+ */
 export const ENDINGS = [
   'com',
   'net',
@@ -74,6 +83,7 @@ export const ENDINGS = [
   'sg',
   'ae',
 ] as const;
+/** The usual look-alikes, on .com only: get<name>.com, <name>app.com… */
 const BEFORE = ['get', 'try', 'use', 'join', 'go'];
 const AFTER = ['app', 'hq', 'ai', 'io', '-app'];
 
@@ -112,24 +122,35 @@ export type Registered = 'yes' | 'no' | 'unknown';
 interface DomainCheck {
   domain: string;
   registered: Registered;
+  /** the registry's registration date, when it gives one */
   created_at: number | null;
   registrar: string;
   ns: string;
+  /** the registry's own record answered (else only DNS) */
   record: boolean;
+  /** the homepage's answer (0: none) */
   http: number;
+  /** where the homepage ended up after its redirects */
   final_host: string;
   title: string;
   sale: boolean;
+  /** the data-site of each RankTape script on the homepage */
   scripts: string;
   checked_at: number;
+  /** when it was last seen free, if it ever was */
   free_at?: number | null;
 }
 
 type DomainKind = 'yours' | 'script' | 'sale' | 'live' | 'empty' | 'free' | 'unknown' | 'checking';
 
+// the network, swappable in tests
+
 interface DomainNet {
+  /** name servers, [] when the name doesn't exist, null when DNS gave no clear answer */
   ns(domain: string): Promise<string[] | null>;
+  /** the registry's record: its JSON, 'free' (404), or null (no answer) */
   rdap(url: string): Promise<Record<string, unknown> | 'free' | null>;
+  /** IANA's list of RDAP servers per ending */
   bootstrap(): Promise<{ services: Array<[string[], string[]]> } | null>;
   page(url: string): Promise<{ status: number; url: string; text: string } | null>;
 }
@@ -142,6 +163,7 @@ const realNet: DomainNet = {
       return (await resolver.resolveNs(domain)).map((n) => n.toLowerCase());
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
+      // NXDOMAIN: no such name in its ending. Anything else (a failing or slow server) says nothing.
       if (code === 'ENOTFOUND' || code === 'ENODATA') return [];
       return null;
     }
@@ -183,16 +205,20 @@ const realNet: DomainNet = {
       });
       return { status: r.status, url: r.url, text: r.text };
     } catch {
+      // No site there is a normal answer for a registered domain: nothing to log.
       return null;
     }
   },
 };
 
 let net: DomainNet = realNet;
+/** Tests answer for the network. */
 export function setDomainNet(n: DomainNet | null): void {
   net = n ?? realNet;
   servers = null;
 }
+
+// which registry keeps an ending
 
 let servers: { at: number; byEnding: Map<string, string> } | null = null;
 
@@ -217,8 +243,12 @@ async function registryFor(domain: string, now: number): Promise<string | null> 
   return base ? `${base.replace(/\/?$/, '/')}domain/${domain}` : null;
 }
 
+/** One question at a time to each registry, with a pause between. */
 const inLine = hostLine(() => REGISTRY_GAP_MS);
 
+// reading the answers
+
+/** The registration date and the registrar's name from an RDAP record (RFC 9083). */
 function readRecord(rec: Record<string, unknown>): { created_at: number | null; registrar: string } {
   const events = Array.isArray(rec.events) ? (rec.events as Array<{ eventAction?: string; eventDate?: string }>) : [];
   const made = events.find((e) => e.eventAction === 'registration')?.eventDate;
@@ -235,6 +265,7 @@ function readRecord(rec: Record<string, unknown>): { created_at: number | null; 
   return { created_at: Number.isFinite(at) ? at : null, registrar };
 }
 
+/** What the homepage says it is. */
 export function readPage(html: string): { title: string; sale: boolean; scripts: string } {
   const title = decodeEntities(/<title[^>]*>([\s\S]{0,400}?)<\/title>/i.exec(html)?.[1] ?? '')
     .replace(/\s+/g, ' ')
@@ -260,6 +291,7 @@ const hostOf = (url: string) => {
 };
 const onList = (host: string, list: string[]) => list.some((d) => host === d || host.endsWith(`.${d}`));
 
+/** Everything about one domain, from the network. Never throws: what couldn't be read says "unknown". */
 export async function checkDomain(domain: string, now = Date.now()): Promise<DomainCheck> {
   const row: DomainCheck = {
     domain,
@@ -280,10 +312,14 @@ export async function checkDomain(domain: string, now = Date.now()): Promise<Dom
     row.registered = 'yes';
     row.ns = ns.slice(0, 4).join(',').slice(0, 300);
   } else if (ns && !ns.length) row.registered = 'no';
+  // The registry's word, when it has a server: for the date and registrar, and to settle an unclear DNS
+  // answer. A name DNS says doesn't exist is taken as free without asking (one registered with no name
+  // servers is rare).
   if (row.registered !== 'no') {
     const url = await registryFor(domain, now);
     if (url) {
       const rec = await inLine(new URL(url).hostname, () => net.rdap(url));
+      // Name servers delegated to it prove it is registered; "not found" only settles an unclear DNS answer.
       if (rec === 'free') {
         if (row.registered === 'unknown') row.registered = 'no';
       } else if (rec) {
@@ -303,6 +339,8 @@ export async function checkDomain(domain: string, now = Date.now()): Promise<Dom
   if (row.ns.split(',').some((n) => onList(n, PARKING_NS)) || onList(row.final_host, MARKETS)) row.sale = true;
   return row;
 }
+
+// the line of domains to check
 
 async function save(r: DomainCheck): Promise<void> {
   await db.run(
@@ -332,14 +370,20 @@ const line = workLine({
   tag: 'domains',
   run: async (domain) => save(await checkDomain(domain)),
 });
+/** Adds domains to the line. False when the line is full (the card says so and asks again later). */
 const want = line.want;
+/** Tests: wait until the line is empty. */
 export const drainDomains = line.drain;
 
+// one site's names
+
+/** A name as a domain label ("Clip Fen" → clipfen, clip-fen), or nothing when it can't be one. */
 export function labelsOf(name: string): string[] {
   const plain = name
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '');
+  // Letters outside a-z would need their own encoding (IDN): not checked yet.
   if (/[^a-z0-9\s.\-_]/.test(plain)) return [];
   const words = plain.split(/[\s.\-_]+/).filter(Boolean);
   const joined = words.join('');
@@ -349,11 +393,13 @@ export function labelsOf(name: string): string[] {
   return [...new Set(out)];
 }
 
+/** Every domain checked for a site's names: up to two names, its endings and the usual look-alikes on .com. */
 export function candidates(names: string[]): Array<{ domain: string; label: string; ending: string; around: boolean }> {
   const out = new Map<string, { domain: string; label: string; ending: string; around: boolean }>();
   const labels = names.flatMap(labelsOf).slice(0, 3);
   const [main] = labels;
   for (const label of labels) {
+    // The joined form gets every ending; a hyphenated one only .com.
     for (const ending of label.includes('-') ? ['com'] : ENDINGS)
       out.set(`${label}.${ending}`, { domain: `${label}.${ending}`, label, ending, around: false });
   }
@@ -369,13 +415,17 @@ export function candidates(names: string[]): Array<{ domain: string; label: stri
 export interface DomainRow {
   domain: string;
   ending: string;
+  /** a look-alike (get…, …app) rather than the name itself */
   around: boolean;
   kind: DomainKind;
   created_at: number | null;
   registrar: string;
+  /** the registry's own record answered */
   record: boolean;
   title: string;
+  /** registered in the last two weeks */
   fresh: boolean;
+  /** the owner said so */
   mark: 'mine' | 'hide' | null;
 }
 
@@ -391,6 +441,9 @@ interface DomainsView {
   free: number;
 }
 
+// names somebody just took
+
+/** How long a registration is news. */
 const NEW_MS = 14 * DAY;
 
 export function isNew(c: Pick<DomainCheck, 'registered' | 'created_at' | 'free_at'>, now: number): boolean {
@@ -401,8 +454,10 @@ export function isNew(c: Pick<DomainCheck, 'registered' | 'created_at' | 'free_a
 
 export interface NewName {
   domain: string;
+  /** the registry's date */
   created_at: number | null;
   free_at: number | null;
+  /** what is there now */
   kind: DomainKind;
 }
 
@@ -414,6 +469,12 @@ const readRow = (c: DomainCheck): DomainCheck => ({
   free_at: c.free_at === null || c.free_at === undefined ? null : Number(c.free_at),
 });
 
+/**
+ * Names like the site's that somebody registered lately. Asked once a night for sites somebody still comes to
+ * (night/night.ts): the names that were free are asked for again over DNS only, which costs nobody anything,
+ * and only one that is taken now is looked at closely. A name never looked at goes into the small line first
+ * and is no news.
+ */
 export async function newNames(site: Site, now = Date.now()): Promise<NewName[]> {
   if (!isPublicDomain(site.domain)) return [];
   const list = candidates((await siteNames(site)).map((n) => n.name).slice(0, 2)).map((c) => c.domain);
@@ -424,6 +485,7 @@ export async function newNames(site: Site, now = Date.now()): Promise<NewName[]>
   const had = new Set(known.map((c) => c.domain));
   want(list.filter((d) => !had.has(d)));
 
+  // Another customer with the same name may have asked an hour ago: that answer is this one's too.
   const old = known.filter((c) => now - c.checked_at > 20 * 3_600_000);
   const free = old.filter((c) => c.registered === 'no').map((c) => c.domain);
   const still: string[] = [];
@@ -431,6 +493,8 @@ export async function newNames(site: Site, now = Date.now()): Promise<NewName[]>
   for (let i = 0; i < free.length; i += 10) {
     const ten = free.slice(i, i + 10);
     const servers = await Promise.all(ten.map((d) => net.ns(d)));
+    // null: DNS gave no clear answer. It says nothing, so nothing is written down and it is asked again
+    // tomorrow.
     ten.forEach((d, j) => (servers[j]?.length ? again.push(d) : servers[j] && still.push(d)));
   }
   if (still.length)
@@ -464,6 +528,7 @@ export async function newNames(site: Site, now = Date.now()): Promise<NewName[]>
     );
 }
 
+/** What one domain is to this site. */
 export function kindFor(
   c: DomainCheck | undefined,
   site: Pick<Site, 'id' | 'domain'> & { settings?: Site['settings'] },
@@ -474,6 +539,7 @@ export function kindFor(
   if (c.registered === 'no') return 'free';
   if (c.registered === 'unknown') return 'unknown';
   const own = siteHost(site.domain);
+  // Today's address, or one the site had before.
   const names = [own, ...(site.settings?.movedFrom ?? [])];
   if (names.includes(c.domain) || c.final_host === own) return 'yours';
   if (c.scripts.split(',').some((s) => names.includes(s) || s === site.id.toLowerCase())) return 'script';
@@ -482,6 +548,7 @@ export function kindFor(
   return 'empty';
 }
 
+/** The card: every domain for the site's names, checking what is missing or old. */
 export async function domainsView(site: Site, now = Date.now()): Promise<DomainsView> {
   const empty = { label: null, rows: [], hidden: 0, checked: 0, total: 0, taken: 0, sale: 0, free: 0 };
   if (!isPublicDomain(site.domain)) return { status: 'private', ...empty };
@@ -534,10 +601,12 @@ export async function domainsView(site: Site, now = Date.now()): Promise<Domains
   };
 }
 
+/** Every domain the card looks at for this site. */
 export async function siteDomains(site: Site): Promise<string[]> {
   return candidates((await siteNames(site)).map((n) => n.name).slice(0, 2)).map((c) => c.domain);
 }
 
+/** The owner: "that's mine", "not related" (hidden), or undo. */
 export async function markDomain(
   siteId: string,
   domain: string,

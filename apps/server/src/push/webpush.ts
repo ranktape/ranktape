@@ -4,11 +4,21 @@ import { decryptSecret, encryptSecret } from '../lib/crypto';
 import { safePost } from '../growth/safe-fetch';
 import { tell } from '../lib/fellback';
 
+/**
+ * Web Push: a notification on the owner's own phone or computer, with no outside account and no app store.
+ *
+ * The browser hands us a "subscription": an address at its maker's push service (Google, Mozilla, Apple,
+ * Microsoft) and two keys. A message is encrypted so that only that browser can read it (RFC 8291), and
+ * signed so the push service knows it comes from this server (RFC 8292). The push service carries bytes it
+ * cannot read.
+ */
+
 const enc = new TextEncoder();
 
 export const b64u = (b: ArrayBuffer | Uint8Array): string =>
   Buffer.from(b instanceof Uint8Array ? b : new Uint8Array(b)).toString('base64url');
 
+/** Reads base64 in either alphabet, with or without padding. Anything else is nothing. */
 export function unb64u(s: string): Uint8Array {
   const clean = s.replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   if (!clean || clean.length > 400 || !/^[A-Za-z0-9_-]+$/.test(clean)) return new Uint8Array(0);
@@ -25,6 +35,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
+/** The same bytes, as the type the browser-style crypto calls ask for. */
 const src = (b: Uint8Array): BufferSource => b as unknown as BufferSource;
 
 async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bits: number): Promise<Uint8Array> {
@@ -34,8 +45,14 @@ async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bits: n
   );
 }
 
+/** Push services refuse anything over 4096 bytes; a notification is a few lines. */
 const MAX_PAYLOAD = 3000;
 
+/**
+ * One message, sealed for one browser ("aes128gcm", RFC 8291). `fixed` exists for the test that reproduces
+ * the RFC's own example byte for byte; in real use the salt and our half of the key agreement are new every
+ * time.
+ */
 export async function encryptPush(
   payload: Uint8Array,
   p256dh: Uint8Array,
@@ -59,6 +76,7 @@ export async function encryptPush(
     ['encrypt'],
   );
   const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 96);
+  // One record: the message, then the mark that says it is the last one.
   const sealed = new Uint8Array(
     await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv: src(nonce), tagLength: 128 },
@@ -73,6 +91,8 @@ export async function encryptPush(
   return concat(head, ourPublic, sealed);
 }
 
+// who we are to the push services
+
 interface Vapid {
   publicKey: string;
   privateKey: CryptoKey;
@@ -80,6 +100,12 @@ interface Vapid {
 let vapid: Promise<Vapid> | null = null;
 const KEPT = 'push:vapid';
 
+/**
+ * Our signing keys, made once and kept in the app database (the private half sealed with the server's own
+ * secret), so nothing has to be typed into a server setting. A browser's subscription is bound to the public
+ * half: if the keys can no longer be read, every subscription made with them is dead, and is forgotten with
+ * them.
+ */
 async function loadVapid(): Promise<Vapid> {
   const kept = await kvGet<{ pub: string; jwk: string }>(KEPT);
   if (kept?.pub && kept.jwk) {
@@ -90,6 +116,8 @@ async function loadVapid(): Promise<Vapid> {
         privateKey: await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']),
       };
     } catch (e) {
+      // Sealed with a secret this server no longer has: new keys are made below, and old subscriptions are
+      // forgotten.
       tell('[push] opening the kept notification keys', 'this server', e);
     }
   }
@@ -114,8 +142,10 @@ async function loadVapid(): Promise<Vapid> {
 
 const keys = (): Promise<Vapid> => (vapid ??= loadVapid().catch((e) => ((vapid = null), Promise.reject(e))));
 
+/** What a browser needs to subscribe to us. */
 export const pushPublicKey = async (): Promise<string> => (await keys()).publicKey;
 
+/** For tests: start again as a server that has just been switched on. */
 export function forgetPushKeys(): void {
   vapid = null;
   tokens.clear();
@@ -123,6 +153,7 @@ export function forgetPushKeys(): void {
 
 const tokens = new Map<string, { value: string; until: number }>();
 
+/** "This is from us", for one push service, good for twelve hours and made again every six. */
 async function signedBy(endpoint: string, now: number): Promise<string> {
   const v = await keys();
   const aud = new URL(endpoint).origin;
@@ -138,6 +169,9 @@ async function signedBy(endpoint: string, now: number): Promise<string> {
   return `vapid t=${t.value}, k=${v.publicKey}`;
 }
 
+// sending
+
+/** The only places a notification is ever sent: the push services of the browser makers. */
 const PUSH_SERVICES = [
   'fcm.googleapis.com',
   'push.services.mozilla.com',
@@ -165,6 +199,7 @@ export function isPushService(endpoint: unknown): endpoint is string {
 export type PushSender = (url: string, body: Uint8Array, headers: Record<string, string>) => Promise<number>;
 const overTheWire: PushSender = (url, body, headers) => safePost(url, body, headers, 10_000);
 let sendWith: PushSender = overTheWire;
+/** For tests: stand in for the push services. With nothing given, the real ones are used again. */
 export const usePushSender = (s?: PushSender): void => void (sendWith = s ?? overTheWire);
 
 export interface Subscription {
@@ -173,6 +208,10 @@ export interface Subscription {
   auth: string;
 }
 
+/**
+ * 'ok': the push service took it. 'gone': the browser no longer has this subscription (the person switched it
+ * off or cleared the browser), so it should be forgotten. 'failed': try again another time.
+ */
 export async function sendPush(
   to: Subscription,
   payload: string,
@@ -185,6 +224,7 @@ export async function sendPush(
   try {
     body = await encryptPush(enc.encode(payload), unb64u(to.p256dh), unb64u(to.auth));
   } catch (e) {
+    // The browser's keys can't seal a message: this subscription is broken, so it is forgotten.
     tell('[push] sealing a message for a browser', new URL(to.endpoint).host, e);
     return 'gone';
   }

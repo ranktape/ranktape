@@ -12,6 +12,7 @@ interface Stair {
   id: StepId;
   x: number;
   w: number;
+  /** the top of the step, from the top of the picture */
   y: number;
 }
 
@@ -24,6 +25,7 @@ export function stairs(width: number, height: number): Stair[] {
   });
 }
 
+/** Where a place stands along the road. */
 export function along(place: number, all: Stair[]): { x: number; stair: Stair } {
   const i = Math.max(
     0,
@@ -32,6 +34,7 @@ export function along(place: number, all: Stair[]): { x: number; stair: Stair } 
   const s = ROAD[i]!;
   const stair = all[i]!;
   const t = Math.min(1, Math.max(0, (s.from - place) / (s.from - s.to)));
+  // First place is one place: its own spot on the step, clear of the flag at the far end.
   return { x: stair.x + (s.id === 'first' ? 0.22 + t * 0.16 : t) * stair.w, stair };
 }
 
@@ -39,14 +42,22 @@ interface Ball extends Dot {
   x: number;
   y: number;
   r: number;
+  /** where it stood in the period before, for the move on opening */
   fromX: number;
   fromY: number;
   move: 'up' | 'down' | 'same' | 'new';
 }
 
+/** Half a place is Google's daily wobble, not a move. */
 export const moveOf = (d: Pick<Dot, 'place' | 'was'>): Ball['move'] =>
   d.was === null ? 'new' : d.was - d.place >= 0.5 ? 'up' : d.place - d.was >= 0.5 ? 'down' : 'same';
 
+/**
+ * Every search a ball on its step, bigger the more often Google showed it, the biggest at the bottom. They
+ * never cover each other: a ball with no room beside its neighbours stands on top of them, and when a step is
+ * full to the top, all of them shrink a little until everyone fits. `sky` is the room kept free above the two
+ * lowest steps, for the words.
+ */
 export function balls(dots: Dot[], width: number, height: number, biggest: number, sky = 0): Ball[] {
   for (let size = biggest; ; size *= 0.88) {
     const out = pile(dots, width, height, size, sky);
@@ -73,6 +84,7 @@ function pile(
     const x = hi > lo ? Math.min(hi, Math.max(lo, want)) : stair.x + stair.w / 2;
     const near = out.filter((o) => Math.abs(o.x - x) < o.r + r + 2);
     let y = stair.y - r - 3;
+    // Up until nothing touches it.
     for (;;) {
       const hit = near.find((o) => (o.x - x) ** 2 + (o.y - y) ** 2 < (o.r + r + 2) ** 2);
       if (!hit) break;
@@ -100,6 +112,10 @@ export interface Box {
   b: number;
 }
 
+/**
+ * The names that fit: the biggest searches first, each over its ball, never over another ball, a name or what
+ * is `kept`.
+ */
 export function names(
   all: Ball[],
   width: number,
@@ -126,6 +142,7 @@ export function names(
   return out;
 }
 
+/** The one search to work on now, in words a beginner can act on. */
 export function nextWords(c: Climb): { q: string; title: string; line: string; to: number } | null {
   const n = c.next;
   if (!n) return null;

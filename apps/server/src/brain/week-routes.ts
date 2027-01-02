@@ -6,6 +6,10 @@ import { HttpError, readJson } from '../lib/http';
 import { addTools, toolArgs } from '../mcp/server';
 import { answerWeek, weekView } from './mine';
 
+/**
+ * The eight questions of the week about one website, its one job, and what came of the earlier ones
+ * (mine.ts).
+ */
 export const weekRoutes = new Hono<AppEnv>();
 
 weekRoutes.get('/:site/week', async (c) => {
@@ -27,6 +31,7 @@ weekRoutes.post('/:site/week/answer', async (c) => {
   }
 });
 
+/** The week in the words an AI needs: the job first, then what it rests on. */
 function weekSaid(w: SiteWeek) {
   const { job, answer } = w;
   return {

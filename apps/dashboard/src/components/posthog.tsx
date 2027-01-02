@@ -5,6 +5,7 @@ import { compact, shortDate, timeAgo } from '../format';
 import { navigate } from '../router';
 import { Button, Confirm, ErrorNote, Field, Input, Progress, Seg, Spinner } from './ui';
 
+/** What the server keeps about a PostHog connection (apps/server/src/connect/posthog.ts PosthogLink). */
 interface PosthogLink {
   region: 'us' | 'eu';
   project: string;
@@ -15,6 +16,10 @@ interface PosthogLink {
   tied: number;
 }
 
+/**
+ * Event names, comma between. PostHog names may have spaces ("Signed Up"), so only commas and new lines
+ * split.
+ */
 const names = (s: string) => [
   ...new Set(
     s
@@ -24,6 +29,10 @@ const names = (s: string) => [
   ),
 ];
 
+/**
+ * PostHog: the actions an owner already sends there come here too, each joined to the visit that brought the
+ * person. One form to connect, and once connected, how many came and how many found their visit.
+ */
 export function PosthogCard() {
   const { base, isAdmin } = useApp();
   const q = useData<{ link: PosthogLink | null; onePress: boolean }>(`${base}/posthog`);
@@ -37,6 +46,7 @@ export function PosthogCard() {
     );
   const link = q.data.link;
   const onePress = q.data.onePress && !byKey;
+  // Not connected: what it is and one button. The form opens when somebody wants it.
   const form = !link && !onePress;
   return (
     <section className="card p-6">
@@ -132,6 +142,8 @@ function Connected({ link, canChange, onChange }: { link: PosthogLink; canChange
             removed = (await send<{ removedInPosthog: boolean }>('DELETE', `${base}/posthog`)).removedInPosthog;
           });
           if (!ok) return;
+          // Our side is gone either way; if PostHog didn't answer, its copy of our destination is still
+          // there.
           toast(
             removed ? 'PostHog disconnected' : 'Disconnected here. Delete the "RankTape" destination in PostHog too.',
             removed ? 'good' : 'info',
@@ -146,6 +158,7 @@ function Connected({ link, canChange, onChange }: { link: PosthogLink; canChange
   );
 }
 
+/** People who can look but not change anything (the demo, some teammates) see the same form, switched off. */
 function ConnectForm({ readOnly, onDone }: { readOnly: boolean; onDone: () => void }) {
   const { base } = useApp();
   const [region, setRegion] = useState<'us' | 'eu'>('us');

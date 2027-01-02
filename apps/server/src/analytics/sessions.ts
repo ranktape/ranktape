@@ -9,6 +9,11 @@ import { STUCK_SQL, UNSURE_SQL, VERDICT_SQL, VERDICTS, RULES, type Verdict } fro
 import { msOf, withEarlier, type Earlier } from './earlier';
 import { NET_REVENUE, SALE } from './money';
 
+/**
+ * Every number in the dashboard can be opened to show the actual visits behind it. A visit's timeline reads
+ * like a story: arrived from Reddit → read the blog for 3 min → hesitated on "Start Pro" → copied the price →
+ * bought.
+ */
 export type SessionSort = 'recent' | 'value' | 'intent' | 'frustration' | 'duration' | 'pages';
 export type SessionHas = 'revenue' | 'frustration' | 'hesitation' | 'conversion' | 'identified' | 'ready' | 'bounced';
 
@@ -16,6 +21,7 @@ export interface SessionRow {
   session_id: string;
   visitor_id: string;
   name: string;
+  /** the animal in the name, so the screen can show its picture */
   animal?: string;
   hue: number;
   started: string;
@@ -35,31 +41,51 @@ export interface SessionRow {
   os: string;
   link_id: string;
   user_id: string;
+  /** how they found the site, as told by the browser: the site and page that sent them, the campaign, the AI */
   referrer_host: string;
   referrer_path: string;
   utm_campaign: string;
   utm_term: string;
   ai_engine: string;
   region: string;
+  /**
+   * how the source is known: "link" for the owner's own tracked links, "in_app" for an app's own browser,
+   * "tag", "referrer", "click_id"... On a visit with no trail, "reopen": a tab that was already open, picked
+   * up again.
+   */
   via: string;
+  /**
+   * Only on a visit that arrived with no trail (channel "direct"). An object: the person had been here
+   * before, and this is what first brought them. null: this was their first visit. Left out: we can't tell
+   * (see earlier.ts).
+   */
   earlier?: Earlier | null;
   intent: number;
   frustration: number;
   hesitation: number;
+  /** what the visit was, in a word (see verdict.ts) */
   verdict: Verdict;
+  /** the last thing they did that the site counts, for verdict "acted" */
   did: string;
+  /** seconds looking: the page in front and someone there. duration_s is time open. */
   looking_s: number;
+  /** deepest scroll, % */
   scroll: number;
   angry_clicks: number;
   dead_clicks: number;
   errors: number;
+  /** pauses of 1.5 s+ on a button without pressing it */
   pauses: number;
+  /** times they went to another tab and came back */
   tab_switches: number;
+  /** 1 if they moved the mouse up to leave */
   moved_to_leave: number;
   copies: number;
+  /** buying pages seen (pricing, sign-up, checkout…) */
   buying_pages: number;
 }
 
+/** The facts as the database names them; tidy() gives them their readable names. */
 interface RawSession
   extends Omit<
     SessionRow,
@@ -111,6 +137,10 @@ function tidy(r: RawSession): SessionRow {
   };
 }
 
+/**
+ * A visit's facts and scores, one row per session_id. Never alias to a real column name here except the ones
+ * already returned as such (revenue, channel…): see the ClickHouse note in clickhouse.ts.
+ */
 const SESSION_AGG = `
   any(visitor_id) AS visitor_id, toString(min(ts)) AS started, toString(max(ts)) AS ended,
   dateDiff('second', min(ts), max(ts)) AS duration_s, countIf(type = 'pageview') AS pages,
@@ -129,6 +159,7 @@ const SESSION_AGG = `
   argMaxIf(name, ts, type = 'event' AND name NOT LIKE 'Outbound%') AS did,
   dateDiff('second', max(ts), now()) AS quiet_s`;
 
+/** Wraps a query that groups by session_id with SESSION_AGG: adds the verdict, judged from those columns. */
 const judged = (grouped: string) => `SELECT *, ${VERDICT_SQL} AS verdict FROM (${grouped})`;
 
 export async function listSessions(
@@ -154,6 +185,7 @@ export async function listSessions(
     params.visitor = o.visitor;
     extra = ' AND visitor_id = {visitor:String}';
   }
+  // The same rules as the verdict, so "Got stuck" and "Hesitated" list exactly the visits the words are on.
   const having =
     o.has === 'revenue'
       ? 'revenue > 0'
@@ -167,7 +199,9 @@ export async function listSessions(
               ? 'events > 0'
               : o.has === 'identified'
                 ? "user_id != ''"
-                : o.has === 'bounced'
+                : // The bounce on the dashboard: one page, under 10 seconds, nothing done (stats.ts counts it the same
+                  // way).
+                  o.has === 'bounced'
                   ? 'pages <= 1 AND ms < 10000 AND events = 0'
                   : '1';
   const order =
@@ -187,9 +221,14 @@ export async function listSessions(
     params.verdict = o.verdict;
     only = ' AND verdict = {verdict:String}';
   }
+  // Filters on aggregated values go in the outer query (aliases like "revenue" shadow real columns inside).
   const inner = `SELECT * FROM (${judged(`SELECT session_id, ${SESSION_AGG} FROM ${EVENTS} WHERE ${where}${extra} GROUP BY session_id HAVING pages > 0`)}) WHERE ${having}${only}`;
+  // The newest visits, with nothing to pick them by: the most asked (Home, the people behind a row). On a big
+  // site, adding up every visit of the month to show the last five took seconds.
   const newest = order === 'started DESC' && having === '1' && !only;
   const [sessions, total] = await Promise.all([
+    // While the visits are being counted, the ones with no trail are traced back to what first brought the
+    // person.
     (newest
       ? newestVisits<RawSession>(
           where + extra,
@@ -207,6 +246,8 @@ export async function listSessions(
       const list = rows.map(tidy);
       return o.earlier === false ? list : withEarlier(site, list, p.from, p.to);
     }),
+    // A visit is listed when it opened a page (HAVING pages > 0), so with nothing else to pick by, they are
+    // counted straight from the page views.
     newest
       ? query<{ n: number }>(
           `SELECT uniqExact(session_id) AS n FROM ${EVENTS} WHERE ${where}${extra} AND ${OPENED_PAGE}`,
@@ -217,8 +258,17 @@ export async function listSessions(
   return { total: Number(total[0]?.n ?? 0), sessions };
 }
 
+/** How far back the newest visits are looked for first; each try looks 8 times further, up to the whole dates. */
 const NEWEST_FIRST_LOOK_MS = 6 * 3_600_000;
 
+/**
+ * The newest visits in the dates (`skip` of them left out, then `take`), the same rows the full query gives,
+ * without adding up every visit. The last few hours are looked at first: the visits that began in them,
+ * newest first. A visit that began inside a stretch has all its rows there, so its facts are worked out over
+ * the whole dates and match. When the stretch holds too few visits, or one of those picked began earlier (it
+ * went on into the stretch, so it was picked by its later rows), it looks 8 times further back, ending with
+ * the whole dates: the full query.
+ */
 export async function newestVisits<R extends { started: string }>(
   where: string,
   base: Record<string, unknown>,
@@ -253,6 +303,10 @@ export async function newestVisits<R extends { started: string }>(
   }
 }
 
+/**
+ * How many visits got each word, for the picture on Behaviour. `held`: also in the days these are held
+ * against, so what grew and what shrank can be said; `before` is null where nobody was counting yet.
+ */
 export async function verdictMix(
   site: Site,
   p: Period,
@@ -287,10 +341,12 @@ interface TimelineItem {
   kind: 'page' | 'event' | 'revenue' | 'identify' | 'rage' | 'dead' | 'hesitate' | 'copy' | 'error' | 'exit';
   path: string;
   label: string;
+  /** seconds on page / hover time / revenue amount */
   value?: number;
   detail?: Record<string, string | number>;
 }
 
+/** One visit, minute by minute. `around` (a timestamp) makes the lookup fast on big sites. */
 export async function sessionTimeline(site: Site, sessionId: string, around?: number) {
   const params: Record<string, unknown> = { site: site.id, sid: sessionId, keyRe: keyPageRe(site) };
   let range = '';
@@ -330,6 +386,7 @@ export async function sessionTimeline(site: Site, sessionId: string, around?: nu
     ),
   ]);
   if (!summary[0]) return null;
+  // Time on each page = engagement reported for that pageview.
   const perPage = new Map<string, { ms: number; scroll: number; lcp: number }>();
   for (const r of rows) {
     if (r.type !== 'engagement') continue;
@@ -398,6 +455,7 @@ export async function sessionTimeline(site: Site, sessionId: string, around?: nu
   return { session: traced ?? session, timeline: items };
 }
 
+/** A visitor (or identified user) across all their visits. */
 export async function visitorProfile(site: Site, opts: { visitorId?: string; userId?: string }) {
   let visitorIds: string[] = [];
   let profile = null;

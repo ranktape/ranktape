@@ -6,6 +6,15 @@ import { onlineOnPath } from '../live/live';
 import type { Period } from '../api/period';
 import { confidenceOf, pDiff } from '../api/insights';
 
+/**
+ * The live page view: the customer's real page with their visitors' clicks on it, and why people leave it. No
+ * recordings, no mouse trails, no typed text. Only which element got clicked, how far people scrolled, and
+ * whether the page was the last one they saw.
+ *
+ * "Why people leave" compares people who hit something with people who did not, on the same page. A reason
+ * only shows when those who hit it really left more often.
+ */
+
 export interface PageFilters {
   device?: string;
   country?: string;
@@ -13,6 +22,7 @@ export interface PageFilters {
 
 const clean = (v: string | undefined, max: number) => (v && v.length <= max ? v : undefined);
 
+/** One page of the site, the way every Watch reader names it: starts with one slash, no slash at the end. */
 export function cleanPath(p: string | undefined): string {
   if (!p || !p.startsWith('/') || p.startsWith('//') || p.length > 500) return '/';
   return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
@@ -40,15 +50,19 @@ function where(site: Site, p: Period, path: string | null, f: PageFilters) {
   return { where: w, params };
 }
 
+// pages
+
 interface WatchPage {
   path: string;
   views: number;
   visitors: number;
+  /** people who ended their visit on this page */
   exits: number;
   exitRate: number;
   clicks: number;
   rage: number;
   dead: number;
+  /** on it right now */
   online: number;
 }
 
@@ -81,6 +95,8 @@ export async function watchPages(site: Site, p: Period, limit = 30): Promise<Wat
   });
 }
 
+// clicks on one page
+
 interface ClickedElement {
   s: string;
   l: string;
@@ -89,6 +105,7 @@ interface ClickedElement {
   people: number;
   rage: number;
   dead: number;
+  /** average position on the element and on the page, 0-1000 */
   ex: number;
   ey: number;
   px: number;
@@ -113,6 +130,7 @@ export async function pageClicks(site: Site, p: Period, path: string, f: PageFil
        FROM ${CLICKS} WHERE ${w} GROUP BY s ORDER BY if(clicks > 0, clicks, rage + dead) DESC, s LIMIT 60`,
       params,
     ),
+    // No points asked for (the AI tool, the lens): no second trip to the database.
     opts.points === 0
       ? Promise.resolve([])
       : query<ClickPoint>(
@@ -123,6 +141,10 @@ export async function pageClicks(site: Site, p: Period, path: string, f: PageFil
   return { elements, points };
 }
 
+/**
+ * % of page views that reached each tenth of the page: reached[0] = the top (100), reached[10] = the very
+ * bottom.
+ */
 export async function scrollReach(site: Site, p: Period, path: string, f: PageFilters): Promise<number[]> {
   const { where: w, params } = where(site, p, path, f);
   const rows = await query<{ t: number; n: number }>(
@@ -140,6 +162,12 @@ export async function scrollReach(site: Site, p: Period, path: string, f: PageFi
   return out;
 }
 
+/**
+ * Where the people who left the site from this page stopped: of the views that were the last page of a visit
+ * that didn't buy (exitsOf), how many got no further down than each tenth of the page (left[0] = the top
+ * tenth, left[10] = the very bottom). views and exits count the same views as whyLeave, so the lens on the
+ * real page and the Watch screen say the same "left from here".
+ */
 export async function whereTheyLeave(
   site: Site,
   p: Period,
@@ -167,8 +195,11 @@ export async function whereTheyLeave(
   return { views, exits, left };
 }
 
+// why people leave
+
 interface LeaveReason {
   id: string;
+  /** which picture to show */
   kind:
     | 'slow'
     | 'angry'
@@ -183,17 +214,27 @@ interface LeaveReason {
     | 'source'
     | 'language'
     | 'away';
+  /** three or four plain words */
   title: string;
+  /** the number that tells the story, like 2.3× */
   stat: string;
   statLabel: string;
+  /** one sentence: what is probably going on in their head */
   mind: string;
+  /** one sentence: what to do */
   fix: string;
+  /** people it touched */
   people: number;
+  /** people who probably would have stayed. */
   lost: number;
+  /** how it ranks against the others */
   weight: number;
   confidence: 'high' | 'medium' | 'low';
+  /** where it happens on the page */
   element?: { s: string; l: string };
+  /** who it is about */
   segment?: { dim: 'country' | 'device' | 'source' | 'lang'; value: string };
+  /** rough money at stake per month */
   money?: number;
 }
 
@@ -214,6 +255,7 @@ const FLAGS = {
   price: 'pc > 0',
 };
 
+/** The last page of each visit that did not buy. Someone who paid and closed the tab did not leave on us. */
 function exitsOf(wAll: string): string {
   return `SELECT argMax(pageview_id, ts) FROM ${EVENTS} WHERE ${wAll} AND type = 'pageview' AND session_id NOT IN (SELECT session_id FROM ${EVENTS} WHERE ${wAll} AND type = 'revenue') GROUP BY session_id`;
 }
@@ -224,6 +266,7 @@ function flagColumns(): string {
     .join(', ');
 }
 
+/** One row per page view of this page, with what happened during it. */
 function viewsQuery(w: string, wAll: string, wSignals: string): string {
   return `SELECT pageview_id, sum(rage_clicks) AS rc, sum(dead_clicks) AS dc, sum(errors) AS er, sum(hesitations) AS hz, sum(tab_aways) AS ta,
             max(lcp_ms) AS lcp, max(scroll_pct) AS depth, sum(engaged_ms) AS active_ms,
@@ -310,7 +353,9 @@ interface WhyLeave {
   people: number;
   exits: number;
   exitRate: number;
+  /** half of people left within this time */
   medianMs: number;
+  /** of those who left, how many within 5 seconds */
   instantShare: number;
   bought: number;
   buyRate: number;
@@ -332,16 +377,21 @@ export interface CountryRow extends SegmentRow {
   lcp: number;
   medianMs: number;
   buyRate: number;
+  /** what stands out about this country, when something does */
   note: '' | 'slow' | 'leaves' | 'buys';
 }
 
 export async function whyLeave(site: Site, p: Period, path: string, f: PageFilters): Promise<WhyLeave> {
   const { where: w, params } = where(site, p, path, f);
   const all = where(site, p, null, f);
+  // The signals table has no country or screen, so it is read by page and time only.
   const sig = where(site, p, path, {});
   const views = viewsQuery(w, all.where, sig.where);
   const moneyWhere = all.where;
 
+  // Each read below works out the last page of every visit on the site again (exitsOf), the costly part on a
+  // big site, so reads over the same rows are asked together: the page's totals with its flags, and the three
+  // splits at once.
   const [[totals], elements, signals, errors, splits, countries, siteLang] = await Promise.all([
     query<
       {
@@ -378,6 +428,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
       `SELECT selector AS s, count() AS n FROM ${SIGNALS} WHERE ${sig.where} AND kind = 'error' GROUP BY s ORDER BY n DESC LIMIT 1`,
       sig.params,
     ),
+    // Segments use the whole visit's attributes, stored on the page view row.
     query<SplitRow>(splitsSql(w, all.where), params),
     query<{ code: string; views: number; exits: number; lcp: number; median_ms: number; bought: number }>(
       `SELECT c AS code, count() AS views, countIf(is_exit) AS exits, round(quantileIf(0.75)(lcp, lcp > 0)) AS lcp, round(medianIf(active_ms, active_ms > 0)) AS median_ms, uniqExactIf(sid, bought_it) AS bought
@@ -402,6 +453,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
   const sources = splitOf(splits, 'source', 12);
   const langs = splitOf(splits, 'lang', 12);
   const days = Math.max(1, (p.to.getTime() - p.from.getTime()) / 86_400_000);
+  // What one person who stays is worth on this page. Conservative: we expect to win back half.
   const stayed = Math.max(1, t.views - t.exits);
   const valuePerStay = t.revenue > 0 ? t.revenue / stayed : 0;
   const monthlyRevenue = (t.revenue / days) * 30;
@@ -410,6 +462,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
 
   const reasons: LeaveReason[] = [];
 
+  /** A reason counts only when people who hit it clearly left more than people on this page who did not. */
   const compare = (nWith: number, xWith: number, nWithout: number, xWithout: number) => {
     if (nWith < 8 || nWithout < 8) return null;
     const a = xWith / nWith;
@@ -461,6 +514,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
   withFlag('doubt', 'doubt', 'doubt', topSignal('hesitate'));
   withFlag('price', 'price', 'compare');
   withFlag('away', 'away', 'away');
+  // Speed compares slow views with fast views (views with no speed reading are left out).
   {
     const c = compare(fl.slow_n ?? 0, fl.slow_x ?? 0, fl.fast_n ?? 0, fl.fast_x ?? 0);
     if (c)
@@ -480,6 +534,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
       });
   }
 
+  // The main button sits below where most people stop.
   const reach = await scrollReach(site, p, path, f);
   const mainButton = elements.filter((e) => e.i && e.clicks > 0 && e.py > 150).sort((a, b) => b.clicks - a.clicks)[0];
   if (mainButton && reach.length) {
@@ -503,6 +558,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
     }
   }
 
+  // Leaving within seconds is a fact, not a comparison: show it when it is a big part of everyone leaving.
   const instantShare = t.exits ? Math.round((t.instant / t.exits) * 100) : 0;
   if (t.exits >= 20 && instantShare >= 30) {
     reasons.push({
@@ -520,6 +576,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
     });
   }
 
+  // Groups of people who leave more than everyone else on this page.
   const segment = (
     id: 'phone' | 'place' | 'source' | 'language',
     kind: LeaveReason['kind'],
@@ -567,6 +624,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
         segment('language', 'language', 'lang', l.name, l.views, l.exits, WORDS.language.title);
 
   reasons.sort((a, b) => b.weight - a.weight);
+  // Don't let one kind of reason fill the list: at most two sources and two countries.
   const seen: Record<string, number> = {};
   const varied = reasons.filter((r) => {
     if (r.kind !== 'source' && r.kind !== 'place') return true;
@@ -574,6 +632,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
     return seen[r.kind]! <= 2;
   });
 
+  // Countries: what stands out compared with everyone else on this page. Only real differences get a note.
   const countryRows: CountryRow[] = countries.map((c) => {
     let note: CountryRow['note'] = '';
     if (c.views >= 15) {
@@ -619,6 +678,7 @@ export async function whyLeave(site: Site, p: Period, path: string, f: PageFilte
 
 type SplitDim = 'device' | 'source' | 'lang';
 interface SplitRow {
+  /** which split the row belongs to: grouping(device, source, lang) is 3 for device, 5 for source, 6 for lang */
   g: number;
   device: string;
   source: string;
@@ -628,11 +688,16 @@ interface SplitRow {
 }
 const SPLIT_OF: Record<SplitDim, number> = { device: 3, source: 5, lang: 6 };
 
+/**
+ * This page's views and exits by device, by source and by language, in one read (one exitsOf instead of
+ * three).
+ */
 function splitsSql(w: string, wAll: string): string {
   return `SELECT grouping(device, source, lang) AS g, device, source, lang, count() AS views, countIf(pageview_id IN (${exitsOf(wAll)})) AS exits
           FROM ${EVENTS} WHERE ${w} AND type = 'pageview' GROUP BY GROUPING SETS ((device), (source), (lang))`;
 }
 
+/** One split's rows, the most viewed first, as many as were asked for. */
 export function splitOf(
   rows: SplitRow[],
   dim: SplitDim,
@@ -645,9 +710,12 @@ export function splitOf(
     .slice(0, limit);
 }
 
+// raw data for the customer's own AI
+
 export const RAW_KINDS = ['clicks', 'pageviews'] as const;
 export type RawKind = (typeof RAW_KINDS)[number];
 
+/** Raw rows, for the customer's own AI. Visitors stay anonymous: a visit id, never a person. */
 export async function rawRows(
   site: Site,
   p: Period,
@@ -675,8 +743,11 @@ export async function rawRows(
   );
 }
 
+// signed links
+
 const sign = (kind: string, body: string) => hmac(config.appSecret, `${kind}|${body}`, 'hex').slice(0, 24);
 
+/** Lets our script on the customer's real page read that site's click map for a short while. Nothing else. */
 export function viewToken(site: Site, now = Date.now(), ttlMs = 2 * 3_600_000): string {
   const body = `${site.id}.${Math.floor((now + ttlMs) / 1000).toString(36)}`;
   return `${body}.${sign('view', body)}`;

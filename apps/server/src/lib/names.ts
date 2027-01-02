@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 
+/**
+ * Friendly anonymous names for live visitors ("sunny otter"), so the live view feels human without knowing
+ * who anyone is. Same visitor → same name and color for the whole visit.
+ */
 const ADJECTIVES = [
   'amber',
   'azure',
@@ -204,8 +208,11 @@ const ANIMALS = [
 ];
 
 export interface AnonName {
+  /** "sunny otter" */
   name: string;
+  /** "otter": the UI picks an icon from this */
   animal: string;
+  /** 0–359: avatar color */
   hue: number;
 }
 
@@ -218,6 +225,10 @@ export function anonName(visitorId: string): AnonName {
   return { name: `${adj} ${animal}`, animal, hue: h.readUInt16BE(4) % 360 };
 }
 
+/**
+ * The same face for the same visitor everywhere (the replay, the chart's buyers), without giving their id
+ * away.
+ */
 export function faceSeed(visitorId: string): string {
   return createHash('sha256')
     .update('face|' + visitorId)

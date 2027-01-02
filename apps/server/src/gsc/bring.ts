@@ -22,6 +22,15 @@ import {
 import { SOON, again } from './patience';
 import { analyticsToo } from '../connect/connect';
 
+/**
+ * "Bring my sites from Google": one consent, and every site the person can see in Search Console becomes a
+ * site here, connected, with its last 90 days of searches coming in.
+ */
+
+/**
+ * One site per domain, from Search Console's list: owners' first, a sub-folder property skipped (it isn't a
+ * site).
+ */
 export function domainsFromProperties(props: GscProperty[]): Array<{ domain: string; property: string }> {
   const found = new Map<string, { domain: string; property: string; owner: boolean }>();
   for (const p of props) {
@@ -44,6 +53,8 @@ export function domainsFromProperties(props: GscProperty[]): Array<{ domain: str
       seen.owner ||= owner;
       continue;
     }
+    // The whole-domain property when there is one, so every page of the site counts (matchProperty's own
+    // order).
     found.set(parsed.domain, {
       domain: parsed.domain,
       property: matchProperty(parsed.domain, props) ?? p.siteUrl,
@@ -55,9 +66,17 @@ export function domainsFromProperties(props: GscProperty[]): Array<{ domain: str
     .map(({ domain, property }) => ({ domain, property }));
 }
 
+/**
+ * How many of somebody's websites are asked for their clicks before the first is chosen, and how long the
+ * person waits for it.
+ */
 const ASKED = 30;
 const WAIT_MS = 5_000;
 
+/**
+ * The ones Google sends the most people to first; those it doesn't answer for stay in their order, after
+ * them.
+ */
 async function busiestFirst<T extends { domain: string; property: string }>(wanted: T[], token: string): Promise<T[]> {
   const clicks = new Map<string, number>();
   const asked = wanted
@@ -73,6 +92,10 @@ async function busiestFirst<T extends { domain: string; property: string }>(want
   return [...wanted].sort((a, b) => (clicks.get(b.domain) ?? 0) - (clicks.get(a.domain) ?? 0));
 }
 
+/**
+ * Saves Google's lasting access on a site and remembers which property is its own. Both connect paths use
+ * this.
+ */
 export async function connectSearchConsole(
   site: Site,
   tokens: GoogleTokens,
@@ -81,10 +104,12 @@ export async function connectSearchConsole(
   account: string | null,
   userId: string | null,
 ): Promise<void> {
+  // "webmasters" on its own is the wider permission; "webmasters.readonly" can't submit anything.
   const canSubmit = (tokens.scope ?? '').split(/\s+/).includes(GSC_WRITE_SCOPE);
   await leaveOther(site, property);
   const i = await saveIntegration(site.id, 'gsc', {
     secret: tokens.refresh_token,
+    // Ours from now on, even where Composio held it before.
     config: {
       via: 'oauth',
       property,
@@ -99,8 +124,9 @@ export async function connectSearchConsole(
   cacheAccessToken(i.id, tokens.access_token, tokens.expires_in);
 }
 
-export type Skipped = { plan: number; taken: number; proof: number; other: number };
+export type Skipped = { taken: number; proof: number; other: number };
 
+/** Where the person lands, as codes and counts only: the screen writes the words (see searchConnect.ts). */
 export function landing(added: string[], skipped: Skipped): string {
   const left = Object.entries(skipped)
     .filter(([, n]) => n > 0)
@@ -111,6 +137,7 @@ export function landing(added: string[], skipped: Skipped): string {
 }
 
 export async function bringSites(user: User, tokens: GoogleTokens, data: Record<string, unknown>): Promise<string> {
+  // Google's consent lets people untick Search Console; then they are simply signed in, nothing is added.
   if (!tokens.scope?.includes('webmasters')) return '/?brought=permission';
   if (!tokens.refresh_token) return '/?brought=retry';
   let props: GscProperty[];
@@ -131,15 +158,14 @@ export async function bringSites(user: User, tokens: GoogleTokens, data: Record<
   if (wanted.filter((w) => !places.has.has(w.domain)).length > places.left)
     wanted = await busiestFirst(wanted, tokens.access_token);
   const added: Site[] = [];
-  const skipped: Skipped = { plan: 0, taken: 0, proof: 0, other: 0 };
+  const skipped: Skipped = { taken: 0, proof: 0, other: 0 };
   for (const w of wanted) {
     let site: Site;
     try {
       site = await addSiteFor(principal, { domain: w.domain, timezone });
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 0;
-      if (status === 402) skipped.plan++;
-      else if (status === 409) skipped.taken++;
+      if (status === 409) skipped.taken++;
       else if (status === 403) skipped.proof++;
       else {
         skipped.other++;
@@ -157,6 +183,7 @@ export async function bringSites(user: User, tokens: GoogleTokens, data: Record<
     );
     added.push(site);
   }
+  // One site after another, so one person bringing twenty sites doesn't ask Google twenty things at once.
   void (async () => {
     if (added[0])
       await shareKey(added[0], account, tokens).catch(

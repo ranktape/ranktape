@@ -20,6 +20,13 @@ import { Icon } from './icons';
 import { BrandIcon, SiteIcon } from './logos';
 import { Delta } from './ui';
 
+/**
+ * The report a client opens. It answers in the order they ask: did it go well, what does it look like, where
+ * do we stand, what did you do, what is next. Everything can be played with, and nothing has to be: read top
+ * to bottom it makes sense on its own, on a phone, on paper. The maker sees the same page, and writes on it
+ * in place.
+ */
+
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayWords = (d: string, week = false) => {
@@ -28,6 +35,7 @@ const dayWords = (d: string, week = false) => {
 };
 const full = (n: number) => Math.round(n).toLocaleString('en-US');
 
+/** What the maker can change, right on the page. Without it, this is what the client sees. */
 interface ReportEdit {
   onNote: (note: string) => void;
   onNext: (next: ReportStep[]) => void;
@@ -74,6 +82,7 @@ function Part({
   );
 }
 
+/** The period day by day, the one before as a dashed line, and a flag on each day something went live. */
 function MonthLine({
   days,
   unit,
@@ -227,6 +236,7 @@ function MonthLine({
   );
 }
 
+/** Drag from the time before to now, and every search walks to where it stands. It walks once by itself. */
 function Climb({ rows, before, now }: { rows: ReportClimb[]; before: string; now: string }) {
   const [t, setT] = useState(1);
   const ref = useRef<HTMLDivElement>(null);
@@ -252,6 +262,7 @@ function Climb({ rows, before, now }: { rows: ReportClimb[]; before: string; now
       { threshold: 0.35 },
     );
     seen.observe(el);
+    // On paper it stands where it stands now.
     const paper = () => {
       touched.current = true;
       setT(1);
@@ -334,6 +345,7 @@ const DID: Record<ReportWork['verdict'], { word: string; icon: string; tone: str
   too_early: { word: 'Too early to tell', icon: '', tone: 'text-muted' },
 };
 
+/** Text that is written where it is read. It saves when you leave it. */
 function Write({
   value,
   onSave,
@@ -457,6 +469,7 @@ export function ReportView({
         ]
       : []),
   ];
+  // One button asks to be pressed; the others wait their turn.
   const first = words.next.find((s) => !replies.yes[s.id])?.id;
   const aiMax = Math.max(...f.ai.from.map((a) => a.people), 1);
   return (
@@ -763,7 +776,7 @@ export function ReportView({
                 maxLength={600}
                 aria-label="Write back"
                 placeholder={words.by.name ? `Ask ${words.by.name} anything` : 'Ask anything'}
-                className="omh-field h-12 w-full min-w-0 shrink-0 bg-hover px-4 text-[17px] sm:w-auto sm:flex-1 sm:shrink"
+                className="rt-field h-12 w-full min-w-0 shrink-0 bg-hover px-4 text-[17px] sm:w-auto sm:flex-1 sm:shrink"
               />
               <button
                 type="submit"

@@ -28,8 +28,10 @@ function userId(c: Ctx): string | null {
 
 const kinds = () => Object.entries(ALERT_KINDS).map(([id, k]) => ({ id, label: k.label, about: k.about }));
 
+/** A signed-in person, as opposed to a key or a connected AI. */
 const isPerson = (c: Ctx): boolean => c.get('principal')?.kind === 'user';
 
+/** Said to whoever added a place that now waits for the owner, so they can pass it on word for word. */
 const waitNote = (site: { domain: string }, a: Alert): string | undefined =>
   waitsForOwner(a)
     ? `Nothing is sent to the new Slack, Discord or webhook address yet: a place added by an AI or a key is saved, and waits for the owner. Tell them: open ${config.appUrl}/?site=${encodeURIComponent(site.domain)}&view=alerts and press Allow.`
@@ -43,6 +45,7 @@ alertRoutes.get('/:site/alerts', async (c) => {
   return c.json({ alerts: alerts.map(alertView), recent, kinds: kinds() });
 });
 
+/** Create an alert. Webhook destinations get a signing secret, shown only in this response. */
 alertRoutes.post('/:site/alerts', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   const body = (await readJson<AlertInput>(c)) ?? {};
@@ -71,6 +74,7 @@ alertRoutes.delete('/:site/alerts/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+/** "Allow": the owner says yes to the places an AI added. Only a person can. */
 alertRoutes.post('/:site/alerts/:id/allow', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   personOnly(c, 'allow a new place to send alerts');
@@ -86,6 +90,8 @@ alertRoutes.post('/:site/alerts/:id/test', async (c) => {
   const a = await getAlert(site.id, c.req.param('id'));
   if (!a) throw new HttpError(404, 'Alert not found');
   const delivered = await testAlert(site, a);
+  // Places still waiting for the owner are not sent to, so they don't count against the test. But a test that
+  // reached nobody is not a pass.
   const open = a.channels.filter((ch) => ch.type === 'email' || !ch.pending);
   return c.json({
     ok: reachedAll(open, delivered),
@@ -94,6 +100,10 @@ alertRoutes.post('/:site/alerts/:id/test', async (c) => {
   });
 });
 
+/**
+ * Did a test reach everything it was sent to? The people an alert names are told by email and on their own
+ * devices: either one arriving means they were reached. Every other place has to answer for itself.
+ */
 export function reachedAll(open: Array<{ type: string }>, delivered: string[]): boolean {
   if (!open.length) return false;
   const places = open.filter((ch) => ch.type !== 'email').length;
@@ -101,6 +111,8 @@ export function reachedAll(open: Array<{ type: string }>, delivered: string[]): 
   const people = open.length > places;
   return answered === places && (!people || delivered.includes('email') || delivered.includes('device'));
 }
+
+// AI tools
 
 addTools(({ tool, access, principal }) => {
   tool(
@@ -151,6 +163,7 @@ addTools(({ tool, access, principal }) => {
       const by =
         principal.kind === 'user' ? principal.user.id : principal.kind === 'oauth' ? principal.grant.userId : null;
       try {
+        // Over MCP it is always an AI asking, whoever it is signed in as.
         const { alert } = await createAlert(
           site,
           { kind: a.kind, name: a.name, config: a.config, channels },

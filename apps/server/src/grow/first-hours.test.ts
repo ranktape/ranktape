@@ -3,15 +3,17 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-first-hours-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-first-hours-'));
 
 const { comparable, firstHours, sayFirstHours } = await import('./first-hours');
 
+/** `n` visits in every quarter of an hour of the `days` before the release. */
 const steady = (days: number, n: number) =>
   new Map(Array.from({ length: days * 96 }, (_, i) => [-i - 1, n] as [number, number]));
 
 describe('the first hours of a release', () => {
   test('visits are added up from the release, and what was already under way is left out', () => {
+    // Quarter -1 is a visit that began before the release: not one of its visits.
     const x = firstHours(
       new Map([
         [-1, 9],
@@ -32,6 +34,7 @@ describe('the first hours of a release', () => {
       [75, 5],
       [90, 9],
     ]);
+    // One visit a quarter, six quarters: six is usual.
     expect(x.usual).toEqual({ low: 6, high: 6, days: 28 });
     expect(x.word).toBe('high');
     expect(x.line.at(-1)).toEqual([90, 9, 6, 6]);
@@ -44,6 +47,7 @@ describe('the first hours of a release', () => {
   });
 
   test('the same hours of other days, so a quiet night is judged by quiet nights', () => {
+    // Every day: 10 visits a quarter in the first hour after this clock time, none in the others.
     const past = new Map<number, number>();
     for (let d = 1; d <= 28; d++) for (let q = 0; q < 4; q++) past.set(-d * 96 + q, 10);
     expect(
@@ -63,6 +67,7 @@ describe('the first hours of a release', () => {
 
   test('a day that reaches past the release, or before the first visit, is not compared', () => {
     expect(comparable(steady(28, 1), 60)).toHaveLength(28);
+    // 30 hours after: yesterday's 30 hours would run into the release itself.
     expect(comparable(steady(28, 1), 30 * 60)[0]).toBe(2);
     expect(comparable(steady(9, 1), 60)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(comparable(new Map(), 60)).toEqual([]);

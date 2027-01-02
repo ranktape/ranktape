@@ -16,12 +16,20 @@ export interface Deploy {
   message: string;
   url: string;
   page: string;
+  /**
+   * the pages the release changed, as their paths (said when it was recorded; the tracker's own find is
+   * `page`). Always there when read from the table; optional so a release made by hand elsewhere needs none.
+   */
   pages?: string[];
   at: number;
 }
 
 const MAX_RELEASE_PAGES = 20;
 
+/**
+ * A page as the tracker and the bot log keep it: the path only, decoded, without a trailing slash ('' if not
+ * a page).
+ */
 export function pagePath(raw: string): string {
   const text = String(raw ?? '').trim();
   if (!text) return '';
@@ -51,6 +59,7 @@ const readPages = (raw: unknown): string[] => {
   }
 };
 
+/** Others who want to know that a site went live (they can't be imported here: they read deploys themselves). */
 const afterDeploy: Array<(siteId: string, row?: Deploy) => void> = [];
 export const onDeploy = (fn: (siteId: string, row?: Deploy) => void): void => void afterDeploy.push(fn);
 
@@ -78,6 +87,10 @@ export interface ReleaseMark {
   source: Deploy['source'];
   message: string;
 }
+/**
+ * What went live in these dates, oldest first: the marks on the dashboard's chart. The newest 200, however
+ * often a day they ship.
+ */
 export async function deploysBetween(siteId: string, from: number, to: number): Promise<ReleaseMark[]> {
   const rows = await db.all<ReleaseMark & { page: string }>(
     'SELECT id, at, source, message, page FROM deploys WHERE site_id = ? AND at >= ? AND at < ? ORDER BY at DESC, seq DESC LIMIT 200',
@@ -110,8 +123,13 @@ function rowOf(siteId: string, d: NewDeploy, at: number): Deploy {
   };
 }
 
+/**
+ * What follows a new release: open dashboards hear of it, its pages are looked at soon, and the agent's run
+ * notes it.
+ */
 async function announce(row: Deploy): Promise<void> {
   publish(row.site_id, 'grow', { type: 'deploy', deploy: row });
+  // A new version is the moment pages go missing: look at the ones people visit in a couple of minutes.
   watchSoon(row.site_id);
   for (const fn of afterDeploy) fn(row.site_id, row);
   await noteDeploy(
@@ -142,8 +160,21 @@ export async function recordDeploy(siteId: string, d: NewDeploy, now = Date.now(
   return row;
 }
 
+/**
+ * Postgres' answer when a unique key is already taken: here, the same release arriving twice at the same
+ * moment.
+ */
 const taken = (e: unknown): boolean => (e as { code?: string })?.code === '23505';
 
+/**
+ * A release a platform told us about (a Vercel deployment), recorded once however often it is told. `ref` is
+ * the platform's own id for it: the same id twice is one release (a webhook sent again, a webhook and the
+ * daily read). A redeploy of the commit that is already live is not a new release. When the tracker noticed
+ * the new version first (within half an hour), that release becomes this one, with its commit, instead of a
+ * second release for one change. `at` is when the platform says it went live; one recorded more than an hour
+ * late (the daily read) is written down without the "just went live" follow-ups. Returns null when nothing
+ * new was recorded.
+ */
 export async function recordDeployOnce(
   siteId: string,
   d: NewDeploy & { ref: string },
@@ -162,6 +193,7 @@ export async function recordDeployOnce(
       row.at,
     );
     if (before?.sha === row.sha) return null;
+    // Vercel tells GitHub about its releases, so an owner with both connected hears of one release twice.
     const told = await db.get(
       "SELECT 1 AS one FROM deploys WHERE site_id = ? AND sha = ? AND source <> ? AND ref <> '' AND at BETWEEN ? AND ? LIMIT 1",
       siteId,
@@ -191,6 +223,7 @@ export async function recordDeployOnce(
         noticed.id,
       );
       if (done.changes === 1) {
+        // Its follow-ups already ran when the tracker noticed it: open dashboards only hear what it is now.
         const merged: Deploy = { ...row, id: noticed.id, page: noticed.page, pages: readPages(noticed.pages) };
         publish(siteId, 'grow', { type: 'deploy', deploy: merged });
         return merged;
@@ -247,6 +280,10 @@ async function pathState(siteId: string, path: string): Promise<Candidates | nul
   return state;
 }
 
+/**
+ * Called for every pageview that carries a fingerprint. Cheap for the usual case: the fingerprint is already
+ * known.
+ */
 export async function notePrint(
   site: Pick<Site, 'id'>,
   path: string,
@@ -257,6 +294,7 @@ export async function notePrint(
   if (!print) return;
   const state = await pathState(site.id, path);
   if (!state || state.known.has(print)) return;
+  // The first fingerprint we ever see for a page is just how things are today.
   if (!state.known.size) {
     state.known.add(print);
     await db.run(

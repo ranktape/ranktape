@@ -37,6 +37,13 @@ import { WEEK_ROOM, WeekTab } from './grow/Week';
 import { Dial, masterPrompt, trackLink, useCli } from './grow/shared';
 import type { GrowData, GrowGoal, GrowTab, SectionId, TestJob } from './grow/types';
 
+/**
+ * Grow: get found on Google and in AI answers. One score you can trust (every point comes from something we
+ * really checked), the one thing to do next, and a ready prompt for your own AI. When your agent works, you
+ * watch it here, live.
+ */
+
+/** The one inverted card: your score, the six answers behind it, and the two things you can do. */
 function Hero({
   data,
   job,
@@ -57,6 +64,8 @@ function Hero({
   const canRun = canEdit && !isDemo;
   const phone = usePhone();
   const [open, setOpen] = useState(false);
+  // Phones: one row that opens to the six answers and the buttons. Before the first test there's nothing to
+  // fold.
   const folds = phone && Boolean(r || job);
   const folded = folds && !open;
   const ring = folds ? 64 : 148;
@@ -215,6 +224,7 @@ function CopyPromptInvert({ text }: { text: string }) {
       disabled={Boolean(name && on)}
       title={name ? `${name} does it the next time you talk to it` : undefined}
       onClick={() => {
+        // With an AI connected the job goes onto its list; otherwise it's copied to paste in.
         if (name) return void handOver(text).then(() => setOn(true));
         void navigator.clipboard.writeText(text).then(() => {
           setOn(true);
@@ -251,6 +261,11 @@ function NeedsTest({ onTest, testing }: { onTest: () => void; testing: boolean }
   );
 }
 
+/** What each page loads for itself, besides the report. */
+/**
+ * Back from Google after "Add to Google" (Get found), or from Vercel when it didn't connect. Both land on
+ * Connect.
+ */
 const FOUND_BACK: Record<string, [string, 'good' | 'bad' | 'info']> = {
   found: ['Google has your site. Now let your AI add the proof.', 'good'],
   'found-permission': ['Google did not give both permissions. Press Add to Google and tick both boxes.', 'bad'],
@@ -293,6 +308,10 @@ export default function Grow() {
   return <All />;
 }
 
+/**
+ * Back from Google after connecting Search Console, or from "Add to Google" (Get found, on the Connect page):
+ * said once.
+ */
 function useBack(otherwise: GrowTab) {
   const { route } = useApp();
   useEffect(() => {
@@ -320,12 +339,14 @@ function All() {
   const [job, setJob] = useState<TestJob | null>(null);
   const reload = useRef(q.reload);
   reload.current = q.reload;
+  /** The part of Grow they asked for when its first screen came up; null when it isn't up. */
   const firstAt = useRef<string | null>(null);
 
   useEffect(() => {
     if (d) setJob(d.job);
   }, [d]);
 
+  // The page you came for starts loading its own numbers now, alongside the report, not after it.
   useEffect(() => {
     const first = growPlace('grow', route.params.tab, runParam, route.params.test, route.params.part) as GrowTab;
     const own = TRAFFIC_PARTS[first] ? '/grow/traffic' : OWN_DATA[first];
@@ -334,12 +355,14 @@ function All() {
     if (first === 'setup') warm(`${base}/week`);
   }, [base]);
 
+  // Live: the agent's steps, messages, tests and deploys show up as they happen.
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(soon.current), []);
   useLiveEvent<{ type: string; step?: string; detail?: string; done?: number; of?: number; error?: string }>(
     base,
     'grow',
     (m) => {
+      // The Traffic, Rankings, Connect, Checkout and Rivals pages listen for their own.
       if (
         m.type.startsWith('traffic') ||
         m.type === 'connect' ||
@@ -384,6 +407,7 @@ function All() {
     }
   }, [base]);
 
+  // Without the live stream (a proxy that buffers), still notice when the test is done.
   useEffect(() => {
     if (!job) return;
     const t = setInterval(() => reload.current(), 4000);
@@ -392,6 +416,7 @@ function All() {
 
   if (!d) {
     if (q.error) return <div className="grid h-60 place-items-center text-[17px] text-muted">{q.error}</div>;
+    // The shape of the page, not a spinner: the big number's place, then its line.
     return (
       <section className="card p-5 sm:p-8" aria-busy="true">
         <div className="h-14 w-24 rounded-2xl bg-[var(--s1-bar)] motion-safe:animate-pulse sm:h-[88px] sm:w-36" />
@@ -402,6 +427,8 @@ function All() {
 
   const chosen = goals ?? d.goals;
   const askedFor = route.params.tab;
+  // Rewind, the domain, See it live and Open spots need nothing connected and are full on the first day:
+  // nobody waits at the door for them.
   const fresh =
     askedFor !== 'rewind' &&
     askedFor !== 'domain' &&
@@ -410,6 +437,9 @@ function All() {
     !chosen.length &&
     !d.tests.length &&
     !d.runs.length;
+  // It stays until they press on or go elsewhere: the first test ends by itself half a minute after the
+  // website was added, and it took this screen, with the form they were filling in, away from under their
+  // hands.
   if (fresh) firstAt.current = askedFor ?? '';
   else if (goals || firstAt.current !== (askedFor ?? '')) firstAt.current = null;
   if (firstAt.current !== null) {
@@ -419,6 +449,8 @@ function All() {
           const g: GrowGoal[] = ['google', 'ai'];
           setGoals(g);
           if (canEdit && !isDemo) void send('POST', `${base}/grow/setup`, { goals: g }).catch(() => {});
+          // Someone who followed a link to one page still lands on it, and the link to Google's sign-in still
+          // opens it.
           setParam('tab', askedFor && (askedFor !== 'connect' || route.params.found) ? askedFor : 'setup');
         }}
       />
@@ -432,6 +464,7 @@ function All() {
   const goTab = (t: GrowTab) => setParams({ tab: t, section: null });
 
   const want = chosen.length ? chosen : (['google', 'ai'] as GrowGoal[]);
+  // We came, and the site did not open: nothing was looked at, so nothing is ticked.
   const shut = Boolean(report) && scoreOf(report) === null;
   const steps: Step[] = [
     ...(want.includes('google')

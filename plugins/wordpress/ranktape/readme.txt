@@ -26,7 +26,7 @@ No cookies by default, no IP addresses stored, no cross-site tracking.
 
 This plugin connects your site to RankTape (https://ranktape.com), a hosted analytics service, or to your own RankTape server if you set one.
 
-* On every page it loads the RankTape tracker (`/js/omh.js`) and, if you turn it on, the live widget (`/js/live.js`) from that server.
+* On every page it loads the RankTape tracker (`/js/rt.js`) and, if you turn it on, the live widget (`/js/live.js`) from that server.
 * Visitors' browsers send page views and interactions to that server.
 * When an AI or search bot (never a person) opens a page, your site tells that server which page, the bot's name and its address, so you can see who reads you.
 * WooCommerce sends paid and refunded orders to that server through webhooks you connect in the plugin settings.

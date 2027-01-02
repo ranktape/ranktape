@@ -40,6 +40,7 @@ import { bold, CliError, dim, flag, green, has, list, note, onOneLine, progress,
 
 const isUrl = (s: string): boolean => /^https?:\/\//i.test(s);
 const wordsIn = (s: string): number => (s.trim() ? s.trim().split(/\s+/).length : 0);
+/** Fewer than this and a page had nothing to say before its scripts ran, or wasn't a page. */
 const THIN = 60;
 const AT_ONCE = 4;
 const OTHERS = 7;
@@ -60,9 +61,11 @@ export async function openPage(
     : { url: r.url || url, markdown, names: siteNames(r.text), title: titleOf(r.text) };
 }
 
+/** What a page calls itself, on one line. */
 const titleOf = (html: string): string =>
   onOneLine(/<title[^<>]{0,200}>([^<]{1,300})/i.exec(html.slice(0, 200_000))?.[1] ?? '');
 
+/** Your page: an address or a file. */
 async function yourPage(source: string, fetcher: Fetcher): Promise<BlindPage> {
   if (existsSync(source)) {
     const text = readFileSync(source, 'utf8');
@@ -87,6 +90,7 @@ async function yourPage(source: string, fetcher: Fetcher): Promise<BlindPage> {
   return { ...page, yours: true };
 }
 
+/** The pages that stand beside yours: named by you, from a search key, or found by your AI's own web search. */
 export async function otherPages(
   question: string,
   mine: BlindPage,
@@ -108,6 +112,8 @@ export async function otherPages(
   }
   if (!urls.length && taster.search) {
     urls = await taster.search(question);
+    // Now and then an AI answers without having searched. Once more is enough: it then knows it was asked for
+    // pages.
     if (urls.length < 3) urls = [...new Set([...urls, ...(await taster.search(question))])];
     from = `${taster.name}’s own web search`;
   }
@@ -115,6 +121,8 @@ export async function otherPages(
     throw new CliError(
       'Which pages answer the same question? Name a few: --against https://a.com/page,https://b.com/page (three or more). A free SERPER_API_KEY or BRAVE_API_KEY finds them by itself.',
     );
+  // Two pages of one site would share the picks between them, so a search gives each site one place. Yours
+  // has one already.
   const own = nameInAddress(mine.url);
   const sites = new Set(own ? [own] : []);
   const wanted = [...new Set(urls)]
@@ -135,6 +143,10 @@ export async function otherPages(
   return { pages, from, missed };
 }
 
+/**
+ * One tasting: every round is a new question to the AI. An answer that names no note is asked once more, then
+ * left out.
+ */
 export async function taste(
   question: string,
   pages: BlindPage[],
@@ -165,6 +177,7 @@ export async function taste(
     }
   });
   const result = countUp(question, pages, glasses, said);
+  // A few rounds lost is a smaller test, and it says so. Most of them lost is no test.
   if (result.rounds < Math.min(least, rounds))
     throw (
       stopped ??
@@ -191,11 +204,16 @@ function printCount(r: BlindResult): void {
   say(dim(`  ● a round it was used in   % its part of all ${r.rounds} answers`));
 }
 
+/** "1 time in 90", for a number people can picture. */
 export const luckWords = (p: number): string =>
   p > 0.2
     ? 'Luck alone does that often, so don’t count on it yet. --rounds 30 tells you more.'
     : `Luck alone would do that ${p < 0.001 ? 'less than once in a thousand times' : `about 1 time in ${Math.round(1 / p)}`}.`;
 
+/**
+ * Writes the new paragraph. A number or a name that isn't on the page sends it back once, and then it is
+ * refused.
+ */
 async function rewrite(
   question: string,
   mine: BlindPage,
@@ -215,6 +233,7 @@ async function rewrite(
   );
 }
 
+/** The lines the AI was given, for a person to read: a heading said once, and no full stop before a colon. */
 export function forReading(lines: string): string {
   let head = '';
   return onOneLine(lines)
@@ -228,6 +247,7 @@ export function forReading(lines: string): string {
     .join(' … ');
 }
 
+/** To the dashboard this folder is connected to, when the page is that website's. */
 export async function sendOn(
   link: SiteLink,
   page: string,
@@ -276,6 +296,7 @@ export async function blindCommand(a: Args, fetcher: Fetcher = defaultFetcher, g
   try {
     p.step('Opening your page');
     const mine = await yourPage(source, fetcher);
+    // `--rewrite "the question"` puts the question behind the flag.
     let question = onOneLine(a._.slice(1).join(' ') || flag(a, 'rewrite') || '');
     let others: string[] = [];
     if (!question) {

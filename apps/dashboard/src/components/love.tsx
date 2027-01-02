@@ -3,13 +3,21 @@ import { send } from '../api';
 import { Icon } from './icons';
 import { Button, Textarea } from './ui';
 
+/**
+ * One question, in a corner, never in the way: "How would you feel if you could no longer use RankTape?"
+ * (Superhuman's product-market-fit question). The server decides who is asked: two weeks in, and two days of
+ * use in the last two. The press saves the answer at once; the line after it is optional.
+ *
+ * Asked once per visit at most, 40 seconds in, so it never meets someone on their first look at a screen.
+ */
+
 type Answer = 'very' | 'somewhat' | 'not';
 const CHOICES: Array<[Answer, string]> = [
   ['very', 'Very disappointed'],
   ['somewhat', 'Somewhat disappointed'],
   ['not', 'Not disappointed'],
 ];
-const CHECKED = 'omh.love.checked';
+const CHECKED = 'rt.love.checked';
 const WAIT_MS = 40_000;
 
 export function LoveAsk() {

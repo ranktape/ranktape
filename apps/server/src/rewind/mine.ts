@@ -23,8 +23,16 @@ import { lastRead, readToday, TooMany, type Today } from './today';
 import { config } from '../config';
 import { filled } from './shelf';
 
+/**
+ * Your website and the ones you'd like to catch, all at the same age. A rival's price list from today says
+ * little to somebody four months old; what that rival had at four months says a lot.
+ */
+
+/** What the owner added or set by hand. */
 interface Kept {
+  /** sites to learn from that aren't rivals */
   more?: string[];
+  /** the month the owner says it started */
   start?: string;
 }
 const DOC = 'rewind';
@@ -33,8 +41,10 @@ export const MOST_OTHERS = 6;
 export interface Other {
   host: string;
   name: string;
+  /** added by hand here, so it can be taken away here */
   added: boolean;
   is: Asked['is'];
+  /** reading: how many copies are open, of how many */
   done?: number;
   of?: number;
   month?: string;
@@ -43,24 +53,32 @@ export interface Other {
 
 export interface MineView {
   host: string;
+  /** the month it started, how we know, and its age in months */
   start: string;
   from: 'said' | 'archive' | 'google' | 'here';
   age: number;
+  /** we have seen pages of it: before that, nobody can say what it lacks */
   known: boolean;
+  /** its own story, when an old copy holds it */
   tape: Rewind | null;
   others: Other[];
   moves: RewindMove[];
   first: RewindMove | null;
+  /** a visitor's questions, and what its first page does with each today */
   front: FirstPage;
+  /** the shelf of old copies is still filling: 0 to 1 */
   filling: number | null;
+  /** this server reads no old copies of the web (config.webMaps), and has none */
   off: boolean;
 }
 
+/** Its first page is read again when somebody looks and this much time has passed. */
 const AGAIN = 3_600_000;
 
 const monthNow = (now: number) => new Date(now).toISOString().slice(0, 7);
 const LINES: Record<string, { name: string; line: string; asks: string; found?: boolean }> = KINDS;
 
+/** The first day anything of this site was seen, by Google or by us. */
 async function firstSeen(site: Site): Promise<{ month: string; from: 'google' | 'here' }> {
   const here = monthNow(site.created_at);
   const row = await pg.get<{ first: number | string | null }>(
@@ -71,6 +89,7 @@ async function firstSeen(site: Site): Promise<{ month: string; from: 'google' | 
   return seen < here ? { month: seen, from: 'google' } : { month: here, from: 'here' };
 }
 
+/** Every kind of page the owner has now: the month we first knew it, and where it is. */
 type Own = Map<Kind, { month: string; at?: string }>;
 async function ownKinds(site: Site, today: Today | null): Promise<Own> {
   const [row, urls, test] = await Promise.all([
@@ -85,6 +104,7 @@ async function ownKinds(site: Site, today: Today | null): Promise<Own> {
   const add = (path: string, at: number) => {
     const kind = kindOf({ door: '', path: path.split(/[?#]/)[0]!.replace(/\/$/, '') }, mapName(site.domain));
     const month = monthNow(at);
+    // The shortest address is the page itself: "/pricing", not "/pricing/teams".
     const had = kind && kinds.get(kind);
     if (kind)
       kinds.set(kind, {
@@ -95,6 +115,7 @@ async function ownKinds(site: Site, today: Today | null): Promise<Own> {
   for (const p of row?.pages ? (JSON.parse(row.pages) as MapPage[]) : [])
     if (p.is !== 'broken' && p.is !== 'moved') add(p.path, p.since);
   for (const u of urls) add(u.path, Number(u.first_seen));
+  // A small site often says it in a section of its first page, which has no address of its own.
   for (const at of test?.report.pages.find((p) => p.anchors)?.anchors ?? []) {
     const kind = kindOf({ door: '', path: `/${at}` });
     if (kind && !kinds.has(kind)) kinds.set(kind, { month: monthNow(test!.at) });
@@ -104,8 +125,13 @@ async function ownKinds(site: Site, today: Today | null): Promise<Own> {
   return kinds;
 }
 
+/**
+ * What the first page does with each question: answers it, or leaves it, though a page for it may exist
+ * somewhere.
+ */
 export function firstPage(today: Today | null, own: Map<string, { at?: string }>, reading: boolean): FirstPage {
   const said: Partial<Record<string, string>> = today?.answers ?? {};
+  // When it says nothing to us, the pages we know of are all there is to go by.
   const blind = !today || today.empty || Boolean(today.why && !Object.keys(today.answers).length);
   return {
     is: blind ? (reading ? 'reading' : today?.empty ? 'empty' : 'shut') : 'read',
@@ -140,10 +166,12 @@ export async function othersOf(site: Site): Promise<Array<{ host: string; name: 
     .slice(0, MOST_OTHERS);
 }
 
+/** Read whoever hasn't been read yet; the screen hears about each. */
 function readFor(site: Site, hosts: string[]): void {
   for (const host of hosts) {
     let told = 0;
     void ask(host, () => {
+      // A line every so often is enough to see it move.
       if (Date.now() - told < 700) return;
       told = Date.now();
       publish(site.id, 'grow', { type: 'rewind' });
@@ -155,6 +183,7 @@ function readFor(site: Site, hosts: string[]): void {
   }
 }
 
+/** Its own first page, read again behind the screen. The screen hears of it only when it says something new. */
 function readFirst(site: Site, home: string, had: Today | null): void {
   const said = (t: Today | null) => t && JSON.stringify([t.answers, t.empty, t.drawn, t.why]);
   readToday(home, AGAIN).then(
@@ -163,6 +192,7 @@ function readFirst(site: Site, home: string, had: Today | null): void {
   );
 }
 
+/** Its first page as we know it now, read again when that was a while ago. */
 async function ownFront(site: Site, read: boolean, now: number): Promise<{ kinds: Own; front: FirstPage }> {
   const home = hostOf(site.domain);
   const today = home ? lastRead(home) : null;
@@ -172,6 +202,7 @@ async function ownFront(site: Site, read: boolean, now: number): Promise<{ kinds
   return { kinds, front: firstPage(today, kinds, reading && !today) };
 }
 
+/** Only that: what a new owner's Dashboard shows while nobody has come yet. No other website is read for it. */
 export const frontView = async (site: Site, now = Date.now()): Promise<{ host: string; front: FirstPage }> => ({
   host: mapName(site.domain),
   front: (await ownFront(site, true, now)).front,
@@ -212,6 +243,7 @@ export async function mineView(site: Site, o: { read?: boolean; now?: number } =
   for (const [k, { month }] of kinds) yours.set(k, Math.max(0, monthsBetween(start, month)));
   for (const p of tape?.parts ?? [])
     if (p.kind && p.age < (yours.get(p.kind) ?? Infinity)) yours.set(p.kind, Math.max(0, monthsBetween(start, p.at)));
+  // One page more than the first: a site we know only the front of may have everything.
   const known = yours.size > 0;
   const moves = movesOf(
     age,
@@ -234,6 +266,7 @@ export async function mineView(site: Site, o: { read?: boolean; now?: number } =
     front,
     filling: filling ? ((own as { share?: number } | null)?.share ?? 0) : null,
   };
+  // Said only when everybody has been read: half a list would say one thing today and another tomorrow.
   if (
     !unread.length &&
     ![own, ...others].some((a) => a && (a.is === 'reading' || a.is === 'filling' || a.is === 'busy'))
@@ -253,6 +286,11 @@ async function keepStep(site: Site, v: MineView): Promise<void> {
   publish(site.id, 'grow', { type: 'traffic' });
 }
 
+/**
+ * Tonight's look, for the night crew (night/night.ts): who has been read is laid beside this site, and the
+ * ones nobody has read yet are read for the next night. Only while nobody is waiting for a story: visitors go
+ * first.
+ */
 export async function lookTonight(site: Site, now = Date.now()): Promise<void> {
   const home = hostOf(site.domain);
   if (home)
@@ -271,6 +309,7 @@ export async function lookTonight(site: Site, now = Date.now()): Promise<void> {
   );
 }
 
+/** Learn from one more site, or stop. */
 export async function setMore(site: Site, typed: string, on: boolean): Promise<void> {
   const host = siteOf(typed);
   if (!host) throw new Error('That doesn’t look like a website. Try something like lovable.dev.');

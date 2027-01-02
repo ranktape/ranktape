@@ -5,7 +5,7 @@ test('a page that asks for stricter headers gets them, and every other answer ge
     const { createApp } = await import('./app');
     const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' } as never);
     const of = async (path) => { const h = (await app.fetch(new Request('http://localhost' + path))).headers; return [h.get('x-frame-options'), h.get('referrer-policy')]; };
-    console.log(JSON.stringify([await of('/oauth/authorize'), await of('/js/omh.js'), await of('/api/sites')]));
+    console.log(JSON.stringify([await of('/oauth/authorize'), await of('/js/rt.js'), await of('/api/sites')]));
     process.exit(0);
   `;
   const p = Bun.spawnSync(['bun', '-e', code], { cwd: import.meta.dir, env: { ...process.env, NODE_ENV: 'test' } });

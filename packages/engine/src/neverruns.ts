@@ -1,12 +1,20 @@
+/**
+ * Redirects that never run. Netlify and Cloudflare Pages take the first line that fits, from top to bottom,
+ * and Netlify reads all of _redirects before netlify.toml. An app that draws itself has the line that sends
+ * every address to index.html, so a redirect written under it looks right and does nothing.
+ */
 export interface Rule {
   path: string;
   line: number;
   from: string;
   to: string;
+  /** the rule as it stands there */
   text: string;
+  /** it fits every address, without asking for a country, a cookie or a word in the address */
   all: boolean;
 }
 export interface Asleep extends Rule {
+  /** the rule that takes everything before it */
   under: Rule;
 }
 
@@ -14,6 +22,7 @@ export const isList = (path: string): boolean => /(^|\/)_redirects$/.test(path);
 export const isToml = (path: string): boolean => /(^|\/)netlify\.toml$/.test(path);
 const folder = (path: string): string => path.replace(/[^/]*$/, '');
 
+/** The rules of one file, in the order they are tried. */
 export function rulesIn(path: string, text: string): Rule[] {
   const out: Rule[] = [];
   const lines = text.split('\n');
@@ -67,6 +76,7 @@ export function rulesIn(path: string, text: string): Rule[] {
   return out;
 }
 
+/** Every rule that stands under one that takes every address. */
 export function neverRuns(files: Array<{ path: string; text: string }>): Asleep[] {
   const out: Asleep[] = [];
   const lists = files.filter((f) => isList(f.path)).map((f) => ({ path: f.path, rules: rulesIn(f.path, f.text) }));
@@ -80,8 +90,10 @@ export function neverRuns(files: Array<{ path: string; text: string }>): Asleep[
   for (const l of lists) under(l.rules, undefined);
   for (const f of files) {
     if (!isToml(f.path)) continue;
+    // The one list this file goes with. With several we can't say which site is which.
     const mine = lists.filter((l) => l.path.startsWith(folder(f.path)));
     under(rulesIn(f.path, f.text), mine.length === 1 ? mine[0]!.rules.find((r) => r.all) : undefined);
   }
+  // A second line that takes everything loses nothing by standing there.
   return out.filter((r) => !r.all);
 }

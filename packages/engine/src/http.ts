@@ -1,3 +1,7 @@
+/**
+ * Fetching, kept in one place. The dashboard passes in its own fetcher (one that refuses private addresses);
+ * on your machine the CLI uses this one. Nothing else in the engine touches the network directly.
+ */
 import { calm } from './calm';
 import { withCopies, type CopySeen } from './plaincopy';
 
@@ -6,7 +10,9 @@ export interface FetchOpts {
   method?: 'GET' | 'HEAD';
   timeoutMs?: number;
   maxBytes?: number;
+  /** don't follow redirects, so we can see them */
   manual?: boolean;
+  /** the page exactly as it arrives, even when it is an empty box whose host keeps a plain copy (plaincopy.ts) */
   asIs?: boolean;
 }
 
@@ -17,7 +23,9 @@ export interface FetchResult {
   text: string;
   ms: number;
   redirected: boolean;
+  /** cut off at maxBytes, or where the page breaks in a way that would hold up every reader (calm.ts) */
   truncated?: boolean;
+  /** the page arrived empty, and its host gave a plain copy: `text` has the copy's words put in (plaincopy.ts) */
   copy?: CopySeen;
   error?: string;
 }
@@ -28,6 +36,7 @@ export const BOT_UA = 'Mozilla/5.0 (compatible; RankTapeTest/1.0; +https://app.r
 export const BROWSER_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
 
+/** "fetch failed" says nothing: what failed is one level down (ENOTFOUND, ECONNRESET, a certificate). */
 const whyNot = (e: unknown): string => {
   const { message, cause } = e as Error & { cause?: { code?: string; message?: string } };
   if (!cause?.message) return message;
@@ -99,6 +108,7 @@ const open: Fetcher = async (url, opts = {}) => {
 
 export const defaultFetcher: Fetcher = withCopies(open);
 
+/** Run tasks with at most `limit` going at once. */
 export async function pool<T, R>(items: T[], limit: number, run: (item: T, i: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
@@ -113,5 +123,6 @@ export async function pool<T, R>(items: T[], limit: number, run: (item: T, i: nu
   return out;
 }
 
+/** Lets whatever waits go first. */
 export const breath = () => new Promise<void>((go) => setImmediate(go));
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

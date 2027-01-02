@@ -10,6 +10,7 @@ const ipBehind = async (trust: 'vercel' | 'cloudflare' | 'door' | 'proxy', heade
 
 describe('behind a free .vercel.app address', () => {
   test("the visitor's address comes from the header Vercel overwrites", async () => {
+    // The HTTPS layer on the server replaces x-forwarded-for with Vercel's own address.
     expect(
       await ipBehind('vercel', {
         'x-vercel-forwarded-for': '81.2.69.160',

@@ -24,6 +24,7 @@ const QUESTIONS: Array<{ key: keyof ProjectFile; ask: string; hint: string; many
   { key: 'countries', ask: 'Countries that matter most (optional)', hint: 'US, IN', many: true },
 ];
 
+/** A short interview. The answers make every later test sharper, and they stay in your repo. */
 export async function initCommand(a: Args): Promise<void> {
   const current = readProject();
   const next: ProjectFile = { ...current };
@@ -89,6 +90,7 @@ const SKILLS = ['ranktape-grow', 'ranktape-setup', 'seo-brain'];
 const MARK_START = '<!-- ranktape:start -->';
 const MARK_END = '<!-- ranktape:end -->';
 
+/** The two moments that matter, for apps that read a rule but let no tool speak up by itself. */
 const FIRST_LAST = (
   line: string,
 ) => `Before the first edit, get the steps for exactly that job: \`${line} job "<the owner's words>"\`.
@@ -129,6 +131,7 @@ function writeBlock(file: string, text: string): void {
   writeFileSync(file, next);
 }
 
+/** Our part out of a file, and the file with it when nothing else was in there. */
 function dropBlock(file: string): boolean {
   if (!existsSync(file)) return false;
   const text = readFileSync(file, 'utf8');
@@ -143,6 +146,7 @@ function dropBlock(file: string): boolean {
   return true;
 }
 
+/** Teach your AI agent the full playbook, in the place each tool looks for it. */
 export function skillCommand(a: Args): void {
   const sub = a._[0] ?? 'install';
   if (sub !== 'install') throw new CliError('Usage: ranktape skill install [--target claude|cursor|codex|copilot|all]');
@@ -169,6 +173,7 @@ export function skillCommand(a: Args): void {
   }
   if (wanted.has('cursor') || wanted.has('copilot') || wanted.has('agents')) {
     mkdirSync(stateDir(), { recursive: true });
+    // These tools need to read it from a file that's in your repo, so this one folder isn't ignored.
     for (const name of SKILLS) cpSync(join(root, 'skills', name), join('.agents', 'skills', name), { recursive: true });
   }
   const path = '.agents/skills/ranktape-grow';
@@ -209,6 +214,7 @@ export function skillCommand(a: Args): void {
   );
 }
 
+/** Take every guide of ours out again. What somebody else wrote in the same files stays, letter for letter. */
 function skillsOut(): string[] {
   const out: string[] = [];
   for (const name of [...SKILLS, 'ranktape'])
@@ -227,6 +233,11 @@ function skillsOut(): string[] {
   return out;
 }
 
+/**
+ * ranktape brain: everything an AI app needs to work on a website like a senior SEO, in one command. The
+ * guides it reads, the steps for the job at hand when the owner asks, and the check before it may say "done".
+ * It says what it wrote and where, because it changes how somebody's AI behaves.
+ */
 export function brainCommand(a: Args): void {
   const sub = a._[0];
   if (sub === 'off') {
@@ -249,6 +260,7 @@ export function brainCommand(a: Args): void {
   say(`Try it: open your AI here and say ${bold('"get my site found on Google"')}.`);
 }
 
+/** What's set up, and what would make the test sharper. */
 export function doctorCommand(a: Args): void {
   const browser = findBrowser();
   const link = currentLink();

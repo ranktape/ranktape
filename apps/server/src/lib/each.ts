@@ -1,11 +1,4 @@
-import type { Site } from '../db/app';
-
-export type Need = 'basics' | 'full';
-
-export async function served(site: Site, need: Need): Promise<boolean> {
-  return true;
-}
-
+/** Runs `fn` over `items`, a few at a time. One failure is logged and never stops the rest. */
 export async function eachAtOnce<T>(
   items: T[],
   atOnce: number,

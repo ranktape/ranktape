@@ -135,6 +135,7 @@ export function tasksCommand(a: Args): void {
   }
 }
 
+/** An agent's own search results, kept for the next test. */
 export function feedCommand(a: Args): void {
   const q = a._[0];
   const raw = flag(a, 'results');

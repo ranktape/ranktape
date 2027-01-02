@@ -31,6 +31,11 @@ import { bandCounts, canSay, dotStays, SiftField } from './SiftField';
 import { BTN, BTN_QUIET, pageName, ShowAll } from './trafficKit';
 import type { TrafficView } from './trafficTypes';
 
+/**
+ * Searches: Google's Search Console asked with a press instead of a formula (packages/shared/src/sift.ts has
+ * the questions, Sieve.tsx the picture). What is asked stands in the address, so it can be sent to a client.
+ */
+
 const SPANS: Array<[value: string, name: string, onPhone: string]> = [
   ['28', 'Last 28 days', '28 days'],
   ['90', 'Last 3 months', '3 months'],
@@ -45,21 +50,25 @@ const SERP_WORDS: Record<string, string> = {
 };
 const ALL = { match: [], skip: [], beyond: [] };
 
+/** The answer to what is asked, and the dots it is about. The dots are fetched once for the same days. */
 function useSift(base: string, sift: Sift, on: boolean) {
   const sig = toAddress(sift);
   const about = `${base} ${sift.days ?? 90} ${sift.country ?? ''} ${sift.device ?? ''}`;
   const have = useRef<{ about: string; base: string; dots: SiftDot[] }>({ about: '', base: '', dots: [] });
   const [anew, setAnew] = useState('');
+  // Decided once for each question, or the first answer would be asked for a second time without its dots.
   const url = useMemo(
     () =>
       on
         ? `${base}/sift?sift=${encodeURIComponent(JSON.stringify(sift))}${have.current.about !== about || anew === about ? '&dots=1' : ''}`
         : null,
+    // `sig` is the question. eslint-disable-next-line react-hooks/exhaustive-deps
     [base, sig, about, on, anew],
   );
   const q = useData<SiftAnswer>(url);
   const a = q.data;
   if (a?.dots && a.base !== have.current.base) have.current = { about, base: a.base, dots: a.dots };
+  // Numbers of another day came without their dots: ask for both.
   const stale = Boolean(
     a && a.state === 'ready' && !a.dots && a.base !== have.current.base && toAddress(a.sift) === sig,
   );
@@ -79,6 +88,7 @@ export function SearchesPart({ v, canEdit, onChange }: { v: TrafficView; canEdit
   const { q, answer, dots, fresh } = useSift(base, sift, Boolean(v.google) && !everywhere);
 
   const [pressed, setPressed] = useState<{ q: string } | null>(null);
+  // What the dots can say themselves shows at once; the server's answer follows and settles it.
   const last = useRef<boolean[]>([]);
   const on = useMemo(() => {
     if (fresh && answer?.on !== undefined && answer.state === 'ready') last.current = marked(answer.on, dots.length);
@@ -209,6 +219,8 @@ export function SearchesPart({ v, canEdit, onChange }: { v: TrafficView; canEdit
   );
 }
 
+// what stays
+
 const FEW = 10;
 
 function Answer({
@@ -236,6 +248,7 @@ function Answer({
   const [all, setAll] = useState(false);
   const [like, setLike] = useState<string[]>([]);
   const [looking, setLooking] = useState(false);
+  /** why nothing more was found like them, said where it was asked */
   const [sorry, setSorry] = useState<string | null>(null);
   const pick = (q: string) => {
     setSorry(null);
@@ -243,6 +256,7 @@ function Answer({
   };
   const sig = toAddress(a.sift);
   useEffect(() => setAll(false), [sig]);
+  // A dot was pressed: the question it belongs to opens, wherever it stands in the list.
   const groups = useRef(a.groups);
   groups.current = a.groups;
   useEffect(() => {
@@ -274,6 +288,7 @@ function Answer({
   const hidden = a.all ? a.all.shown - s.shown : 0;
 
   return (
+    // Only an answer that is really slow greys the last one: a flicker at every press says nothing.
     <div
       className="min-w-0"
       style={{ opacity: busy ? 0.55 : 1, transition: busy ? 'opacity 0.2s 0.3s' : 'opacity 0.1s' }}
@@ -393,6 +408,8 @@ function Nothing({ sift, setSift }: { sift: Sift; setSift: (s: Sift) => void }) 
   );
 }
 
+// one question, with everybody who asked it
+
 function askFor(v: TrafficView, g: SiftAsked): string {
   const ways = g.rows.slice(1, 6).map((r) => `"${r.q}"`);
   return `On ${v.domain}, the search "${g.q}" shows ${g.page} at place ${Math.round(g.place)}, ${n0(g.shown)} times so far, ${many(g.clicks, 'click', 'clicks')}.${ways.length ? ` People also ask it like this: ${ways.join(', ')}. One page answers all of them.` : ''} First run \`${v.cli} grow brief "${g.q}" --page ${g.page}\`. Then make the title start with the words people typed if that reads naturally, answer the search in the first 60 words, add one heading with those words, and add a real link from a related page. Change the words, not the address. When you state a fact that is not about my product, link those words to where it comes from, in the text. Use the sources the brief lists first: open each one and check it says what you say. Never make up a source, a number or a quote. Keep my design, use only true facts, and don't deploy until I've looked at it.`;
@@ -447,6 +464,7 @@ function Question({
         onChange()
       ),
     );
+  // Long ones are asked of ChatGPT the same way. A short one isn't a question anybody asks an AI.
   const askable = g.q.split(/\s+/).length >= 5;
   const ask = async () => {
     setAsking('busy');
@@ -561,6 +579,8 @@ function Question({
     </>
   );
 }
+
+// every website at once
 
 function EveryWebsite({ sift, cli, canEdit }: { sift: Sift; cli: string; canEdit: boolean }): ReactNode {
   const asksGoogle = Boolean(sift.country || sift.device);

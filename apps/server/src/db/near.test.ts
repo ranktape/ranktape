@@ -9,6 +9,7 @@ const notes = (site: string) =>
   personWaits(() =>
     db.all<{ id: string; text: string }>('SELECT id, text FROM notes WHERE site_id = ? ORDER BY id', site),
   );
+/** How many questions crossed while this ran. */
 const far = async (work: () => Promise<unknown>) => {
   const before = nearSummary().far;
   await work();

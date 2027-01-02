@@ -11,6 +11,9 @@ import { hasOutward, Outward } from './outward';
 import { chance } from './read';
 import { findRoad, holds } from './road';
 
+/** How far is Hacker News from my website, and who would bring it closer? */
+
+/** Files, fonts and pictures of other people lie there: "a link from it" is nobody's word. */
 const MACHINES = new Set(
   `googleapis.com gstatic.com googleusercontent.com googletagmanager.com google-analytics.com amazonaws.com cloudfront.net azureedge.net windows.net akamaihd.net
   fastly.net cloudflare.com cdninstagram.com fbcdn.net twimg.com ytimg.com gravatar.com wp.com jsdelivr.net unpkg.com bootstrapcdn.com fontawesome.com
@@ -20,6 +23,7 @@ const MACHINES = new Set(
     /\s+/,
   ),
 );
+/** a.github.io and b.github.io are two people. */
 const SHARED = new Set([
   ...SHARED_HOSTS,
   ...readFileSync(join(import.meta.dir, 'shared-hosts.txt'), 'utf8')
@@ -41,6 +45,7 @@ export function outwardOf(book: Book): Outward | null {
   return opened.out;
 }
 
+/** Where the last few starts lead. Most people ask from the same four. */
 const leads = new Map<number, Uint32Array>();
 const HELD = 24 * 1024 * 1024;
 async function leadsOf(out: Outward, id: number): Promise<Uint32Array> {
@@ -61,6 +66,10 @@ async function leadsOf(out: Outward, id: number): Promise<Uint32Array> {
   return ids;
 }
 
+/**
+ * Not on a road: machines, hosts whose pages belong to thousands of strangers, lists that link to everybody
+ * and that nobody links to, and names nobody wants on their screen.
+ */
 async function strangers(book: Book, ids: number[]): Promise<Set<number>> {
   const [names, places, gives] = await Promise.all([book.names(ids), book.places(ids), book.gives(ids)]);
   return new Set(
@@ -78,6 +87,11 @@ async function strangers(book: Book, ids: number[]): Promise<Set<number>> {
   );
 }
 
+/**
+ * Of those who link to the end and whom the start links to, the one worth showing: somebody with a website of
+ * their own who picks what they link to. Google, GoDaddy and GitHub link to half the web; a road through them
+ * is true and says little, so they stand on it only when nobody else does. They come strongest first.
+ */
 export async function telling(book: Pick<Book, 'places' | 'gives'>, ids: number[]): Promise<number> {
   const [places, gives] = await Promise.all([book.places(ids), book.gives(ids)]);
   return (
@@ -102,12 +116,20 @@ async function stopsOf(book: Book, ids: number[]): Promise<Stop[]> {
 }
 
 type Prove = (from: string, to: string) => Promise<Proof | null>;
+/**
+ * The road with the page behind its first step. Asked of somebody else's website, so never while others wait
+ * for our disk.
+ */
 export async function proven(road: Road, prove?: Prove): Promise<Road> {
   const proof = prove && road.stops && road.stops.length > 1 ? await prove(road.from, road.stops[1]!.host) : null;
   return proof ? { ...road, proof } : road;
 }
 
-async function roadBetween(fromHost: string, toHost: string, o: { book?: Book | null } = {}): Promise<Road | null> {
+export async function roadBetween(
+  fromHost: string,
+  toHost: string,
+  o: { book?: Book | null } = {},
+): Promise<Road | null> {
   const book = o.book === undefined ? theBook() : o.book;
   const out = book && outwardOf(book);
   if (!book || !out) return null;
@@ -127,7 +149,13 @@ async function roadBetween(fromHost: string, toHost: string, o: { book?: Book | 
 
 const SHOWN = 12;
 const MOST_GIVEN = 20_000;
+/** The first 1,500 of 126 million. */
 const GIANTS = 84_000;
+/**
+ * Who stands beside a website: those that the same people link to. Read from where its own best links lead,
+ * so it needs no name from anybody; a site with a handful of links from lists has no neighbours worth the
+ * word, and gets none.
+ */
 async function besideOf(book: Book, out: Outward, id: number, most = 4): Promise<string[]> {
   const { kept } = await book.links(id);
   const best = kept.slice(0, 40);
@@ -136,6 +164,7 @@ async function besideOf(book: Book, out: Outward, id: number, most = 4): Promise
   let read = 0;
   await Promise.all(
     best.map(async (l) => {
+      // A list of thousands says nothing about who is like whom.
       if (gives.get(l.id)! > 1500) return;
       read++;
       for (const t of (await out.links(l.id, 1500)).ids) {
@@ -154,6 +183,8 @@ async function besideOf(book: Book, out: Outward, id: number, most = 4): Promise
   const ids = often.map(([k]) => k);
   if (!ids.length) return [];
   const [places, bad] = [await book.places(ids), await strangers(book, ids)];
+  // Everybody links to the giants. What counts is being linked beside you more often than their size
+  // explains.
   const list = often
     .filter(([k]) => !bad.has(k) && places.get(k)! > 3000)
     .sort((a, b) => b[1].w * Math.log10(places.get(b[0])!) - a[1].w * Math.log10(places.get(a[0])!));
@@ -161,6 +192,10 @@ async function besideOf(book: Book, out: Outward, id: number, most = 4): Promise
   return list.slice(0, most).map(([k]) => names.get(k)!);
 }
 
+/**
+ * Websites the start links to, that link to others like you and not to you: one link from any of them and it
+ * is two steps.
+ */
 export async function closer(
   fromHost: string,
   toHost: string,
@@ -198,6 +233,8 @@ export async function closer(
   const [places, gives] = await Promise.all([book.places(ids), book.gives(ids)]);
   const list = ids
     .map((id) => ({ id, place: places.get(id)!, gives: gives.get(id)!, beside: met.get(id)! }))
+    // A giant answers nobody's mail, and who links to twenty thousand websites is a list or a farm of made-up
+    // numbers.
     .filter((p) => p.gives <= MOST_GIVEN && p.place >= book.meta.sites / GIANTS && p.place <= 5_000_000)
     .map((p) => ({
       ...p,
@@ -219,6 +256,7 @@ export async function closer(
     const names = await book.names(some.map((p) => p.id));
     for (const p of some) {
       if (bad.has(p.id)) continue;
+      // Medium and Reddit give next to nothing of what they get: nobody is sent there for a link.
       if (places2.length < SHOWN && p.place <= 300_000 && isQuiet((await book.links(p.id)).count, p.gives)) continue;
       many++;
       if (places2.length < SHOWN)
@@ -241,6 +279,11 @@ export async function closer(
   };
 }
 
+/**
+ * The owner's road from Hacker News. `young` link to them since the map was made (watch.ts found them), so
+ * the road can be shorter than the map knows; `next` are the links they could get, and which of those would
+ * make it two steps.
+ */
 export async function ownRoad(
   own: string,
   young: string[],
@@ -275,4 +318,12 @@ export async function ownRoad(
     near,
     fresh: young[i]!,
   };
+}
+
+/** Tests: another book means another half. */
+export async function roadsAgain(): Promise<void> {
+  const old = opened?.out;
+  opened = null;
+  leads.clear();
+  await old?.close();
 }

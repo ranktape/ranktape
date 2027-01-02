@@ -47,7 +47,12 @@ interface LiveVisitor {
   os: string;
   channel: string;
   source: string;
+  /** how the source is known. With no source, "reopen": a tab left open, picked up again. */
   via?: string;
+  /**
+   * someone with no trail, traced a moment after they arrive: what first brought them, or null for a first
+   * visit
+   */
   earlier?: { first_seen: string; source: string; channel: string } | null;
   referrer: string;
   campaign: string;
@@ -84,6 +89,7 @@ interface FeedItem {
   currency?: string;
   country: string;
   city: string;
+  /** where on the Earth; null: only the country is known, or nothing */
   lat: number | null;
   lon: number | null;
   source: string;
@@ -114,10 +120,12 @@ interface ReplayPoint {
   pages: number;
   revenue: number;
   hue: number;
+  /** a playful name and a face seed: the same visitor keeps both all day */
   name?: string;
   f?: string;
 }
 
+/** What happened, as a small glyph (no emoji: they look different on every computer). */
 const FEED_GLYPH: Record<FeedItem['kind'], { icon: string; tone?: string }> = {
   arrive: { icon: 'arrowRight' },
   page: { icon: 'eye' },
@@ -131,6 +139,7 @@ const FEED_GLYPH: Record<FeedItem['kind'], { icon: string; tone?: string }> = {
   identify: { icon: 'key' },
 };
 
+/** A short verb for the first line; the details (page, link, button) go on the second. */
 const VERB: Record<FeedItem['kind'], string> = {
   arrive: 'arrived',
   page: 'viewing',
@@ -149,11 +158,13 @@ function verb(f: FeedItem): string {
 
 const place = (city: string, country: string) => placeOf({ city, region: '', country });
 type Tab = 'people' | 'activity' | 'now';
-const CARD_KEY = 'omh_live_card';
+const CARD_KEY = 'rt_live_card';
 
+/** Nobody online. Before the first visit ever there is no last day to watch, so it offers the line instead. */
 function Quiet() {
   const { canEdit } = useApp();
   const { known, never, line } = useNobodyYet();
+  // "0 online now" stands right over it: nothing to add, unless nobody ever came.
   if (!known || !never) return null;
   return (
     <div className="mt-3 pt-1 text-[15px] text-muted">
@@ -185,9 +196,11 @@ export default function Live() {
   vref.current = visitors;
   const modeNow = useRef(mode);
   modeNow.current = mode;
+  /** who struck the Earth last, for the one line of a full screen */
   const [landed, setLanded] = useState<FeedItem | null>(null);
   const info = useData<{ valueModel: { explanation: string; currency: string } }>(`${base}/live?feed=1`);
 
+  // The globe fills the rest of the window.
   useLayoutEffect(() => {
     const fit = () => {
       const el = area.current;
@@ -206,6 +219,7 @@ export default function Live() {
     return () => clearInterval(t);
   }, []);
 
+  // The live stream: a snapshot, then changes as they happen.
   useEffect(() => {
     const es = new EventSource(withShare(`${base}/live/stream`), { withCredentials: true });
     const on = <T,>(name: string, fn: (d: T) => void) =>
@@ -236,6 +250,7 @@ export default function Live() {
       setFresh(new Set(items.map((i) => i.id)));
       for (const it of items) {
         if (it.kind !== 'arrive' && it.kind !== 'revenue' && it.kind !== 'click') continue;
+        // The day being replayed is another day.
         if (modeNow.current !== 'live') continue;
         const pos = it.lat !== null && it.lon !== null ? [it.lat, it.lon] : visitorPosition(it.country);
         if (!pos) continue;
@@ -267,13 +282,19 @@ export default function Live() {
     const top = stats?.countries[0]?.name;
     const p = top ? visitorPosition(top) : null;
     return p ? { lat: p[0], lon: p[1] } : undefined;
+    // Only the first snapshot decides where the globe starts. eslint-disable-next-line
+    // react-hooks/exhaustive-deps
   }, [stats !== null]);
 
+  // On a phone the card is one small pill until it is opened, and stays the way it was left. With nobody here
+  // when they come it is open by itself: it says what to press. It folds away for the first person who lands,
+  // and never opens by itself again. On a computer there is room for it.
   const [asked, setAsked] = useState(() => localStorage.getItem(CARD_KEY));
   const [empty, setEmpty] = useState<boolean | null>(null);
   if (stats && empty === null) setEmpty(!people.length);
   else if (empty && people.length) setEmpty(false);
   const card = asked ? asked === '1' : empty === true;
+  // Until the first count arrives there is no pill: it would only be a dash that turns into something else.
   const pill = !card && (stats !== null || conn === 'offline');
   const turnCard = (open: boolean) => {
     setAsked(open ? '1' : '0');
@@ -282,6 +303,7 @@ export default function Live() {
     } catch {}
   };
 
+  // One thing on the card pressed: only the people it is true of stay on the globe and in the list.
   const [kept, setKept] = useState<Kept | null>(null);
   const [leaned, setLeaned] = useState(false);
   const shown = useMemo(() => (kept ? people.filter((v) => isKept(v, kept)) : people), [people, kept]);
@@ -300,14 +322,17 @@ export default function Live() {
         : [],
     );
     const middle = middleOf(spots);
+    // One country is leaned into; people from many are seen from far enough to see them all.
     if (middle)
       globe.current?.focus(middle.lat, middle.lon, new Set(spots.map((x) => x.country)).size === 1 ? undefined : 1);
   };
+  // The last of them left: everybody is back.
   useEffect(() => {
     if (kept && !shown.length) setKept(null);
   }, [kept, shown.length]);
 
   const choose = (id: string | null) => {
+    // Beside everything that is open: on a phone the card makes room for the Earth.
     if (!id && !selected && !kept) return card ? turnCard(false) : undefined;
     if (!id) return whole();
     setSelected(id);
@@ -315,9 +340,12 @@ export default function Live() {
     if (v && v.lat !== null && v.lon !== null) globe.current?.focus(v.lat, v.lon);
   };
 
+  // The globe gets the whole stage by default; the people list waits behind one key.
   const [panel, setPanel] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [sheet, setSheet] = useState(false);
+  // Nothing but the Earth and its people, turning slowly among the stars: made to be left on. The rest is
+  // off, and the screen stays on.
   const [calm, setCalm] = useState(false);
   useAwake(calm);
   const goCalm = () => {
@@ -327,6 +355,7 @@ export default function Live() {
     setSheet(false);
     setMode('live');
     setCalm(true);
+    // An iPhone has no full screen for a part of a page: there it covers the page instead.
     void area.current?.requestFullscreen?.().catch(() => undefined);
   };
   const leaveCalm = () => {
@@ -396,6 +425,7 @@ export default function Live() {
       ))}
     </Seg>
   );
+  // What just happened, for a few seconds: the stage stays clean when nothing is going on.
   const recent = feed.filter((f) => now - f.at < 20_000).slice(0, 3);
 
   return (
@@ -499,7 +529,10 @@ export default function Live() {
             </button>
           </div>
         </div>
-        {stats && mode === 'live' && people.length === 0 && <Quiet />}
+        {stats && mode === 'live' && people.length === 0 && (
+          // Labels with nothing beside them read like a fault: say what is true, and what to press.
+          <Quiet />
+        )}
         {stats && mode === 'live' && people.length > 0 && (
           <div className="mt-3 space-y-1.5 pt-3">
             {ROWS.map((r) => (
@@ -656,6 +689,7 @@ export default function Live() {
   );
 }
 
+/** A small keycap floating on the stage. */
 function StageKey({
   icon,
   label,
@@ -669,6 +703,8 @@ function StageKey({
   active?: boolean;
   space?: boolean;
 }) {
+  // On a white card it's a word-like key; floating over space it's a small round key that shows in both
+  // themes.
   return (
     <button
       type="button"
@@ -683,6 +719,7 @@ function StageKey({
   );
 }
 
+/** The card's rows: what a person is, and how each is written. */
 const ROWS: Array<{ by: By; label: string; most: number }> = [
   { by: 'source', label: 'From', most: 2 },
   { by: 'country', label: 'Where', most: 2 },
@@ -698,6 +735,7 @@ function LookOf({ by, value }: Kept) {
   return null;
 }
 
+/** One row: the busiest first, and the rest behind "+3". Pressing one keeps only those people on the globe. */
 function ChipRow({
   row,
   chips,
@@ -711,6 +749,7 @@ function ChipRow({
 }) {
   const [all, setAll] = useState(false);
   const open = all && chips.length > row.most;
+  // The one that is kept is never hidden behind the "+3".
   const first = chips.slice(0, row.most);
   const on = kept?.by === row.by ? chips.find((c) => c.value === kept.value) : undefined;
   const list = open ? chips : on && !first.includes(on) ? [on, ...first.slice(0, row.most - 1)] : first;
@@ -745,6 +784,10 @@ function ChipRow({
   );
 }
 
+/**
+ * A long name ends in "…" before its number does: "United Arab Emir… 2". The biggest one, first, keeps its
+ * name.
+ */
 function Chip({ by, value, n, on, onClick }: Kept & { n: number; on: boolean; onClick: () => void }) {
   const name = nameOf(by, value);
   return (
@@ -770,6 +813,7 @@ function Chip({ by, value, n, on, onClick }: Kept & { n: number; on: boolean; on
   );
 }
 
+/** What is kept on the globe: who they are, the page they are on, and everybody again. */
 function KeptPill({ kept, n, onList, onClear }: { kept: Kept; n: number; onList: () => void; onClear: () => void }) {
   useApp();
   return (
@@ -809,11 +853,13 @@ function KeptPill({ kept, n, onList, onClear }: { kept: Kept; n: number; onList:
   );
 }
 
+/** The one line of a full screen: how many are here, and for a few seconds who just landed, and where. */
 const LANDED_MS = 6000;
 function CalmWords({ n, landed }: { n: number; landed: FeedItem | null }) {
   const [who, setWho] = useState<FeedItem | null>(null);
   const first = useRef(landed);
   useEffect(() => {
+    // Somebody who landed before the screen was opened is no news.
     if (!landed || landed === first.current) return;
     setWho(landed);
     const t = setTimeout(() => setWho(null), LANDED_MS);
@@ -844,6 +890,10 @@ function CalmWords({ n, landed }: { n: number; landed: FeedItem | null }) {
   );
 }
 
+/**
+ * Alone with the Earth, the one way out shows for a moment, and again whenever the mouse moves or the screen
+ * is touched.
+ */
 const LINGER_MS = 2400;
 function Leave({ onClick }: { onClick: () => void }) {
   const [near, setNear] = useState(true);
@@ -880,6 +930,7 @@ function QuietState() {
 }
 
 function IntentMeter({ value }: { value: number }) {
+  // Five little bars, like signal strength: how close this visit is to buying.
   const lit = Math.round(value / 20);
   return (
     <span
@@ -1105,11 +1156,15 @@ function Tile({ value, label, extra, good }: { value: string; label: string; ext
   );
 }
 
+/** A day on the Earth in this long (and three times quicker on "Fast"). */
 const REPLAY_MS = 75_000;
+/** How long a visit's face stays on the planet, in the day's own time. */
 const STAY_MS = 45 * 60_000;
+/** The day's bars: one per quarter of an hour. */
 const BARS = 96;
 const DAY_MS = 24 * 3600_000;
 
+/** The first index whose time is at or after t (points are sorted by time). */
 function firstAt(pts: ReplayPoint[], t: number): number {
   let lo = 0,
     hi = pts.length;
@@ -1121,6 +1176,11 @@ function firstAt(pts: ReplayPoint[], t: number): number {
   return lo;
 }
 
+/**
+ * The globe in live mode (people), or replaying the last 24 hours: each visit pops up as a face where it
+ * happened, the sun sweeps across the planet as the day goes by, and a bar of the day's visits is the clock
+ * you can drag.
+ */
 function GlobeArea({
   mode,
   people,
@@ -1154,6 +1214,7 @@ function GlobeArea({
     () => (replay.data?.points ?? []).filter((p) => p.lat !== null && p.lon !== null).sort((a, b) => a.t - b.t),
     [replay.data],
   );
+  // The day being replayed ends when it was loaded.
   const end = useMemo(() => Date.now(), [replay.data]);
   const start = end - DAY_MS;
   const [head, setHead] = useState(1);
@@ -1162,15 +1223,18 @@ function GlobeArea({
   const headRef = useRef(head);
   headRef.current = head;
 
+  // Opening the replay plays the day from the start.
   useEffect(() => {
     if (mode !== 'replay' || !replay.data) return;
     setHead(0);
     setPlaying(true);
   }, [mode, replay.data]);
+  // Back to now: the real sun again.
   useEffect(() => {
     if (mode === 'live') globeRef.current?.sunAt(null);
   }, [mode, globeRef]);
 
+  // The clock.
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
@@ -1193,6 +1257,7 @@ function GlobeArea({
   const cut = start + head * DAY_MS;
   const from = firstAt(pts, cut - STAY_MS);
   const to = firstAt(pts, cut + 1);
+  // Only the faces that changed are touched: the list keeps its identity while nobody arrives or leaves.
   const faces = useMemo<GlobeVisitor[]>(
     () =>
       mode === 'replay'
@@ -1212,6 +1277,7 @@ function GlobeArea({
     [mode, pts, from, to],
   );
 
+  // New arrivals while playing get a ring; a payment floats its amount. The sun follows the replayed time.
   const seen = useRef(0);
   const sunTick = useRef(0);
   useEffect(() => {
@@ -1292,6 +1358,7 @@ const hourFmt = (tz: string) => new Intl.DateTimeFormat('en-US', { hour: 'numeri
 const clockFmt = (tz: string) =>
   new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: tz });
 
+/** The replay's clock: play, the day's visits as bars you can drag through, the time, and how many so far. */
 function ReplayBar({
   bars,
   head,

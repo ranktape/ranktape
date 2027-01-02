@@ -19,6 +19,14 @@ import { lookTonight } from '../rewind/mine';
 import { findPage, readPlace, type PageFound, type Rival } from './find';
 import { guard, list, message, order, plainTitle, type Candidate, type Check, type Kind, type Past } from './pick';
 
+/**
+ * The night crew: while the owner sleeps, five small jobs in a row, and one thing to decide in the morning.
+ * The scout gathers what is open, the analyst looks at yesterday, the maker prepares the likeliest things,
+ * the guard may stop any of them, and the reporter keeps the first that passes.
+ *
+ * Whatever a page on the web says, the most it can do is not be chosen.
+ */
+
 export interface Offer {
   id: string;
   kind: Kind;
@@ -27,42 +35,58 @@ export interface Offer {
   how: string;
   who: Candidate['who'];
   host?: string;
+  /** the exact page, when the maker found it */
   page?: { url: string; title: string };
+  /** a search that finds it, when it didn't */
   href?: string;
   contact?: string;
   rivals?: string[];
   words?: string;
+  /** the message still has the hole only the owner can fill */
   needsLine: boolean;
   effort?: string;
   sign?: string;
+  /**
+   * where a link from there would bring this domain among all websites, from where it stands; `from` null: no
+   * place yet
+   */
   move?: { from: number | null; to: number };
   checks: Check[];
 }
 
 interface CrewLine {
   who: 'scout' | 'analyst' | 'maker' | 'guard' | 'reporter';
+  /** the number on its stop, when it has one */
   n: number | null;
   did: string;
 }
 
 export interface Night {
+  /** the day it is ready for, in the site's own time zone */
   day: string;
   at: number;
   crew: CrewLine[];
   offer: Offer | null;
   stopped: Array<{ title: string; why: string }>;
+  /**
+   * names like the site's that somebody registered in the last two weeks; `first`: this is the morning it is
+   * news
+   */
   names?: Array<NewName & { first: boolean }>;
   answer: { what: 'done' | 'ai' | 'no'; at: number } | null;
 }
 
 interface Kept {
   nights: Night[];
+  /** what the product does that the others don't, in the owner's words */
   line?: string;
 }
 
 const KEEP = 60;
+/** Things the maker prepares in one night. The guard may stop some, so it doesn't stop at the first. */
 const PREPARED = 6;
 const DAY = 86_400_000;
+/** New names said in one morning; Sources has them all. */
 const MOST_NAMES = 5;
 
 const read = (siteId: string) => library.read<Kept>(siteId, 'night', { nights: [] });
@@ -118,12 +142,15 @@ function candidatesOf(v: Awaited<ReturnType<typeof trafficView>>): Candidate[] {
   return [...plan, ...world];
 }
 
+/** Opens what there is to open about one thing. Undefined: this kind has no page. */
 async function prepare(
   c: Candidate,
   you: { domain: string; names: string[]; about: string[] },
   rivals: Rival[],
   fetcher: Fetcher,
 ): Promise<PageFound | null | undefined> {
+  // A marketplace or a directory has a door, not an editor: there is no page to look for and nobody to write
+  // to.
   if (c.act) return undefined;
   if (c.kind === 'map')
     return (
@@ -138,6 +165,7 @@ async function prepare(
   return undefined;
 }
 
+/** One night for one site. */
 export async function workNight(
   site: Site,
   day: string,
@@ -187,6 +215,7 @@ export async function workNight(
     if (page && c.kind === 'map') pages.set(c.host!, page);
     const checks = guard(c, page);
     if (page?.linksYou) {
+      // Good news the owner may not know: it goes to the links they earned, with the page as its proof.
       won.push(c.host!);
       await setItem(site, c.id, 'done', { proof: page.url, by: 'ai', fetcher });
     }
@@ -218,6 +247,8 @@ export async function workNight(
       ...(link ? { move: { from: domain!.now.place, to: link.then.place } } : {}),
       checks,
     };
+    // A place whose page wasn't found is only half prepared: something whole is better, if there is one
+    // tonight.
     if (c.kind === 'map' && !page && !c.act) {
       spare ??= made;
       continue;
@@ -276,6 +307,7 @@ export async function workNight(
     })),
     answer: null,
   };
+  // Read again: an answer to an older night may have come in while we worked.
   const fresh = await read(site.id);
   await library.write(site.id, 'night', {
     ...fresh,
@@ -296,6 +328,7 @@ function whyOf(c: Candidate, page: PageFound | null | undefined): string {
   return `“${plainTitle(page.title)}” names ${list(page.rivals)}, and not you.${c.ai ? ' AI answers lean on it.' : ''}`;
 }
 
+/** What the maker found stays with the Map, so the Links screen opens the page itself from now on. */
 async function rememberPages(siteId: string, pages: Map<string, PageFound>): Promise<void> {
   const doc = await library.read<KeptLinkMap | null>(siteId, 'linkmap', null);
   if (!doc) return;
@@ -307,6 +340,8 @@ async function rememberPages(siteId: string, pages: Map<string, PageFound>): Pro
     }),
   } satisfies KeptLinkMap);
 }
+
+// the owner's answer
 
 export async function answerNight(
   site: Site,
@@ -324,6 +359,7 @@ export async function answerNight(
   return night;
 }
 
+/** Kept for every message after, and put into the one that waits now. */
 export async function saveLine(site: Site, line: string): Promise<void> {
   const kept = await read(site.id);
   const clean = line.replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -337,11 +373,16 @@ export async function saveLine(site: Site, line: string): Promise<void> {
 
 export interface NightView {
   night: Night | null;
+  /** nights answered yes in the last 30, so the owner sees it add up */
   taken: number;
 }
 
 const GOOGLE_STEP = 'plan:connect';
 
+/**
+ * The night asked for Google's numbers and they are here since, by a press or from the owner's AI: nothing is
+ * left to ask.
+ */
 async function cameIn(siteId: string, n: Night | undefined): Promise<boolean> {
   if (n?.offer?.id !== GOOGLE_STEP || n.answer) return false;
   const google = await gscState({ id: siteId });
@@ -352,8 +393,12 @@ export async function nightView(site: Site): Promise<NightView> {
   const { nights } = await read(site.id);
   if (await cameIn(site.id, nights[0])) nights[0] = await answerNight(site, nights[0]!.day, 'done');
   const last = nights[0];
+  // Google may have been switched on since that night: the card offers the press, so the words are the
+  // press's too.
   if (last?.offer?.id === GOOGLE_STEP && googleEnabled()) Object.assign(last.offer, ONE_PRESS);
   if (last?.names?.length) {
+    // "That's mine" and "Not related" are said on Sources, during the day: such a name is no news here any
+    // more.
     const said = new Set(
       (await db.all<{ domain: string }>('SELECT domain FROM site_domains WHERE site_id = ?', site.id)).map(
         (r) => r.domain,
@@ -364,11 +409,16 @@ export async function nightView(site: Site): Promise<NightView> {
   return { night: last ?? null, taken: nights.slice(0, 30).filter((n) => n.answer && n.answer.what !== 'no').length };
 }
 
+/** Tonight's one thing, while it waits for an answer. */
 export const waitingOffer = async (siteId: string): Promise<Offer | null> => {
   const n = (await read(siteId)).nights[0];
   return n && !n.answer && !(await cameIn(siteId, n)) ? n.offer : null;
 };
 
+/**
+ * The same morning, for its mail: a name somebody just took, once, and the one thing while it waits for an
+ * answer.
+ */
 export async function mailLines(siteId: string, day: string): Promise<string[]> {
   const n = (await read(siteId)).nights[0];
   if (n?.day !== day) return [];
@@ -393,6 +443,8 @@ export async function mailLines(siteId: string, day: string): Promise<string[]> 
   ];
 }
 
+// the job (sent by send.ts)
+
 const dayBefore = (day: string) => new Date(Date.parse(day) - DAY).toISOString().slice(0, 10);
 
 defineJob('night', {
@@ -401,6 +453,7 @@ defineJob('night', {
     const day = String(job.payload.day ?? '');
     if (site && /^\d{4}-\d{2}-\d{2}$/.test(day)) await workNight(site, day);
   },
+  // A night is nearly all waiting for other people's servers (about 10 seconds), so six wait side by side.
   concurrency: 6,
   leaseMs: 60_000,
   maxTries: 2,

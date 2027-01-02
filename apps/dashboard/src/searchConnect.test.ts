@@ -23,14 +23,15 @@ describe('coming back from Google', () => {
     );
     expect(connectMessage('constructor')).toBeNull();
     expect(connectMessage('anything-else')).toBeNull();
+    // A reason only belongs to a failure.
     expect(connectMessage('gsc', 'slow')).toEqual(['Search Console connected. Importing the last 90 days…', 'good']);
   });
 });
 
 describe('bring my sites from Google', () => {
   test('what came and what did not fit, said from counts only', () => {
-    expect(broughtMessage({ brought: '3', taken: '1', plan: '2' })).toEqual([
-      "Added 3 sites from Google, the ones with the most clicks. The last 90 days of searches are coming in. 2 sites didn't fit your plan, 1 site already in another account.",
+    expect(broughtMessage({ brought: '3', taken: '1' })).toEqual([
+      'Added 3 sites from Google. The last 90 days of searches are coming in. 1 site already in another account.',
       'good',
     ]);
     expect(broughtMessage({ brought: '1' })).toEqual([

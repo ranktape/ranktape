@@ -1,10 +1,27 @@
 import type { Asked, FirstPage } from './rewind';
 
+/**
+ * The stairs: how many of a visitor's questions a first page answers, and how often launches that stood there
+ * grew.
+ *
+ * Small products shown on Hacker News from 2019 to 2022, each one's first page read in an old copy of the web
+ * from about a year later (Common Crawl), with the same reader that reads a first page today
+ * (apps/server/src/rewind/front.ts). "Grew": two years after that copy, half as many websites or fewer were
+ * better linked than it. "Sank": twice as many were, or it was gone. How it was done, and how we tried to
+ * break it: site/research/launches.
+ *
+ * It says what came before, not what caused it.
+ */
 export const LAUNCHES = {
   read: 7540,
+  /** who read them: READER in apps/server/src/rewind/front.ts, the same that reads a first page today */
   reader: 4,
   from: 2019,
   to: 2022,
+  /**
+   * By questions answered, 0 to 7 and more: of 100 launches how many stood here, and of 100 that did, how
+   * many grew; and how many sank, of 100 that stood anywhere to begin with.
+   */
   steps: [
     { stood: 12, grew: 8, sank: 45 },
     { stood: 19, grew: 9, sank: 39 },
@@ -15,6 +32,11 @@ export const LAUNCHES = {
     { stood: 7, grew: 26, sank: 21 },
     { stood: 10, grew: 33, sank: 16 },
   ],
+  /**
+   * For each question: of 100 launches how many answered it. And where it holds up, how many of 100 that did
+   * grew, against those alike that didn't: as well known at the start, as much applause, as many pages and
+   * words, in the same year.
+   */
   asks: {
     prices: { had: 38, grew: 20, alike: 16 },
     compare: { had: 5 },
@@ -37,15 +59,22 @@ export const LAUNCHES = {
   } as Record<string, { had: number; grew?: number; alike?: number }>,
 } as const;
 
+/** About a year old: copies from these months of its life are laid beside the launches. */
 export const A_YEAR_IN: [from: number, to: number] = [9, 16];
 
+/** The last step holds everybody who answers this many or more. */
 export const TOP_STEP = LAUNCHES.steps.length - 1;
 export const stepFor = (answered: number): number => Math.min(TOP_STEP, answered);
+/** Of 100 launches, how many answered fewer questions than this. */
 export const moreThan = (answered: number): number =>
   LAUNCHES.steps.slice(0, stepFor(answered)).reduce((n, s) => n + s.stood, 0);
 
 export const answered = (front: FirstPage): number => front.asks.filter((a) => a.yours === 'said').length;
 
+/**
+ * What it takes to answer one: 3 is five minutes, a line or two; 2 is an afternoon, a part of the first page.
+ * The rest is days.
+ */
 const QUICK: Record<string, number> = {
   prices: 3,
   about: 3,
@@ -58,6 +87,12 @@ const QUICK: Record<string, number> = {
   community: 2,
 };
 
+/**
+ * The questions it leaves open, the one to answer first at the top: a page that is there and only needs a
+ * link, then what most launches had, which is what a small site can do. What came before growth counts
+ * double, and what is quick comes sooner: a price is five minutes, an article is a day. Which of them fits is
+ * for its maker to say.
+ */
 export function openAsks(front: FirstPage): Asked[] {
   const rank = (a: Asked) => {
     const n = LAUNCHES.asks[a.kind] ?? { had: 0 };
@@ -66,6 +101,7 @@ export function openAsks(front: FirstPage): Asked[] {
   return front.asks.filter((a) => a.yours !== 'said').sort((a, b) => rank(b) - rank(a));
 }
 
+/** What to hand the owner's AI: answer one question of a stranger, in the smallest way that does. */
 export function answerAsk(domain: string, a: Asked): string {
   return [
     `Somebody who has never heard of ${domain} opens its first page and asks: "${a.asks}"`,

@@ -4,6 +4,7 @@ import { siteAccess, type AppEnv } from '../auth/middleware';
 import { HttpError, readJson } from '../lib/http';
 import { answerNight, nightView, saveLine } from './night';
 
+/** The one thing the night crew left for this morning, and the owner's answer to it (night.ts). */
 export const nightRoutes = new Hono<AppEnv>();
 
 nightRoutes.get('/:site/night', async (c) => {
@@ -28,6 +29,7 @@ nightRoutes.post('/:site/night/answer', async (c) => {
   return c.json(await nightView(site));
 });
 
+/** What the product does that the others don't, in the owner's words. Asked once, used in every message after. */
 nightRoutes.post('/:site/night/line', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const line = (await readJson<{ line?: unknown }>(c))?.line;

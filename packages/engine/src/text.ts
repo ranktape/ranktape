@@ -1,3 +1,4 @@
+/** Words: splitting, counting, and telling meaningful phrases from filler. */
 export const STOP = new Set(
   'a an and are as at be been but by can could did do does done for from get got had has have he her here him his how i if in into is it its just me more most my no not now of on one only or our out over own she so some such than that the their them then there these they this those to too up us very was we were what when where which while who whom why will with would you your yours yourself about after again all also am any because before being below between both down during each few further once other same should under until off above against nor per via vs etc'.split(
     ' ',
@@ -14,11 +15,16 @@ export function compactName(s: string): string {
   return s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+/**
+ * Does this search really mention the name? "clipfent limited" contains the letters of "clipfen" but it's a
+ * different word, so whole words only.
+ */
 export function mentionsName(suggestion: string, name: string): boolean {
   const compact = compactName(name);
   const typed = suggestion.toLowerCase().split(/\s+/);
   const bare = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, '');
   const tokens = typed.map((t) => bare(t.replace(/\.[a-z]{2,}$/, '')));
+  // Some names end like an address: "cal.com" typed whole is Cal.com, not "cal".
   if (tokens.includes(compact) || typed.some((t) => bare(t) === compact)) return true;
   const parts = words(name);
   if (parts.length < 2) return false;
@@ -28,6 +34,7 @@ export function mentionsName(suggestion: string, name: string): boolean {
   return false;
 }
 
+/** Phrases of 1 to `max` words that don't start or end on a filler word. */
 export function phrases(text: string, max = 3): string[] {
   const out: string[] = [];
   for (const chunk of text.split(/[.,;:!?()|/–—\n·•]+/)) {
@@ -61,6 +68,7 @@ function syllables(word: string): number {
   return Math.max(1, groups?.length ?? 1);
 }
 
+/** Flesch reading ease, kept to 0-100. Higher is easier. Only meaningful for English. */
 export function readingEase(text: string): number {
   const w = words(text);
   if (w.length < 4) return 100;
@@ -69,6 +77,7 @@ export function readingEase(text: string): number {
   return Math.max(0, Math.min(100, Math.round(206.835 - 1.015 * (w.length / sentences) - 84.6 * (syl / w.length))));
 }
 
+/** Words that sound impressive and tell a stranger nothing. */
 export const EMPTY_WORDS = [
   'empower',
   'empowers',
@@ -118,6 +127,7 @@ export function emptyWordsIn(text: string): string[] {
   return EMPTY_WORDS.filter((w) => t.includes(w));
 }
 
+/** Words that look like something a machine wrote. The design guard fails new pages on these. */
 export const AI_TELLS = [
   "in today's fast-paced",
   'in the ever-evolving',

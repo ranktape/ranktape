@@ -2,6 +2,10 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { Principal } from '../auth/middleware';
 import { buildServer } from './server';
 
+/**
+ * Every tool as an AI app is told about it, asked over the same protocol an AI app uses. For the docs and the
+ * tests. Load the app first (createApp): each route file adds its own tools.
+ */
 export async function everyTool() {
   const me = {
     kind: 'key',

@@ -23,6 +23,12 @@ import { busiest, monthOf, spot } from './raceTrack';
 import { CopyPrompt, useCli } from './shared';
 import { BTN, BTN_QUIET, pageName, ShowAll } from './trafficKit';
 
+/**
+ * The race: you and your rivals on Google, one track a search. Left is first place; the pale stretch is page
+ * one. Your own logo wears a blue ring, and the blue line is what is left between you and whoever stands
+ * above. How each place is known, and when, is one press away: nothing on the track is a guess.
+ */
+
 const HOW: Record<Seat['from'], string> = { google: "Google's average", looked: 'read on Google', seen: 'last seen' };
 const SIDE: Record<Side, { label: string; says: string; none: string }> = {
   theirs: { label: 'only they', says: "They're found, you're not", none: 'Nothing they have that you miss.' },
@@ -40,6 +46,10 @@ const FITS: Record<NonNullable<RaceRow['why']>['kind'], (w: string) => string> =
 };
 const placeWord = (p: number) => (Number.isInteger(p) ? String(p) : p.toFixed(1));
 
+/**
+ * What to hand the owner's AI for one search: the page there is made better, or one page only this site could
+ * write.
+ */
 function raceAsk(domain: string, r: RaceRow): string {
   const lead = r.rivals[0];
   const them = lead
@@ -57,6 +67,7 @@ function raceAsk(domain: string, r: RaceRow): string {
   return `The search is "${r.q}", for ${domain}.${them}${won} ${work}${ai} Never copy their words, never make up a fact or a number, never add pages by the dozen. Show me before it goes live.`;
 }
 
+/** "$40 to $110": what the visits a better place brings usually leave here. */
 const worthMoney = (w: NonNullable<RaceRow['worth']>, currency: string): string =>
   w.money
     ? `${w.money.low >= 1 ? `${money(w.money.low, currency)} to` : 'up to'} ${money(w.money.high, currency)}`
@@ -97,6 +108,7 @@ function Track({ r, own, i }: { r: RaceRow; own: string; i: number }) {
   );
 }
 
+/** How strong page one is, in four bars. Blue: you already hold page one for searches at least this hard. */
 export function Hard({ d, reach }: { d: number | null; reach?: boolean }) {
   if (d === null) return <span className="text-muted">–</span>;
   const word = hardWord(d);
@@ -258,6 +270,7 @@ function Opened({
   );
 }
 
+/** Who stands first, and where. On a phone it takes the track's place: the track is one press away. */
 function Lead({ r }: { r: RaceRow }) {
   const lead = r.rivals[0];
   return lead ? (
@@ -329,6 +342,7 @@ function Row({
   );
 }
 
+/** How many people a month each site can be found by: you in blue, the rest pale. */
 export function Share({ racers }: { racers: Racer[] }) {
   const max = Math.max(...racers.map((r) => r.people), 1);
   return (
@@ -421,7 +435,7 @@ function MarketPicker({ v, canEdit, onDone }: { v: RaceView; canEdit: boolean; o
               setCountry(e.target.value);
               setLanguage(MARKETS.find((m) => m.country === e.target.value)?.languages[0]?.code ?? 'en');
             }}
-            className="omh-field h-12 w-full bg-hover px-4 text-[17px]"
+            className="rt-field h-12 w-full bg-hover px-4 text-[17px]"
           >
             {MARKETS.map((m) => (
               <option key={m.country} value={m.country}>
@@ -434,7 +448,7 @@ function MarketPicker({ v, canEdit, onDone }: { v: RaceView; canEdit: boolean; o
               aria-label="Language"
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
-              className="omh-field h-12 w-full bg-hover px-4 text-[17px]"
+              className="rt-field h-12 w-full bg-hover px-4 text-[17px]"
             >
               {place.languages.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -524,7 +538,7 @@ function RivalPicker({ v, onDone }: { v: RaceView; onDone: () => void }) {
             placeholder="rival.com"
             autoCapitalize="none"
             spellCheck={false}
-            className="omh-field h-12 min-w-0 flex-1 bg-hover px-4 text-[17px]"
+            className="rt-field h-12 min-w-0 flex-1 bg-hover px-4 text-[17px]"
           />
           <button
             type="submit"
@@ -572,6 +586,7 @@ const CAME: Record<Taken['came'], { says: string; tone: string }> = {
   unknown: { says: 'Not known', tone: 'text-muted' },
 };
 
+/** What came of the searches taken on before, the misses too: a place then, a place now. */
 function Came({ taken }: { taken: Taken[] }) {
   const [all, setAll] = useState(false);
   const judged = taken.filter((t) => t.came !== 'early' && t.came !== 'unknown');
@@ -613,6 +628,7 @@ function Came({ taken }: { taken: Taken[] }) {
   );
 }
 
+/** The race in parts: who gets found, and search by search. One card while there is nothing to race yet. */
 export function useRace(): PaneDef[] {
   const { base, canEdit, isDemo, site } = useApp();
   const phone = usePhone();
@@ -637,11 +653,14 @@ export function useRace(): PaneDef[] {
     const t = setInterval(reload, 5000);
     return () => clearInterval(t);
   }, [reading, reload]);
+  // What to work on opens first; after that the owner's pick stays.
   const picked =
     side ?? (v ? (v.sides.behind || v.sides.theirs ? (v.sides.theirs ? 'theirs' : 'behind') : 'ahead') : 'theirs');
   const rows = useMemo(() => (v ? v.rows.filter((r) => r.fits && r.side === picked) : []), [v, picked]);
   const unsure = useMemo(() => (v ? v.rows.filter((r) => !r.fits) : []), [v]);
   const one = (body: ReactNode): PaneDef[] => [{ key: 'race', label: 'Found', icon: 'visitors', body }];
+  // As tall as the screen while it loads: the card under it waits out of sight, instead of being pushed down
+  // in plain view.
   if (!v)
     return one(
       <section className="card rise grid min-h-[calc(100vh-240px)] place-items-center">
@@ -683,6 +702,7 @@ export function useRace(): PaneDef[] {
 
   const moves = v.moves.flatMap((m) => v.rows.find((r) => r.q === m) ?? []);
   const start = moves[move] ?? moves[0] ?? null;
+  // Its place today is kept beside it, and four weeks later this screen says what came of it.
   const took = (r: RaceRow) =>
     void send('POST', `${base}/grow/race/took`, { q: r.q }).then(reload, (e) => toast((e as Error).message, 'bad'));
   const line = (r: RaceRow, i: number) => (

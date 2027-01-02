@@ -36,6 +36,7 @@ const SEEN: Array<[PageKind, string, string]> = [
   ['tool', 'https://www.fontspring.com/matcherator', 'Font Finder By Image — Fontspring Matcherator'],
   ['tool', 'https://www.ytkits.com/category/', 'YouTube Category Checker for Videos & Channels - YTKits'],
   ['tool', 'https://www.pinebill.app/tools/salary-calculator/22-an-hour', '$22 an Hour is How Much a Year?'],
+  // The words are there, and the thing isn't.
   [
     'guide',
     'https://creativelivesinprogress.com/articles/calculate-freelance-day-rate',

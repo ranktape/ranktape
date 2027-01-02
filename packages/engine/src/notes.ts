@@ -9,9 +9,18 @@ import { copyKeeper, countTo } from './plaincopy';
 import type { BotProbe } from './probes';
 import type { KeywordReport, Kind, Note, PageFacts, RivalsReport, SpellingResult } from './types';
 
+/**
+ * What the test says while it is still running: one plain sentence per finding, the moment it is known.
+ *
+ * Someone who has just typed their website shouldn't watch a spinner for half a minute. Each note is built
+ * only from what was really seen, says the same thing the finished report says, and is left out when there is
+ * nothing to say.
+ */
+
 const seconds = (ms: number) => plural(Math.max(0.1, Math.round(ms / 100) / 10), 'second');
 const quote = (s: string, max = 90) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
+/** Did the page open, and what does a stranger read first? */
 export function homeNote(c: Pick<Crawl, 'home' | 'homeStatus' | 'homeError' | 'challenged'>): Note {
   if (c.challenged)
     return {
@@ -65,6 +74,10 @@ export function homeNote(c: Pick<Crawl, 'home' | 'homeStatus' | 'homeError' | 'c
     : { id: 'home', tone: 'gap', says: 'Your home page has no heading and no title.' };
 }
 
+/**
+ * What is left of the page for a reader that doesn't run JavaScript, which is most AI readers. Same bar as
+ * the "no-js" check.
+ */
 export function wordsNote(c: Pick<Crawl, 'home' | 'challenged' | 'homeCopy' | 'homeHtml' | 'host'>): Note | null {
   if (!c.home || c.challenged) return null;
   if (c.homeCopy && c.homeCopy.words >= 60)
@@ -89,6 +102,7 @@ export function wordsNote(c: Pick<Crawl, 'home' | 'challenged' | 'homeCopy' | 'h
     : { id: 'words', tone: 'good', says: `AI readers get ${n.toLocaleString('en-US')} words from your home page.` };
 }
 
+/** Dead links first: they hurt a person today. Then the list of pages Google reads. */
 export function pagesNote(c: Pick<Crawl, 'home' | 'challenged' | 'pages' | 'broken' | 'sitemap'>): Note | null {
   if (!c.home || c.challenged) return null;
   if (c.broken.length) {
@@ -115,6 +129,10 @@ export function pagesNote(c: Pick<Crawl, 'home' | 'challenged' | 'pages' | 'brok
   };
 }
 
+/**
+ * Which search engines and AI assistants can open the site: the ones that answer people, not the ones that
+ * only train.
+ */
 export function doorsNote(bots: BotProbe[] | null): Note | null {
   const asked = (bots ?? []).filter((b) => b.bot.purpose !== 'training');
   if (!asked.length) return null;
@@ -134,6 +152,7 @@ export function doorsNote(bots: BotProbe[] | null): Note | null {
       says: `${thin.length} of ${asked.length} search and AI readers get a nearly empty page.`,
       seen: thin.slice(0, 3).map((b) => b.bot.label),
     };
+  // "Can open your site" is only said of readers that really got a page.
   const inside = asked.filter((b) => b.status !== null && b.status >= 200 && b.status < 300);
   if (inside.length < asked.length)
     return inside.length
@@ -158,6 +177,7 @@ export function doorsNote(bots: BotProbe[] | null): Note | null {
   };
 }
 
+/** What a search box does with the name. */
 export function nameNote(name: string, exact: SpellingResult | null): Note | null {
   if (!exact || !Object.keys(exact.suggested).length) return null;
   const all = [...new Set(Object.values(exact.suggested).flat() as string[])];
@@ -181,6 +201,10 @@ export function nameNote(name: string, exact: SpellingResult | null): Note | nul
   };
 }
 
+/**
+ * What the site comes across as. When we can't tell, that is about us, not proof of a bad headline: it is
+ * asked, never marked as wrong.
+ */
 export function kindNote(kind: Kind, home: PageFacts | null): Note | null {
   if (!home) return null;
   if (!kind.text)
@@ -201,6 +225,10 @@ export function kindNote(kind: Kind, home: PageFacts | null): Note | null {
   };
 }
 
+/**
+ * Real searches that fit the site, and how many of them it has a page for. Counted as the "coverage" check
+ * counts them.
+ */
 export function searchesNote(k: Pick<KeywordReport, 'keywords'>): Note | null {
   const fits = k.keywords.filter((x) => x.intent !== 'brand' && x.fit >= 0.6);
   if (!fits.length) return null;
@@ -223,6 +251,10 @@ export function searchesNote(k: Pick<KeywordReport, 'keywords'>): Note | null {
   };
 }
 
+/**
+ * Only rivals with a page to point at: the ones the site itself names, or the ones search results show. A
+ * guess from a search box stays out.
+ */
 export function rivalsNote(r: Pick<RivalsReport, 'rivals'>): Note | null {
   const list = (names: string[]) =>
     names.length > 3

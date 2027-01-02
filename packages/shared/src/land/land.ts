@@ -1,9 +1,21 @@
+/**
+ * The web as a mountain: 126 million websites, the strongest at the top. It is made of tens of thousands of
+ * thin rods of clear ice, and each is as high as the strength our map gives the websites that stand there
+ * (terrain.ts).
+ *
+ * The graphics card works out the light for the whole mountain at once (`SHADE`): for every needle, up to
+ * which height the others keep the sun from it, and how much sky it sees. That takes a few thousandths of a
+ * second, so the sun can move. After that a frame is one drawing. The canvas is see-through: the page itself
+ * is the ground, and the mountain's shadow falls on it. Panes of glass can lie on it and bend what they cover
+ * (glass.ts). WebGL 2, no library.
+ */
 import { between, clamp, ease, eye, linear, meets, mix, rad, seenAt, view, type Camera } from './camera';
 import { withoutCard } from './card';
 import { Glass, type Pane } from './glass';
 import type { Shape, Terrain } from './terrain';
 import { Wake } from './wake';
 
+/** The page's ground (styles.css, --ground). */
 const GROUND = [236, 243, 250] as const;
 const PAGE = GROUND.map(linear) as [number, number, number];
 
@@ -12,6 +24,7 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 `;
+/** Needles stand like the cells of a honeycomb: which one is at this spot, and how high it is. */
 const CELLS = `
 uniform sampler2D u_high;
 uniform float u_apart;
@@ -24,6 +37,7 @@ float tall(ivec2 q) { return any(lessThan(q, ivec2(0))) || any(greaterThanEqual(
 const FULL = `${HEAD}
 void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0., 1.); }`;
 
+/** For every needle (and, for the page around it, every spot of the ground): the sun and the sky. */
 const SHADE = `${HEAD}${CELLS}
 uniform vec3 u_sun;
 uniform vec4 u_ground;  // the ground's box; empty when it's about the needles
@@ -139,6 +153,11 @@ uniform vec3 u_cool;
 uniform vec3 u_page;
 vec3 coded(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, vec3(.0031308)), vec3(1. / 2.4)) - .055, step(.0031308, c)); }
 `;
+/**
+ * Clear ice in a cool morning. The light comes in through the head and gets bluer on its way down; the side
+ * the sun doesn't reach still glows, because light comes through from behind; a flat look over it shows the
+ * sky; and here and there a rod throws the sun straight at whoever looks.
+ */
 const ICE = `${HEAD}${LIGHT}
 in vec3 v_p;
 flat in vec3 v_n;
@@ -207,6 +226,7 @@ void main() {
   vec2 p = mix(u_ground.xy, u_ground.zw, v_q);
   gl_Position = u_view * vec4(p.x, 0., p.y, 1.);
 }`;
+/** What falls on the page: only the dark of it, laid over whatever is there. */
 const CAST = `${HEAD}${LIGHT}
 in vec2 v_q;
 uniform sampler2D u_a;
@@ -229,9 +249,13 @@ void main() {
 
 export interface LandOptions {
   phone?: boolean;
+  /** nothing moves by itself */
   still?: boolean;
+  /** how thick a needle is; by itself they touch each other */
   thick?: number;
+  /** one picture is enough, so it may take its time without a graphics card (card.ts) */
   slow?: boolean;
+  /** panes of glass will lie on it (glass.ts) */
   glass?: boolean;
 }
 
@@ -256,6 +280,7 @@ export class Land<S extends Shape = Terrain> {
   private dirty = true;
   private until = 0;
   private drift = 0;
+  /** the pointer: where it is now and where it is going, how much it is there, and how quickly it moves */
   private hand = { x: 0, z: 0, tx: 0, tz: 0, on: 0, to: 0, quick: 0 };
   private water: Wake;
   private lake: WebGLTexture;
@@ -276,9 +301,12 @@ export class Land<S extends Shape = Terrain> {
   camera: Camera;
   rise = 1;
   show = 1;
+  /** how misty it is: 0 a clear morning, 1 only what is close can be seen well */
   mist = 0;
+  /** the panes that lie on it now, if it was made with `glass` */
   panes: Pane[] = [];
   private lens: Glass | null = null;
+  /** called after every picture */
   onDraw: (() => void) | null = null;
 
   constructor(
@@ -287,6 +315,7 @@ export class Land<S extends Shape = Terrain> {
     first: Camera,
     private o: LandOptions = {},
   ) {
+    // With glass the smooth edges are made on the way (glass.ts), so the canvas itself needs none.
     const gl = canvas.getContext('webgl2', {
       antialias: !o.glass,
       alpha: true,
@@ -327,6 +356,7 @@ export class Land<S extends Shape = Terrain> {
     const [w, d] = [cols * apart, rows * apart * 0.866];
     this.box = [-w / 2 - 34, -d / 2 - 22, w / 2 + 48, d / 2 + 34];
 
+    // One needle: four sides (nobody ever sees it from behind) and its top.
     const points: number[] = [];
     const order: number[] = [];
     for (const side of [0, 1, 2, 3]) {
@@ -337,6 +367,7 @@ export class Land<S extends Shape = Terrain> {
     const n = points.length / 3;
     for (let i = 0; i < 6; i++) points.push(i, 1, 9);
     for (let i = 1; i < 5; i++) order.push(n, n + i + 1, n + i);
+    // From the front to the back: what is hidden isn't painted first.
     const cells: number[] = [];
     for (let r = rows - 1; r >= 0; r--)
       for (let c = 0; c < cols; c++)
@@ -361,6 +392,8 @@ export class Land<S extends Shape = Terrain> {
     if (o.glass) this.lens = new Glass(gl, (vertex, fragment) => this.build(vertex, fragment));
     this.size();
   }
+
+  // what WebGL needs
 
   private build(vertex: string, fragment: string): WebGLProgram {
     const { gl } = this;
@@ -418,6 +451,9 @@ export class Land<S extends Shape = Terrain> {
     gl.uniform1i(this.at(p, name), unit);
   }
 
+  // what a page can ask for
+
+  /** Other heights for the same needles. The light is worked out again for them. */
   reshape(heights: Float32Array): void {
     const { gl, terrain } = this;
     gl.bindTexture(gl.TEXTURE_2D, this.high);
@@ -425,6 +461,7 @@ export class Land<S extends Shape = Terrain> {
     this.lit = { side: 0, up: 0 };
     this.wake();
   }
+  /** The camera goes there. */
   aim(to: Camera, ms: number): void {
     this.from = this.camera;
     this.to = to;
@@ -433,11 +470,13 @@ export class Land<S extends Shape = Terrain> {
     if (!this.lasts) this.camera = this.from = to;
     this.wake();
   }
+  /** The camera is here, now: for a picture that follows the scroll. */
   stand(at: Camera): void {
     this.camera = this.from = this.to = at;
     this.lasts = 0;
     this.wake();
   }
+  /** The sun goes there: from which side, and how high, in degrees. */
   shine(side: number, up: number, ms = 0): void {
     this.sunFrom = { ...this.sun };
     this.sunTo = { side, up };
@@ -446,6 +485,7 @@ export class Land<S extends Shape = Terrain> {
     if (!this.sunLasts) this.sun = { side, up };
     this.wake();
   }
+  /** Your own needle: at this spot, this high. null: there is none. */
   you(at: { x: number; z: number; h: number } | null, now = false): void {
     const p = this.pin;
     if (!at) p.on = 0;
@@ -459,9 +499,11 @@ export class Land<S extends Shape = Terrain> {
     }
     this.wake();
   }
+  /** How high your needle is just now. */
   get height(): number {
     return this.pin.h;
   }
+  /** A ring runs outwards from here, like a stone in water. */
   wave(x: number, z: number, tall = 2): void {
     if (this.o.still) return;
     this.ring = { x, z, since: performance.now(), tall };
@@ -474,6 +516,7 @@ export class Land<S extends Shape = Terrain> {
       const { clientWidth: w, clientHeight: h } = this.canvas;
       const g = meets(this.shown(), [w, h], at[0], at[1], this.terrain.top, (x, z) => this.terrain.high(x, z));
       if (g) {
+        // It comes from outside: there it starts, instead of racing over from where it left.
         if (!hand.to && hand.on < 0.2) [hand.x, hand.z] = g;
         [hand.tx, hand.tz] = g;
       }
@@ -519,9 +562,12 @@ export class Land<S extends Shape = Terrain> {
     };
   }
 
+  // one frame
+
   private tick = (t: number): void => {
     this.frame = 0;
     const dt = clamp((t - this.last) / 1000, 0.001, 0.034);
+    // A computer that can't keep up draws fewer pixels from then on.
     if (t - this.last < 250) this.pace.push(t - this.last);
     if (this.pace.length > 16) {
       const middle = this.pace.sort((a, b) => a - b)[8]!;
@@ -546,6 +592,7 @@ export class Land<S extends Shape = Terrain> {
       hand.quick = mix(hand.quick, Math.hypot(x - hand.x, z - hand.z) / dt, 1 - Math.exp(-14 * dt));
       [hand.x, hand.z] = [x, z];
     }
+    // A quick hand stirs the water more than one that rests.
     if (
       this.water.step(
         dt,
@@ -620,6 +667,8 @@ export class Land<S extends Shape = Terrain> {
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // Low in the morning the sun is weak and the sky does more of the work. It is a white sun, never a yellow
+    // one.
     const day = clamp((sun.up - 4) / 34);
     const warm = [mix(1.2, 1.9, day), mix(1.32, 1.95, day), mix(1.5, 2.02, day)] as const;
     const cool = [0.52, 0.72, 1.0] as const;

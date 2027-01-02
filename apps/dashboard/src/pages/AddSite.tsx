@@ -1,6 +1,5 @@
 import { TAG_FILE } from '@ranktape/shared/src/install-guides';
 import { useEffect, useRef, useState } from 'react';
-import { forgetMine, mine } from '../mine';
 import { ApiError, getJSON, send, useData, type Me, type Site } from '../api';
 import { useAiSignal, type AiSignal } from '../aiSignal';
 import { Logo, Mark, TeamSelect } from '../components/brand';
@@ -20,6 +19,16 @@ import { helperGuess, nowLine } from '../setupHelp';
 import { Button, LiveDot, Select, Spinner, useCopy } from '../components/ui';
 import { GoogleMark } from '../components/GoogleMark';
 import { ToGoogle } from '../components/ToGoogle';
+
+/**
+ * Adding a website. One question at a time, and the screen answers while you type: we look the address up,
+ * show you your own site, and work out the small stuff for you.
+ *
+ * Then we give before we ask: the moment the site is added you watch it being read, and see what Google and
+ * ChatGPT see, with how to fix the gaps. Only after that comes the one line to install, and it can wait. What
+ * to watch and how you get paid are asked on the dashboard, once there is something to watch: as steps here
+ * they stood between a new person and the first true thing we could tell them.
+ */
 
 const CURRENCIES = [
   'USD',
@@ -58,6 +67,7 @@ export function guessCurrency(): string {
   return 'USD';
 }
 
+/** Where this RankTape server lives (in development the dashboard runs on :5173, the server on :3300). */
 export function appOrigin(): string {
   return window.location.origin.replace(':5173', ':3300');
 }
@@ -67,6 +77,7 @@ export function snippetFor(domain: string, attribution: boolean): string {
 }
 
 interface Check {
+  /** elsewhere, same_inbox: this person's free website looks to be in another account */
   state: 'invalid' | 'not_found' | 'free' | 'yours' | 'taken' | 'proof' | 'tried' | 'elsewhere' | 'same_inbox';
   domain: string;
   reason?: string;
@@ -88,6 +99,7 @@ interface Check {
 
 const signOut = () => void send('POST', '/api/auth/logout').finally(() => (window.location.href = '/'));
 
+/** People paste whole links. Keep the part that matters. */
 function tidy(value: string): string {
   const v = value.trim().toLowerCase();
   if (!/[/:@]/.test(v)) return v;
@@ -99,6 +111,7 @@ function tidy(value: string): string {
 
 const onlyHere = (v: string) => /^(localhost|127(\.\d+){3}|0\.0\.0\.0)$|\.(local|localhost|test)$/.test(v);
 
+/** Worth asking about yet? Don't nag while someone is still typing "clipfen". */
 const ready = (v: string) => /^[^\s.]+(\.[^\s.]+)*\.[^\s.]{2,}$/.test(v);
 
 const STEP_NAMES = ['Website', 'First look', 'Install'];
@@ -116,10 +129,12 @@ export function AddSite({
   const [step, setStep] = useState(0);
   const [signal, setSignal] = useState<AiSignal | null>(null);
 
+  // The key that leads on stands at the foot of a step; the next one begins at its heading.
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [step]);
 
+  // If their AI adds the site while this screen is open, move on with it.
   const list = useData<Site[]>(created ? null : '/api/sites', 4000);
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -135,9 +150,11 @@ export function AddSite({
     }
   }, [list.data]);
 
+  // The approval page, open in another tab of this browser, says who's connecting the moment it opens.
   useAiSignal((s) => {
     setSignal(s.type === 'denied' ? null : s);
     if (s.type !== 'approved') return;
+    // Approving an existing site of theirs: go straight to it. A new one: the list finds it.
     const mine = list.data?.find((x) => x.id === s.site.id);
     if (mine && known.current?.has(mine.id)) {
       setCreated(mine);
@@ -151,6 +168,8 @@ export function AddSite({
         <Logo wakes />
         <ol className="flex items-center gap-1 text-[16px] sm:gap-2" aria-label="Steps">
           {STEP_NAMES.map((name, i) => {
+            // Once the site is in, the look and the tag can be opened in any order. Only the address is
+            // settled.
             const mayGo = Boolean(created) && i > 0 && i !== step;
             const words = (
               <>
@@ -210,6 +229,7 @@ export function AddSite({
             signal={signal}
             onDone={(site) => {
               setCreated(site);
+              // A copy on your own computer can't be read from here: straight to the tag.
               setStep(site.domain.endsWith('.local') ? 2 : 1);
             }}
             onOpen={(domain) => {
@@ -224,6 +244,12 @@ export function AddSite({
   );
 }
 
+// or: your AI does it
+
+/**
+ * AIs that run commands on your computer. ChatGPT in a browser can't, so it isn't here: it has its own way,
+ * next step.
+ */
 const AI_FACES = ['Claude', 'Cursor', 'VS Code', 'Windsurf'];
 const AGENT_LOGO: Record<string, string> = {
   'Claude Code': 'Claude',
@@ -233,6 +259,7 @@ const AGENT_LOGO: Record<string, string> = {
   'VS Code': 'VS Code',
 };
 
+/** Any of the AIs that can do this, taking turns. Still for people who'd rather nothing moved. */
 function AnyAi({ size }: { size: number }) {
   const [i, setI] = useState(0);
   useEffect(() => {
@@ -247,6 +274,11 @@ function AnyAi({ size }: { size: number }) {
   );
 }
 
+/**
+ * The other way in: one line for the AI that already works on their website. No instructions, just the
+ * connection itself: their AI, the line between, us. It shows who's connecting the moment the approval page
+ * opens, and the screen moves on by itself once the site is added.
+ */
 function AiConnect({ line, signal }: { line: string; signal: AiSignal | null }) {
   const [copied, copy] = useCopy();
   const agent = signal && signal.type !== 'denied' ? signal.agent : null;
@@ -309,6 +341,8 @@ function AiConnect({ line, signal }: { line: string; signal: AiSignal | null }) 
   );
 }
 
+// 1. the address
+
 function WebsiteStep({
   me,
   signal,
@@ -320,7 +354,7 @@ function WebsiteStep({
   onDone: (s: Site) => void;
   onOpen: (domain: string) => void;
 }) {
-  const [value, setValue] = useState(mine);
+  const [value, setValue] = useState('');
   const [check, setCheck] = useState<Check | null>(null);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -328,7 +362,9 @@ function WebsiteStep({
   const [claiming, setClaiming] = useState(false);
   const [, setPlans] = useState(false);
   const [more, setMore] = useState(false);
+  // Pressed before our look at the address was back: it goes on by itself the moment it is.
   const [eager, setEager] = useState(false);
+  // Pressed with half an address: said in words, not by a button that does nothing.
   const [half, setHalf] = useState(false);
   const [ai, setAi] = useState(false);
   const owned = (me?.teams ?? []).filter((t) => t.role === 'owner' || t.role === 'admin');
@@ -380,7 +416,6 @@ function WebsiteStep({
         currency,
         teamId: teamId || undefined,
       });
-      forgetMine();
       onDone(r.site);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : undefined;
@@ -601,6 +636,7 @@ function WebsiteStep({
   );
 }
 
+/** Every site in the person's Search Console, added and connected in one Google consent (server gsc/bring.ts). */
 function FromGoogle({ timezone, checking }: { timezone: string; checking?: boolean }) {
   return (
     <div className="step-in">
@@ -624,10 +660,17 @@ function Line({ children, bad }: { children: React.ReactNode; bad?: boolean }) {
   return <p className={`step-in text-center text-[16px] ${bad ? 'text-down-bad' : 'text-muted'}`}>{children}</p>;
 }
 
+/** Hosts by the name their logo goes by. */
 const HOST_LOGO: Record<string, string> = { 'GitHub Pages': 'GitHub' };
 
+/**
+ * Your own site, looking back at you: its share picture whole (never cropped to fit), its name, and what we
+ * could tell from one look at it: where it's hosted, what it's built with, how it takes payments, and whether
+ * our tag is already there.
+ */
 function Preview({ check }: { check: Check }) {
   const [broken, setBroken] = useState(false);
+  // Share pictures are made 1.91 to 1. Others (a square logo) are shown whole on the paper, never cut.
   const [wide, setWide] = useState<boolean | null>(null);
   const found = [
     check.hosting ? (HOST_LOGO[check.hosting] ?? check.hosting) : undefined,
@@ -702,6 +745,7 @@ const PAYMENT_NAMES: Record<string, string> = {
 };
 const paymentName = (id: string) => PAYMENT_NAMES[id] ?? id;
 
+/** A website that's already taken, or famous: whoever controls its DNS can have it. Nobody else can. */
 function Claim({
   domain,
   teamId,
@@ -782,6 +826,8 @@ function RecordRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+// 2. the first look
+
 function LookStep({ site, onNext, onDone }: { site: Site; onNext: () => void; onDone: () => void }) {
   const base = `/api/sites/${site.id}`;
   const { look, now, reload } = useLook(base);
@@ -826,6 +872,8 @@ function LookStep({ site, onNext, onDone }: { site: Site; onNext: () => void; on
   );
 }
 
+// 3. the tag
+
 function InstallStep({ me, site, onNext }: { me: Me | null; site: Site; onNext: () => void }) {
   const setup = useSetup(`/api/sites/${site.id}`);
   const s = setup.status;
@@ -835,6 +883,7 @@ function InstallStep({ me, site, onNext }: { me: Me | null; site: Site; onNext: 
   const broken = Boolean(s?.tracking.broken);
   const receiving = test.arrived || Boolean(s?.tracking.receiving || s?.tracking.ever);
   const blocked = Boolean(s?.server_is_public && s.page?.blocked_by_security_header);
+  // Once the tag is on the page, the first visit is only a matter of time: moving on is fine.
   const onSite = receiving || Boolean(s?.page?.has_tag);
   const platform = s?.page?.platform ?? null;
   const working = s?.agents?.find((a) => a.via === 'cli' && Date.now() - a.at < 15 * 60_000)?.name ?? null;
@@ -858,6 +907,8 @@ function InstallStep({ me, site, onNext }: { me: Me | null; site: Site; onNext: 
     test: test.state,
     platform,
   });
+  // Nothing is there yet: the question comes first, and "is it working?" waits under it until there is
+  // something to check.
   const begin = !onSite && !broken && !blocked && test.state === 'idle';
   return (
     <div>

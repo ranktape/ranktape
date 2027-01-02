@@ -1,5 +1,6 @@
 import type { ReactNode, SVGProps } from 'react';
 
+/** Small stroke icons (24px grid, drawn with currentColor). */
 const PATHS: Record<string, ReactNode> = {
   overview: (
     <>
@@ -275,8 +276,11 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M4 4v4.5h4.5M12 8v4.5l3 2" />
     </>
   ),
+  /** back through time, like a tape */
   rewind: <path d="M11.5 6.5v11L4 12zM20 6.5v11L12.5 12z" />,
+  /** something to pull left and right */
   grip: <path d="M8.5 7 4 12l4.5 5M15.5 7l4.5 5-4.5 5" />,
+  /** a page behind another: in another tab */
   tabs: (
     <>
       <rect x="3" y="8" width="13" height="12" rx="2" />
@@ -320,6 +324,7 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M12 8V4.5M2.5 12.5v2.5M21.5 12.5v2.5M9 12.5v1.5M15 12.5v1.5" />
     </>
   ),
+  /** a pointer with sparks: pressed again and again */
   click: (
     <>
       <path d="m10 10 10.5 4.2-4.6 1.7-1.7 4.6z" />

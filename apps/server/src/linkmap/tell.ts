@@ -4,12 +4,19 @@ import type { Insight } from '../api/insights';
 import type { Site } from '../db/app';
 import { saveFinding } from '../notice/notice';
 
+/**
+ * A link came, a link went, or a new map of the web moved the domain. Told like everything else the brain
+ * notices (notice/notice.ts): on the home screen, in the morning's mail and by the night crew's analyst.
+ * "Somebody came from there" is not, until the link is found.
+ */
 export interface LinkNews {
   kind: 'links';
   what: 'came' | 'gone' | 'map';
   day: string;
   hosts: string[];
+  /** the pages we opened to see it */
   pages: string[];
+  /** its place among all websites before and after; null when the map can't count it */
   place: { before: number | null; now: number | null };
   map: string;
 }
@@ -18,10 +25,12 @@ const n0 = (n: number) => n.toLocaleString('en-US');
 const list = (names: string[]) =>
   names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
+/** What is new since the last look; nothing at the first one, when everything would be. */
 function linkNews(had: KeptDomain | null, d: KeptDomain, day: string): Array<{ insight: Insight; facts: LinkNews }> {
   if (!had || had.host !== d.host) return [];
   const was = new Map(had.found.map((f) => [f.host, f.state]));
   const came = d.found.filter((f) => f.state === 'there' && was.get(f.host) !== 'there');
+  // One that never brought anybody and never counted isn't worth a morning.
   const gone = d.found.filter(
     (f) => f.state === 'gone' && was.get(f.host) === 'there' && (f.share > 0 || d.sent[f.host]),
   );
@@ -54,6 +63,7 @@ function linkNews(had: KeptDomain | null, d: KeptDomain, day: string): Array<{ i
     });
 
   if (came.length) {
+    // What the new ones did can only be said when nothing else moved the number the same day.
     const alone =
       sameMap && !gone.length && now !== null && came.some((f) => f.share > 0) && (before === null || now < before);
     const names = came.map((f) => f.host);

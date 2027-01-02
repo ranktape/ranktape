@@ -1,7 +1,20 @@
+/**
+ * Water among the needles. Where the pointer is they rise, and what it stirs runs outwards, gets lower and
+ * settles, so a hand that moves over the mountain leaves a wake behind it, as on a lake.
+ *
+ * It is the equation of a wave on a grid of its own, a point every unit, whatever the needles stand on: they
+ * read their height between its points (land.ts). When all is quiet it costs nothing.
+ */
+
+/** How quickly a wave runs, in the picture's own units a second. */
 const PACE = 20;
+/** How strongly the water is pulled back to its level, and how soon it is calm again. */
 const [BACK, CALM] = [10, 3];
+/** The hand's push, and how wide it is. */
 const [PUSH, WIDE] = [190, 3.6];
+/** A longer step than this would let the numbers run away. */
 const LONGEST = 0.01;
+/** Lower than this nobody sees. */
 const QUIET = 0.012;
 
 export interface Push {
@@ -13,6 +26,7 @@ export interface Push {
 export class Wake {
   readonly cols: number;
   readonly rows: number;
+  /** how far the needles over each point are lifted just now */
   readonly up: Float32Array;
   private speed: Float32Array;
   private alive = false;
@@ -25,6 +39,10 @@ export class Wake {
     this.speed = new Float32Array(this.cols * this.rows);
   }
 
+  /**
+   * So much time passes, with a push at this spot (or none). false: all of it is quiet, and `up` is nothing
+   * but zeros.
+   */
   step(dt: number, push: Push | null): boolean {
     const pushed = !!push && push.much > 0.01;
     if (pushed) this.alive = true;

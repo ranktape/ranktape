@@ -19,6 +19,7 @@ import {
 } from './accounts';
 import { authOAuthToken, type OAuthGrant } from './oauth-store';
 
+/** Who is calling: a logged-in person, an API key, an OAuth-connected AI app, or a share link. */
 export type Principal =
   | { kind: 'user'; user: User; token: string }
   | { kind: 'key'; key: ApiKey }
@@ -27,13 +28,15 @@ export type Principal =
 export type AppEnv = {
   Variables: {
     principal: Principal | null;
+    /** set when someone outside the team reads a shared site */
     guest?: ShareChoices;
+    /** a few words about what an AI's call did ("Score 90"), shown on its line in Your AI */
     aiNote?: string;
   };
 };
 export type Ctx = Context<AppEnv>;
 
-export const SESSION_COOKIE = 'omh_s';
+export const SESSION_COOKIE = 'rt_s';
 
 function allowedOrigin(origin: string): boolean {
   return origin === config.appOrigin || config.devOrigins.includes(origin);
@@ -44,11 +47,11 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   const authz = c.req.header('authorization') || '';
   const bearer = /^bearer\s+/i.test(authz) ? authz.replace(/^bearer\s+/i, '').trim() : '';
   if (bearer) {
-    if (bearer.startsWith('omh_')) {
+    if (bearer.startsWith('rt_')) {
       const key = await authApiKey(bearer);
       if (!key) throw new HttpError(401, 'This API key is not valid (it may have been revoked).', 'invalid_key');
       p = { kind: 'key', key };
-    } else if (bearer.startsWith('omhat_')) {
+    } else if (bearer.startsWith('rtat_')) {
       const grant = await authOAuthToken(bearer);
       if (!grant || !(await roleIn(grant.teamId, grant.userId)))
         throw new HttpError(401, 'This access token has expired or was revoked.', 'invalid_token');
@@ -79,12 +82,19 @@ export function principal(c: Ctx): Principal {
   return p;
 }
 
+/** A logged-in person (not an API key). Needed for account-level actions. */
 export function currentUser(c: Ctx): User {
   const p = principal(c);
   if (p.kind !== 'user') throw new HttpError(403, 'This needs a logged-in user, not an API key.', 'user_required');
   return p.user;
 }
 
+/**
+ * For the few things that can't be taken back or that open the data to other people: deleting a website,
+ * making it public, changing who is in the workspace, ending keys. A connected AI or a key can read and set
+ * things up, but these stay with a signed-in person, so nothing an AI reads on a web page can talk it into
+ * them.
+ */
 export function personOnly(c: Ctx, what: string): User {
   const p = principal(c);
   if (p.kind !== 'user')
@@ -96,8 +106,14 @@ export function personOnly(c: Ctx, what: string): User {
   return p.user;
 }
 
+/** How recent a sign-in must be to stand in for a password. */
 const RECENT_SIGN_IN_MS = 10 * 60_000;
 
+/**
+ * Deleting an account or a workspace can't be undone, so a browser left signed in isn't enough: the password
+ * again, or, for someone with no password (Google, a link by email), a sign-in from the last ten minutes.
+ * Wrong passwords count toward the same limit as signing in, so this is no back door for guessing one.
+ */
 export async function provePerson(c: Ctx, user: User, password: string | undefined): Promise<void> {
   if (user.has_password) {
     if (!limits.login.take(clientIp(c))) throw new HttpError(429, 'Too many tries. Wait a minute, then try again.');
@@ -116,6 +132,7 @@ export async function provePerson(c: Ctx, user: User, password: string | undefin
   }
 }
 
+/** The caller's role in a workspace (null = no access). */
 export async function roleForTeam(p: Principal, teamId: string): Promise<Role | null> {
   if (p.kind === 'user') return roleIn(teamId, p.user.id);
   const has =
@@ -124,7 +141,10 @@ export async function roleForTeam(p: Principal, teamId: string): Promise<Role | 
       : { team: p.grant.teamId, by: p.grant.userId, scope: p.grant.scope };
   if (has.team !== teamId) return null;
   const scopeRole: Role = has.scope === 'write' ? 'admin' : 'viewer';
+  // A key from before keys remembered who made them.
   if (!has.by) return p.kind === 'key' ? scopeRole : null;
+  // An app or a key never gets more than its scope, nor more than the person who connected it has today: when
+  // an admin becomes a viewer, their computer and their AI only look, too.
   const userRole = await roleIn(teamId, has.by);
   if (!userRole) return null;
   return ROLE_RANK[userRole] < ROLE_RANK[scopeRole] ? userRole : scopeRole;
@@ -137,6 +157,10 @@ export async function teamAccess(c: Ctx, teamId: string, min: Role): Promise<Rol
   return role;
 }
 
+/**
+ * Load a site the caller may use at the given role. Also honours share links (?share=<token>) and public
+ * dashboards, for read-only GET requests.
+ */
 export async function siteAccess(c: Ctx, idOrDomain: string, min: Role): Promise<{ site: Site; role: Role }> {
   const site = getSite(idOrDomain);
   const p = c.get('principal');
@@ -159,6 +183,7 @@ export async function siteAccess(c: Ctx, idOrDomain: string, min: Role): Promise
   return { site, role };
 }
 
+/** Someone outside the team, on a share link or a public dashboard: totals only (see guest.ts). */
 function asGuest(c: Ctx, site: Site): { site: Site; role: Role } {
   const choices = shareChoices(site);
   checkGuest(c.req.path, choices, (k) => c.req.query(k));
@@ -166,6 +191,7 @@ function asGuest(c: Ctx, site: Site): { site: Site; role: Role } {
   return { site, role: 'viewer' };
 }
 
+/** Team ids the caller can see. */
 export async function callerTeamIds(
   p: Principal,
   teams: (userId: string) => Promise<Array<{ id: string }>>,

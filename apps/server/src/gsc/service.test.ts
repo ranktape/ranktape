@@ -6,6 +6,7 @@ import { serviceAccount, serviceAccountEmail, serviceAccountToken } from '../lib
 import { integrationFor, integrationSecret } from '../revenue/integrations';
 import { connectByServiceAccount, findOwnProperty, revokeGsc, syncGsc } from './gsc';
 
+/** Connecting Search Console by adding this server's Google address, against a stand-in for Google. */
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const EMAIL = 'ranktape-reader@ranktape-test.iam.gserviceaccount.com';
 const KEY = JSON.stringify({
@@ -14,6 +15,10 @@ const KEY = JSON.stringify({
   private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
 });
 
+/**
+ * Google: hands out a token for a correctly signed note, and only shows properties that this address was
+ * added to.
+ */
 function google(allowed: Record<string, string>, opts: { searchStatus?: number } = {}) {
   const asked: string[] = [];
   const signIns: Array<Record<string, any>> = [];

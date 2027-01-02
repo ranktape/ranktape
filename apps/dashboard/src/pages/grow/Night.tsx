@@ -14,6 +14,12 @@ import { OpenGoogle, useOwnGoogle } from './OpenGoogle';
 import { CopyPrompt } from './shared';
 import { BTN, BTN_ICON, BTN_QUIET } from './trafficKit';
 
+/**
+ * One thing for today, prepared overnight. The night is drawn as the moon's own night: five moons on their
+ * way over the sky, each fuller than the last, one for each of the crew. Press one to read what it did.
+ */
+
+/** What GET /:site/night answers (apps/server/src/night/night.ts). */
 interface NightView {
   night: {
     day: string;
@@ -53,8 +59,10 @@ type Offer = NonNullable<NonNullable<NightView['night']>['offer']>;
 type Crew = NonNullable<NightView['night']>['crew'];
 
 const NAME = { scout: 'Scout', analyst: 'Analyst', maker: 'Maker', guard: 'Guard', reporter: 'Reporter' } as const;
+/** How high each moon stands on its way over: up, across, down. */
 const HIGH = [20, 6, 0, 6, 20];
 
+/** The lit part of a moon, `k` of it: a half circle and the edge of the shadow, which is an ellipse. */
 function lit(k: number): string {
   return `M0,-10 A10,10 0 0 1 0,10 A${(Math.abs(1 - 2 * k) * 10).toFixed(2)},10 0 0 ${k < 0.5 ? 0 : 1} 0,-10 Z`;
 }
@@ -96,6 +104,7 @@ function Moons({ crew }: { crew: Crew }) {
   );
 }
 
+/** The message, with the owner's own words landing in it as they type. */
 function Words({ text, line }: { text: string; line: string }) {
   const [before, after] = line ? [] : text.split(HOLE);
   return (
@@ -125,6 +134,8 @@ function OneThing({ o, day, onDone }: { o: Offer; day: string; onDone: () => voi
   const place = o.page?.url ?? o.href;
   const to = o.contact ?? place;
   const plan = o.kind === 'plan';
+  // Google's numbers are the one step a press brings in: straight to Google's own page, where this server can
+  // ask it.
   const google = useOwnGoogle() && o.id === 'plan:connect';
 
   const answer = async (what: 'done' | 'ai' | 'no') => {
@@ -132,6 +143,7 @@ function OneThing({ o, day, onDone }: { o: Offer; day: string; onDone: () => voi
     if (await attempt(() => send('POST', `${base}/night/answer`, { day, answer: what }))) onDone();
     setBusy(false);
   };
+  /** Copies the message, keeps the owner's line for every message after, and opens where it goes. */
   const go = () => {
     if (o.needsLine && edit && tidyLine(line).length < 3) return field.current?.focus();
     if (o.words) copy(fillLine(o.words, line));
@@ -149,6 +161,7 @@ function OneThing({ o, day, onDone }: { o: Offer; day: string; onDone: () => voi
           : 'Copy and find it'
         : 'Copy the message';
   const ai = name ?? 'my AI';
+  // The line above the message already says who the page names.
   const checks = o.checks.filter((c) => c.id !== 'names');
   const [asked, setAsked] = useState(false);
 
@@ -190,7 +203,7 @@ function OneThing({ o, day, onDone }: { o: Offer; day: string; onDone: () => voi
                 onChange={(e) => setLine(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && go()}
                 placeholder="Sends the reminder for me"
-                className="omh-field mt-2 h-12 w-full rounded-xl px-4 text-[17px]"
+                className="rt-field mt-2 h-12 w-full rounded-xl px-4 text-[17px]"
               />
             </label>
           )}
@@ -335,6 +348,7 @@ const THERE: Record<string, string> = {
   empty: 'Nothing on it yet',
 };
 
+/** A name like the site's that somebody registered lately. The owner says whose it is right here. */
 function Names({ names, onSaid }: { names: NewName[]; onSaid: () => void }) {
   const { base, canEdit, isDemo } = useApp();
   const [busy, setBusy] = useState<string | null>(null);

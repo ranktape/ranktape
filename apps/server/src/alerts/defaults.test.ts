@@ -4,6 +4,8 @@ import { createTeam, createUser, type User } from '../auth/accounts';
 import { deleteAccount } from '../auth/erase';
 import { ensureDefaultAlerts, listAlerts } from './alerts';
 
+/** A new website starts with five alerts to the person who added it, written in one go while they wait. */
+
 const stamp = Date.now().toString(36);
 const people: User[] = [];
 

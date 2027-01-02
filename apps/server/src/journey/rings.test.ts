@@ -13,6 +13,7 @@ describe('growth rings: one ring a month, in the site time zone', () => {
       ['2026-11', 1, 30, 30],
       ['2026-12', 1, 23, 31],
     ]);
+    // Local midnight in India is 18:30 UTC the day before.
     expect(s[1]!.from.toISOString()).toBe('2026-10-31T18:30:00.000Z');
     expect(s[2]!.to.getTime()).toBe(now);
   });
@@ -44,6 +45,7 @@ describe('growth rings: one ring a month, in the site time zone', () => {
   });
 
   test('the first visit late on the last day in UTC is already next month where the site lives', () => {
+    // 31 Oct 20:00 UTC is 1 Nov 01:30 in India: no October ring.
     const s = monthSpans(at('2026-10-31T20:00:00Z'), at('2026-12-23T10:00:00Z'), 'Asia/Kolkata');
     expect(s.map((x) => [x.month, x.fromDay])).toEqual([
       ['2026-11', 1],

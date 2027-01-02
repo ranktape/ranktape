@@ -1,6 +1,11 @@
 import { signOf } from '../columns';
 import { compact } from '../format';
 
+/**
+ * More or less than before, as a sign: "+36%" in green, "−8%" in red, "=" when nothing moved. One bigger than
+ * the usual ups and downs stands on a wash; a smaller one is there too, quietly. Nothing at all while there
+ * is nothing to hold it against.
+ */
 export function Sign({
   now,
   before,
@@ -15,12 +20,17 @@ export function Sign({
 }: {
   now: number | undefined;
   before: number | null | undefined;
+  /** false: no bigger than the usual ups and downs */
   sure?: boolean;
   format?: (n: number) => string;
+  /** "the week before", for whoever points at it */
   than?: string;
   upIsGood?: boolean;
+  /** a score: "+0.8", the points themselves and not their share */
   points?: boolean;
+  /** how much better it is, said as this number: places on a list, where less is more */
   as?: number;
+  /** when more isn't simply good or bad (mix.ts) */
   tone?: 'good' | 'bad' | 'same';
   small?: boolean;
 }) {

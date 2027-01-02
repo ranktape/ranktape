@@ -1,6 +1,7 @@
 import { useApp } from '../context';
 import { Seg } from './ui';
 
+/** Simple or Pro: two halves in the menu behind the round picture, where you can always reach it. */
 export function ProSwitch({ className = '' }: { className?: string }) {
   const { pro, setPro } = useApp();
   return (
@@ -8,7 +9,7 @@ export function ProSwitch({ className = '' }: { className?: string }) {
       {(
         [
           [false, 'Simple', 'The few numbers that matter'],
-          [true, 'Pro', 'Every chart and screen your plan has'],
+          [true, 'Pro', 'Every chart and screen'],
         ] as const
       ).map(([on, label, title]) => (
         <button

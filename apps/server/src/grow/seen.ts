@@ -2,12 +2,25 @@ import type { Site } from '../db/app';
 import { BOT_HITS, chTime, query } from '../db/clickhouse';
 import { captureState } from '../ingest/bots';
 
+/**
+ * The Seen-It Clock: for each release and the pages it changed, has each AI search engine read the page again
+ * since it went live, and when? Read from the verified crawler log (bot_hits): a read counts when it is from
+ * the engine's search crawler or from its fetcher opening the page live for someone's question, its address
+ * is not a known fake (verified != 2), and the page answered (status below 300, 304, or not known).
+ *
+ * "Not yet" is normal. AI search crawlers re-read pages slowly: half of pages are re-read within 13 days by
+ * Googlebot, 28 days by OpenAI's search crawler and after more than 90 days by Perplexity's. Claude's search
+ * crawler has no published figure there, so none is said. A read proves the engine fetched the page, not that
+ * its index or its answers changed.
+ */
+
 export type EngineId = 'chatgpt' | 'claude' | 'perplexity' | 'google';
 
 export interface Engine {
   id: EngineId;
   name: string;
   org: string;
+  /** the bots whose reads count: the search crawler, then the live fetcher */
   bots: string[];
   half: { days: number; over?: boolean } | null;
   ai: boolean;
@@ -42,23 +55,37 @@ export interface Mark {
   engine: EngineId;
   name: string;
   org: string;
+  /**
+   * seen: read since the release · not_yet: not read since, and RankTape sees this engine's reads · unknown:
+   * it doesn't
+   */
   state: SeenState;
+  /** the first read since the release */
   at: number | null;
+  /** whole days from the release to that read (0: within a day) */
   days_after: number | null;
+  /** crawler: its search crawler re-read it · live: it opened the page for someone's question */
   by: 'crawler' | 'live' | null;
+  /** reads since the release */
   reads: number;
+  /** the last read before the release, if any in the 90 days before it */
   last_before: number | null;
+  /** the words for this mark: "Seen 2 days after", "Not yet", "Can't see" */
   label: string;
+  /** days by which its search crawler re-reads half of pages (over: more than that), from the study above */
   usual: { days: number; over: boolean } | null;
 }
 
 export interface PageSeen {
   page: string;
+  /** when the release that changed it went live */
   since: number;
   marks: Mark[];
+  /** one plain sentence about the page */
   say: string;
 }
 
+/** A page a release changed, and when that release went live. */
 export interface Pair {
   page: string;
   since: number;
@@ -75,6 +102,10 @@ export interface ReadRow {
 
 const DAY = 86_400_000;
 const LOOK_BACK_MS = 90 * DAY;
+/**
+ * An engine counts as visible when it read any page of the site in this long, or the site's server reports
+ * reads.
+ */
 const VISIBLE_MS = 30 * DAY;
 const EDGE_FRESH_MS = 14 * DAY;
 
@@ -87,6 +118,10 @@ const label = (m: Pick<Mark, 'state' | 'days_after'>) =>
         ? 'Seen within a day'
         : `Seen ${m.days_after} ${m.days_after === 1 ? 'day' : 'days'} after`;
 
+/**
+ * Each engine's mark for one page, from the rows of the read query and which engines RankTape can see on the
+ * site.
+ */
 export function marksFor(pair: Pair, rows: ReadRow[], visible: Set<EngineId>): Mark[] {
   return ENGINES.map((e) => {
     let first = 0;
@@ -128,6 +163,12 @@ const halfWords = (e: Engine) =>
     ? `${e.name} takes more than ${e.half!.days} days to re-read half of pages`
     : `${e.name} re-reads half of pages within ${e.half!.days} days`;
 
+/**
+ * The page's sentence. Engines that haven't read it come first, with why that is normal, or, once it has been
+ * longer than the time in which an engine re-reads half of pages, what to check. If every engine RankTape can
+ * see has read it, it says so. Engines it can't see are said once for the whole release (blindSentence), not
+ * on every page.
+ */
 export function seenSentence(page: string, since: number, marks: Mark[], now = Date.now()): string {
   const of = (s: SeenState) => marks.filter((m) => m.state === s);
   const waiting = of('not_yet');
@@ -165,6 +206,10 @@ export function seenSentence(page: string, since: number, marks: Mark[], now = D
   return parts.join(' ');
 }
 
+/**
+ * The engines RankTape can't see reading this site, said once for a release, with what lets it see them (''
+ * if none).
+ */
 export function blindSentence(pages: Array<{ marks: Mark[] }>): string {
   const blind = ENGINES.filter((e) =>
     pages.some((p) => p.marks.some((m) => m.engine === e.id && m.state === 'unknown')),
@@ -174,6 +219,13 @@ export function blindSentence(pages: Array<{ marks: Mark[] }>): string {
     : '';
 }
 
+/**
+ * The first read of each page by each engine since the release that changed it, and the last one before. One
+ * read of the crawler log for all of a site's recent releases: only the bots above, only the pages asked
+ * about, from 90 days before the oldest release. Each read is paired with every (page, release) it could
+ * belong to (ARRAY JOIN of the pairs asked about), so a page changed twice gets the first read after each
+ * release.
+ */
 export async function readsSince(
   site: Site,
   pairs: Pair[],
@@ -220,6 +272,7 @@ export async function readsSince(
   return { rows, visible };
 }
 
+/** Each pair's page with its four marks and its sentence. */
 export function pagesSeen(pairs: Pair[], rows: ReadRow[], visible: Set<EngineId>, now = Date.now()): PageSeen[] {
   return pairs.map((pair) => {
     const marks = marksFor(pair, rows, visible);

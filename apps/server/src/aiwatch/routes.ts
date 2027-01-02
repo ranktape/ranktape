@@ -11,16 +11,19 @@ import { aiShelf, watchQuestion } from './watch';
 
 export const aiWatchRoutes = new Hono<AppEnv>();
 
+/** The AI shelf: the questions watched, and who the AIs named day by day. */
 aiWatchRoutes.get('/:site/ai-watch', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   return c.json(await aiShelf(site));
 });
 
+/** The fan-out atlas: found, picked and knew, with their bands, and the searches where the site wasn't found. */
 aiWatchRoutes.get('/:site/ai-atlas', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   return c.json(await aiAtlas(site));
 });
 
+/** Watch a buyer question (or stop). */
 aiWatchRoutes.post('/:site/ai-watch', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ question?: unknown; on?: unknown }>(c, 2_000);
@@ -33,11 +36,13 @@ aiWatchRoutes.post('/:site/ai-watch', async (c) => {
   return c.json(await aiShelf(site));
 });
 
+/** The blind tests: whose words an AI used, question by question. */
 aiWatchRoutes.get('/:site/blind', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   return c.json({ tests: await blindTests(site) });
 });
 
+/** `ranktape blind` sends what it counted on the owner's computer. */
 aiWatchRoutes.post('/:site/blind', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson(c, 200_000);
@@ -50,11 +55,13 @@ aiWatchRoutes.post('/:site/blind', async (c) => {
   }
 });
 
+/** Questions people type that no page standing there answers. */
 aiWatchRoutes.get('/:site/unanswered', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   return c.json({ holes: await unanswered(site) });
 });
 
+/** `ranktape unanswered` sends what it read on the owner's computer. */
 aiWatchRoutes.post('/:site/unanswered', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson(c, 300_000);
@@ -117,10 +124,12 @@ addTools(({ tool, access }) => {
       const s = await aiShelf(site);
       return {
         on: s.on,
-        questions: { plan_carries: s.max, used_by_all_websites: s.used },
+        questions: { asked_at_most: s.max, used_by_all_websites: s.used },
         watching: s.watching.map((w) => ({
           question: w.question,
-          ...(w.waits ? { waits: 'more questions than the plan carries, so this one is not asked now' } : {}),
+          ...(w.waits
+            ? { waits: 'more questions than AI_QUESTIONS in .env allows, so this one is not asked now' }
+            : {}),
           asked_of: w.engines.map((e) => `${e.label}, ${e.everyDays === 7 ? 'weekly' : 'every third day'}`),
           last_asked: w.engines.reduce<number | null>(
             (m, e) => (e.lastAt && (!m || e.lastAt > m) ? e.lastAt : m),
@@ -155,7 +164,7 @@ addTools(({ tool, access }) => {
     'watch_ai_question',
     {
       title: 'Watch a buyer question in AI answers',
-      description: `Have one buyer question asked of ChatGPT, Gemini and Google AI Mode, all three now and then each of them once a week, or stop (on: false). Worded the way a buyer would ask, like "What is the best clipboard manager for Mac?". The plan carries so many for all the workspace's websites together; the ones above it wait. A question someone else already watches shows its newest answers at once, at no cost.`,
+      description: `Have one buyer question asked of ChatGPT, Gemini and Google AI Mode, all three now and then each of them once a week, or stop (on: false). Worded the way a buyer would ask, like "What is the best clipboard manager for Mac?". AI_QUESTIONS in .env says how many are asked for all the workspace's websites together; the ones above it wait. A question someone else already watches shows its newest answers at once, at no cost.`,
       write: true,
     },
     {

@@ -1,3 +1,11 @@
+/**
+ * RankTape page view: draws visitors' clicks on the real page, for the site's owner only.
+ *
+ * Loaded by rt.js when the address has #rt-view=<token> (the dashboard opens the page that way). It only
+ * draws, in its own sealed layer. It reads nothing from the page except where elements are, and it stops the
+ * page's own buttons from firing so that looking around changes nothing. All names are drawn as plain text,
+ * so nothing that comes in here can run as code.
+ */
 export {};
 
 interface El {
@@ -43,6 +51,7 @@ type Mode = 'dots' | 'heat' | 'off';
   const token = script.getAttribute('data-token') || '';
   const api = script.getAttribute('data-api') || '';
   const isCopy = script.getAttribute('data-copy') === '1';
+  // A copy lives under our address, so it's told which page of the site it is.
   const pagePath = script.getAttribute('data-path') || location.pathname;
   const pageHost = script.getAttribute('data-host') || location.host;
   const framed = w.parent !== w;
@@ -59,8 +68,9 @@ type Mode = 'dots' | 'heat' | 'off';
   let focused = '';
   const ripples: Array<{ el: HTMLElement; s: string; ex: number; ey: number; px: number; py: number; at: number }> = [];
 
+  // a sealed layer the page's own styles can't touch
   const host = d.createElement('div');
-  host.setAttribute('data-omh-view', '');
+  host.setAttribute('data-rt-view', '');
   host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483646;pointer-events:none;contain:strict';
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>
@@ -90,6 +100,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   const spotsBox = $('.spots');
   const tip = $('.tip');
 
+  // finding things on the page
   const cache = new Map<string, Element | null>();
   function find(sel: string): Element | null {
     if (!sel) return null;
@@ -110,6 +121,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   const docW = () => Math.max(d.documentElement.scrollWidth, 1);
   const docH = () => Math.max(d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0, 1);
 
+  /** Where a click belongs right now, in window coordinates. Follows the element if the page moved. */
   function place(p: {
     s: string;
     ex: number;
@@ -125,6 +137,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     return { x: (docW() * p.px) / 1000 - w.scrollX, y: (docH() * p.py) / 1000 - w.scrollY, el: null };
   }
 
+  // drawing
   const sprite = d.createElement('canvas');
   const spriteR = 44;
   sprite.width = sprite.height = spriteR * 2;
@@ -150,6 +163,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
     if (mode !== 'heat') return;
+    // A few clicks must show as clearly as thousands, so each one weighs less the more there are. Overlaps
+    // add up to hot.
     g.globalCompositeOperation = 'lighter';
     g.globalAlpha = Math.min(0.75, Math.max(0.1, 2.2 / Math.sqrt(data.points.length || 1)));
     for (const p of data.points) {
@@ -161,6 +176,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     g.globalCompositeOperation = 'source-over';
   }
 
+  /** Angry and dead clicks are also clicks, so the click count already includes them. */
   const countOf = (e: El) => e.clicks || e.rage + e.dead;
 
   let dots: Array<{ node: HTMLElement; e: El; x: number; y: number; r: number; on: boolean }> = [];
@@ -202,6 +218,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     }
   }
 
+  /** Dashed lines: how far down people get. */
   function drawLines(): void {
     linesBox.textContent = '';
     if (!lines || !data.reached.length) return;
@@ -284,10 +301,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     if (!framed) pillText();
   }
 
+  /** What each clicked thing says on the page, so the dashboard can name it the way the owner would. */
   function nameOf(el: Element): string {
-    if (el.closest('[data-ranktape-mask],[data-omh-mask]')) return '';
+    if (el.closest('[data-ranktape-mask],[data-rt-mask]')) return '';
     const given = el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title');
     const text = (given || (el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim();
+    // A whole section isn't a name.
     if (!text || text.length > 90) return '';
     return text
       .replace(/\S+@\S+\.\S+/g, '[email]')
@@ -320,6 +339,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
       }),
     );
     setTimeout(redraw, 1350);
+    // Count it on the element's dot right away.
     const hit = dots.find((x) => x.e.s === c.s);
     if (hit) {
       if (c.k === 'r') hit.e.rage++;
@@ -346,6 +366,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     }
   }
 
+  // hover: what is this?
   function showTip(e: El, x: number, y: number): void {
     tip.textContent = '';
     const b = d.createElement('b');
@@ -391,6 +412,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     { passive: true },
   );
 
+  // looking around changes nothing
   const sameSite = (a: HTMLAnchorElement) => {
     try {
       return new URL(a.href).host === pageHost;
@@ -398,6 +420,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
       return false;
     }
   };
+  /** Your own click here isn't a visitor's: it shows you it landed, and the page stays as it is. */
   let told = false;
   function ownClick(ev: MouseEvent): void {
     const el = d.createElement('div');
@@ -437,21 +460,22 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
       }
       const next = new URL(a.href);
       if (next.pathname === location.pathname) return;
-      next.hash = 'omh-view=' + token;
+      next.hash = 'rt-view=' + token;
       location.href = next.toString();
     },
     true,
   );
   d.addEventListener('submit', stop, true);
 
+  // talking to the dashboard
   function say(m: Record<string, unknown>): void {
-    if (framed) w.parent.postMessage({ omh: 'view', ...m }, '*');
+    if (framed) w.parent.postMessage({ rt: 'view', ...m }, '*');
   }
 
   w.addEventListener('message', (ev) => {
     if (ev.source !== w.parent || !framed) return;
     const m = ev.data as {
-      omh?: string;
+      rt?: string;
       t?: string;
       data?: Data;
       mode?: Mode;
@@ -460,7 +484,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
       s?: string;
       scroll?: boolean;
     };
-    if (!m || m.omh !== 'view') return;
+    if (!m || m.rt !== 'view') return;
     if (m.t === 'data' && m.data) setData(m.data);
     else if (m.t === 'mode') {
       mode = m.mode || 'dots';
@@ -477,6 +501,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     }
   });
 
+  // on its own in a tab: fetch for itself
   let pill: HTMLElement | null = null;
   function pillText(): void {
     if (!pill) return;
@@ -530,6 +555,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     }, 4000);
   }
 
+  // a copy runs in a sealed box, where a site's own script can fail
+  /**
+   * Many sites hide sections until their script fades them in. If that script can't run here, the page looks
+   * blank where it isn't. Anything still invisible and part of the page's flow gets shown. Stacked things
+   * (menus, slides) stay as they are.
+   */
   function showStuck(): void {
     if (!isCopy || !d.body) return;
     const all = d.body.querySelectorAll('*');
@@ -553,10 +584,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     redraw();
   }
 
+  // start
   const start = () => {
     d.documentElement.appendChild(host);
+    // The "people online" badge would sit on top of the owner's view.
     const quiet = d.createElement('style');
-    quiet.textContent = '[data-omh-live]{display:none!important}';
+    quiet.textContent = '[data-rt-live]{display:none!important}';
     d.head.appendChild(quiet);
     w.addEventListener('scroll', redraw, { passive: true, capture: true });
     w.addEventListener('resize', () => {
@@ -570,6 +603,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   };
   if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', start);
   else start();
+  // Images load late and move things: draw again once the page has settled.
   w.addEventListener('load', () => {
     cache.clear();
     redraw();

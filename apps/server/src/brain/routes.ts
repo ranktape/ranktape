@@ -16,6 +16,10 @@ import { z } from 'zod';
 import { addTools } from '../mcp/server';
 import { rulebookView } from './rulebook';
 
+/**
+ * The rulebook for any AI that uses RankTape: what each check's reason rests on, and whether its source still
+ * says so.
+ */
 addTools(({ tool }) => {
   tool(
     'get_rulebook',
@@ -51,6 +55,8 @@ addTools(({ tool }) => {
           summary: v.summary,
           claims: v.claims.filter((c) => (!topic || c.topic === topic) && (!ids?.length || ids.includes(c.id))),
         };
+      // All of them with their quotes are 150 KB, more than an AI app takes in one answer: it would get half
+      // a list.
       return {
         summary: v.summary,
         more: 'Send `topic` or `ids` for the source, the exact quote and the dates.',
@@ -87,10 +93,13 @@ addTools(({ tool }) => {
     },
     async ({ expert, question }) => {
       const v = await rulebookView();
+      // A claim the weekly reading switched off, or one past its date, is no source today.
       const on = new Set(v.claims.filter((c) => c.counts).map((c) => c.id));
       const claims = CLAIMS.filter((c) => c.grade === 'D' || on.has(c.id));
       const all = expertsNow(undefined, claims);
       const found = question ? (jobOf(question.trim().toLowerCase()) ?? clearJob(question)) : null;
+      // No card stands out: the AI reads the list better than our patterns guess (38 of 40 against 7,
+      // jobs.unseen.ts).
       const job = found
         ? { job: { name: found.name, card: cardOf(found, { sources: true, on: (id) => on.has(id) }) } }
         : question && perhapsSearch(question)

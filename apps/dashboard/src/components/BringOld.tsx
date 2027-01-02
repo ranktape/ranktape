@@ -18,6 +18,11 @@ const SURE =
 const QUIET =
   'press inline-flex h-12 items-center rounded-xl px-4 text-[16px] font-medium text-muted hover:bg-hover hover:text-ink';
 
+/**
+ * Bring your old numbers: drop the file another tool gave you, see its days drawn, press once, and they stand
+ * on the chart. The file is read here, on the owner's computer (packages/shared/src/old/read.ts), and only
+ * the days are sent.
+ */
 export default function BringOld({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { base, site } = useApp();
   const [whose, setWhose] = useState<OldTool | null>(null);
@@ -27,6 +32,7 @@ export default function BringOld({ open, onClose }: { open: boolean; onClose: ()
   const [over, setOver] = useState(false);
   const [saving, setSaving] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  /** the read on screen: one that was left behind (closed, or another file) says nothing any more */
   const turn = useRef(0);
   useEffect(() => {
     if (open) return;
@@ -189,6 +195,7 @@ export default function BringOld({ open, onClose }: { open: boolean; onClose: ()
   );
 }
 
+/** The words to press, in the tool's own spelling. */
 const bold = (s: string) =>
   s.split('**').map((part, i) =>
     i % 2 ? (
@@ -200,6 +207,10 @@ const bold = (s: string) =>
     ),
   );
 
+/**
+ * What the file holds, before anything is kept: its days as a line that draws itself up to where RankTape
+ * takes over.
+ */
 function Found({
   read,
   busy,

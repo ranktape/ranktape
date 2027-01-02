@@ -64,6 +64,7 @@ function themeFromFolder(dir: string): Theme {
   return extractTheme({ css, html: markup.join('\n'), source: dir });
 }
 
+/** Write down the design you already have, so new pages can match it exactly. */
 export async function themeCommand(a: Args): Promise<void> {
   const target =
     a._[0] ?? flag(a, 'url') ?? (existsSync('package.json') || existsSync('index.html') ? '.' : readProject().url);
@@ -117,6 +118,7 @@ function changedFiles(): string[] {
   }
 }
 
+/** The gate before a page reaches you: your design only, no machine-made tells, no made-up proof. */
 export function guardCommand(a: Args): void {
   const given = a._.length
     ? a._.flatMap((p) =>

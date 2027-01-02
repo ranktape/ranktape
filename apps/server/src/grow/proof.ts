@@ -1,27 +1,54 @@
+/** Days before a release that it is compared with. */
 export const BEFORE = 28;
+/** The first and last day after a release that a look is taken. */
 export const FIRST_LOOK = 7;
 export const LAST_LOOK = 28;
+/** How far back quiet days are taken from: a year, so the wobble is learnt from many weeks. */
 export const QUIET_SPAN = 364;
+/**
+ * Quiet windows a look needs before its line means anything (a site with about 9 weeks of visits before a
+ * release).
+ */
 export const MIN_QUIET = 28;
+/** The least wobble a site is given (log scale, about 2%). */
 const MIN_WOBBLE = 0.02;
+/** When even a change this big couldn't have shown, the answer is "too small to tell", not "no clear change". */
 export const TOO_SMALL = 0.5;
 
+/**
+ * How many quiet-day wobbles a change must clear. Fewer quiet windows means the wobble itself is less sure,
+ * so the line is further out: about 4.7 wobbles with 28 windows, 3.4 with 126 (half a year), 3.0 with a year.
+ * The two numbers were tuned on simulated sites (a grid search over 250 sites per cell: 6 history lengths
+ * from 10 weeks to a year, 20, 50 and 200 visits a day, both controls) for the smallest line whose worst cell
+ * stays under 4.5% false alarms over all 22 daily looks; proof.test.ts checks it on other seeds.
+ */
 export const line = (quiet: number) => 2.3 + 1.7 * Math.sqrt(56 / Math.max(quiet, 1));
 
 export type Control = 'pages' | 'past';
 
 export interface Look {
+  /** days after the release (7–28) */
   day: number;
+  /** the change after vs before, robust to one-day spikes, as a share (0.2 = 20% more) */
   estimate: number;
+  /** how many quiet-day wobbles that is */
   z: number;
+  /** the line, in wobbles */
   line: number;
+  /** the smallest rise this look could have shown, as a share (0.3 = only a change above about ±30% shows) */
   smallest: number;
+  /** quiet windows behind this look */
   quiet: number;
 }
 
 export interface Proof {
   control: Control;
+  /**
+   * one look a day, from day 7 until the newest whole day (at most 28); empty when there is too little
+   * history
+   */
   looks: Look[];
+  /** the first look past the line */
   crossed: { day: number; dir: 1 | -1; estimate: number } | null;
 }
 
@@ -32,9 +59,16 @@ function median(buf: Float64Array, k: number): number {
   return k % 2 ? s[(k - 1) >> 1]! : (s[k / 2 - 1]! + s[k / 2]!) / 2;
 }
 
+/**
+ * One site's (or one set of pages') daily numbers, ready to judge any number of releases on them. The shift
+ * at each day is worked out once and kept, so the releases of one site share their quiet days.
+ */
 interface Series {
+  /** visits per day, oldest first, no gaps: the whole site ('past'), or the pages a release touched ('pages') */
   a: ArrayLike<number>;
+  /** for 'pages': visits per day on every other page */
   b?: ArrayLike<number>;
+  /** the first day with real tracking */
   first?: number;
 }
 
@@ -47,6 +81,10 @@ export function proofEngine(series: Series) {
   const buf = new Float64Array(LAST_LOOK * BEFORE);
   const kept = new Map<number, number>();
 
+  /**
+   * Hodges–Lehmann shift between the `days` after day `p` and the 28 before it, each pair on the same
+   * weekday.
+   */
   function shift(p: number, days: number): number {
     const key = p * 64 + days;
     const had = kept.get(key);
@@ -59,6 +97,10 @@ export function proofEngine(series: Series) {
     return e;
   }
 
+  /**
+   * Every daily look at the release on day `release` (that day is mixed, so it counts on neither side), up to
+   * the newest whole day `last`. `others` are other release days: a window that holds one isn't quiet.
+   */
   function prove(release: number, opts: { last?: number; others?: number[] } = {}): Proof {
     const last = Math.min(opts.last ?? n - 1, n - 1);
     const others = (opts.others ?? []).filter((o) => o !== release);
@@ -66,6 +108,7 @@ export function proofEngine(series: Series) {
     let crossed: Proof['crossed'] = null;
     if (release - BEFORE < first) return { control, looks, crossed };
     for (let days = FIRST_LOOK; days <= Math.min(LAST_LOOK, last - release); days++) {
+      // A pretend release at day p, every one of its days before the real one and inside the tracked days.
       let all = 0;
       let allSq = 0;
       let clean = 0;
@@ -79,8 +122,13 @@ export function proofEngine(series: Series) {
           cleanSq += e * e;
         }
       }
+      // Windows that hold another release wander more than quiet ones; they count only when quiet ones are
+      // too few.
       const [quiet, sq] = clean >= MIN_QUIET ? [clean, cleanSq] : [all, allSq];
       if (quiet < MIN_QUIET) break;
+      // How far the shift wanders on quiet days, around zero: a site that grows by itself grows on quiet days
+      // too. Never below 2%: no real site is that steady, and a wobble of nothing would make any blip a
+      // verdict.
       const wobble = Math.max(MIN_WOBBLE, Math.sqrt(sq / quiet));
       const e = shift(release, days);
       const at = line(quiet);
@@ -91,5 +139,5 @@ export function proofEngine(series: Series) {
     return { control, looks, crossed };
   }
 
-  return { control, prove };
+  return { control, prove, shift };
 }

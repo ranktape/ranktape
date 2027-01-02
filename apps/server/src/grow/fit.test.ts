@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { everyday, fitter, neverFor, type Asked, type Product } from './fit';
 
+/**
+ * A clipboard app that also takes screenshots, as its owner's AI wrote it down; its rivals under made-up
+ * names.
+ */
 const CLIP: Product = {
   areas: [
     {
@@ -27,6 +31,7 @@ describe('does a search belong to the product?', () => {
   test('it says what the product is, in the product’s own words', () => {
     expect(why('clipboard history mac')).toEqual({ kind: 'about', with: 'clipboard manager' });
     expect(why('shortcut key for screenshot in mac')).toEqual({ kind: 'about', with: 'screenshot tool' });
+    // All the words of a phrase, in any order.
     expect(why('how to copy text from an image')).toEqual({ kind: 'about', with: 'screenshot tool' });
   });
 
@@ -54,9 +59,12 @@ describe('does a search belong to the product?', () => {
       kind: 'page',
       with: 'clipboard manager',
     });
+    // Another product's own name: its page says "screenshots" too.
     expect(why('snipwell', page('Take screenshots with Snipwell', 'https://contoso.example/snipwell'))).toBeNull();
     expect(why("copy'em paste", page('Paste — Clipboard Manager for Mac'))).toBeNull();
+    // What stands in brackets is said by the way.
     expect(why('pasting file', page('File pasting and storing across devices (PDF, Video, Image)'))).toBeNull();
+    // One word and nothing beside it.
     expect(why('paste it', page('Paste — Clipboard Manager for Mac'))).toBeNull();
   });
 
@@ -79,6 +87,7 @@ describe('does a search belong to the product?', () => {
       'clipboard history',
     ])
       expect(why(q, {}, on)?.kind).toBe('about');
+    // A product that names no device is for everybody.
     const web = { ...CLIP, areas: [{ name: 'invoice app', searches: ['invoice maker'] }] };
     expect(why('invoice app for iphone', {}, web)?.kind).toBe('about');
   });

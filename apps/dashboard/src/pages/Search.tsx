@@ -49,11 +49,13 @@ interface Mover {
   change: number;
   position: number;
 }
+/** A day Google is still counting: shown, never compared (gsc/fresh.ts on the server). */
 interface FreshDay {
   date: string;
   clicks: number;
   impressions: number;
   readAt: number;
+  /** where it will probably end, once the site has enough days to learn from */
   likely: { likely: number; low: number; high: number; pairs: number; checked: { inside: number; of: number } } | null;
 }
 interface AiPage {
@@ -61,6 +63,7 @@ interface AiPage {
   clicks: number;
   impressions: number;
   ctr: number;
+  /** the normal search that brings this page the most clicks */
   try_search?: string;
 }
 interface Insights {
@@ -68,6 +71,7 @@ interface Insights {
   note?: string;
   window?: { from: string; to: string; lastData: string; note: string };
   fresh?: FreshDay[];
+  /** days Google changed after calling them final (gsc/fresh.ts revisedDays) */
   revised?: Array<{ date: string; was: number; now: number; at: number }>;
   totals?: {
     clicks: number;
@@ -76,6 +80,7 @@ interface Insights {
     position: number;
     previous: { clicks: number; impressions: number; ctr: number; position: number };
   };
+  /** what Google's AI answers did, part of the totals. null: Google gave nothing */
   ai?: {
     clicks: number;
     impressions: number;
@@ -118,7 +123,9 @@ interface Insights {
 interface Gsc {
   connected: boolean;
   available: boolean;
+  /** connecting means adding this address in Search Console, instead of a Google sign-in */
   service_email?: string | null;
+  /** connecting is one sign-in, on the Connect page */
   one_click?: boolean;
   users_page?: string;
   status?: string;
@@ -128,10 +135,12 @@ interface Gsc {
   account?: string | null;
   lastSyncAt?: number | null;
   syncing?: boolean;
+  /** RankTape can add the site to Google itself (Get found) */
   can_add?: boolean;
   insights: Insights | null;
 }
 
+/** Search Console pages are stored without the protocol ("example.com/blog/x"): show just the path. */
 const pathOf = (url: string) => {
   try {
     const u = new URL(/^https?:\/\//.test(url) ? url : `https://${url}`);
@@ -155,11 +164,18 @@ const TAB_HELP: Record<Tab, string> = {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** Google's own day as "Sun 21 Dec". */
 function dayName(date: string): string {
   const d = new Date(`${date}T00:00:00Z`);
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 
+/**
+ * Google's newest days, which it keeps adding to for two or three days. The bar fills with what is in so far;
+ * once this site has two weeks of first reads and final numbers, a light band shows where the day will
+ * probably end and a tick marks the likeliest. They are never in the totals or the comparisons above. Under
+ * them, days Google changed after it had called them final: what it said first, and what it says now.
+ */
 function Newest({ days, revised }: { days: FreshDay[]; revised: NonNullable<Insights['revised']> }) {
   const top = Math.max(1, ...days.map((d) => Math.max(d.clicks, d.likely?.high ?? 0)));
   const at = (n: number) => `${Math.min(100, (n / top) * 100)}%`;
@@ -240,8 +256,14 @@ const PLACE: Record<'search' | 'lens' | 'discover', string> = {
   lens: 'Photos',
   discover: 'Discover',
 };
+/** What came of one page, on the dashboard. */
 const seePage = (url: string) => navigate({ view: 'overview', filters: { page: pathOf(url) } });
 
+/**
+ * The pages Google's AI answers link to. Each opens in one press, and so does the answer itself: Google never
+ * says which searches its answers came from, so the search offered is the one that already brings that page
+ * the most clicks.
+ */
 function AiAnswers({ ai }: { ai: Answers }) {
   const [asked, setAsked] = useState<keyof typeof PLACE>('search');
   const all = [{ place: 'search' as const, clicks: ai.clicks, pages: ai.pages }, ...(ai.places ?? [])];
@@ -302,6 +324,7 @@ function InsightTabs({ ins, currency }: { ins: Insights; currency: string }) {
   const tab = asked === 'ai' && !ins.ai ? 'top' : asked;
   const m = (n: number) => money(n, currency, { compact: true });
   const dash = <span className="text-faint">–</span>;
+  // The search whose what-if dial is open (Almost top 3).
   const [dial, setDial] = useState<{ query: string; page: string } | null>(null);
   const many = (n: number | undefined) => (n ? <Badge className="tnum ml-1.5">{n}</Badge> : null);
   const tabs: Array<[Tab, ReactNode]> = [
@@ -508,6 +531,10 @@ function InsightTabs({ ins, currency }: { ins: Insights; currency: string }) {
   );
 }
 
+/**
+ * Connecting without a Google sign-in: the owner adds our address to their site in Search Console, and we
+ * confirm it with Google.
+ */
 function AddGoogleAddress({
   email,
   usersPage,
@@ -578,9 +605,11 @@ export default function Search() {
   const d = g.data;
   useEffect(() => setPoll(!!d?.syncing), [d?.syncing]);
 
+  // Result of the Google consent screen.
   const result = route.params.connect;
   useEffect(() => {
     if (!result) return;
+    // Why it failed, in plain words ("Google took too long to answer"), when the server knows.
     const m = connectMessage(result, route.params.why);
     if (m) toast(m[0], m[1]);
     setParams({ connect: null, why: null });
@@ -692,6 +721,7 @@ export default function Search() {
     <Newest days={ins.fresh} revised={ins.revised ?? []} />
   );
   const searches = ins?.available && <InsightTabs ins={ins} currency={ins.currency ?? site.currency} />;
+  /** How fresh this is, and the keys for it, at the foot: it is the last thing anybody comes here for. */
   const foot = (
     <div className="flex items-center gap-1 px-1 text-[15px] text-muted">
       {d.status !== 'error' && (
@@ -764,6 +794,7 @@ export default function Search() {
           subtitle={`We could not match ${site.domain} automatically.`}
         >
           {isAdmin && d.can_add && (
+            // To the four steps on Connect, which opens Google's sign-in when that is the next one.
             <button
               type="button"
               onClick={() => navigate({ view: 'grow', params: { tab: 'connect', found: 'google' } })}

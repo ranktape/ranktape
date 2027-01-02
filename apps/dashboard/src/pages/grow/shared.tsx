@@ -5,6 +5,7 @@ import { Icon } from '../../components/icons';
 import { useCopy } from '../../components/ui';
 import { useAgent } from '../../components/agent';
 
+/** A score as a ring, its colour saying good, fair or not yet. The eye reads it before the words. */
 export function Dial({
   value,
   size = 64,
@@ -42,6 +43,7 @@ export function Dial({
   );
 }
 
+/** The main action of this page: hand a ready prompt to your own AI. */
 export function CopyPrompt({
   text,
   label = 'Copy for my AI',
@@ -67,6 +69,8 @@ export function CopyPrompt({
   const { name: ai, handOver } = useAgent();
   const name = words ? null : ai;
   const [sent, setSent] = useState(false);
+  // With an AI connected, the job goes onto its list (it does it the next time they talk to it) instead of a
+  // copy.
   const on = name ? sent : copied === id;
   if (icon) {
     const says = name ? (on ? `On ${name}'s list` : `Ask ${name}: ${label}`) : on ? done : label;
@@ -125,6 +129,7 @@ export const fixPrompt = (
 export const masterPrompt = (domain: string, track: string, cli: string): string =>
   `Help ${domain} get found on Google and in AI answers, with RankTape. RankTape's command is \`${cli}\`. Run it with \`brain\`: it brings the steps for each job, and checks your work before you call it done (\`brain off\` takes it out). Then follow the ranktape-grow skill from the start, starting every command with that line. Run it with \`connect\` once and wait for me to approve it. Keep my design. Work on a local branch and don't deploy until I say so. Show me this link in your chat so I can follow along: ${track}`;
 
+/** The start of every line an AI can really run. It comes from the server: `ranktape` isn't on npm yet. */
 export function useCli(): string {
   return useApp().me?.features?.cli || `npx --yes ${window.location.origin}/cli/ranktape.tgz`;
 }
@@ -133,6 +138,7 @@ export function trackLink(siteId: string): string {
   return `${window.location.origin}/?site=${encodeURIComponent(siteId)}&view=grow&tab=agent`;
 }
 
+/** Colored dot: only ever means something is wrong or could be better. */
 export function SevDot({ status }: { status: string }) {
   const color =
     status === 'fail'
@@ -147,6 +153,7 @@ export function SevDot({ status }: { status: string }) {
   );
 }
 
+/** A big number with a quiet word over it: one cell of a Stats row (ui.tsx). */
 export function Tally({
   value,
   label,
@@ -179,6 +186,7 @@ export function Tally({
   );
 }
 
+/** The time since something, updating by itself. */
 export function useNow(ms = 30_000): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {

@@ -1,42 +1,81 @@
 import { sayable } from './pagewords';
 import { isBrandSearch } from './traffic';
 
+/**
+ * One press, and everything about a site is looked at again.
+ *
+ * Some of it we look at ourselves: the site's pages, and the lists of pages its competitors publish. The rest
+ * only the owner's own AI can see: where the site stands when somebody searches, and what an AI answers a
+ * buyer. A run is the list of those things, counted off as each result arrives. Nothing is taken on anybody's
+ * word: a search counts when its page of results came in, a question when its answer was logged.
+ */
+
+/** How many searches one run looks up when the owner follows fewer than this. */
 export const RUN_SEARCHES = 12;
+/** The most one run looks up, however many the owner follows: the ones not seen for longest go first. */
 export const RUN_MOST_SEARCHES = 20;
 export const RUN_QUESTIONS = 6;
+/** An AI that started and then sent nothing for this long has stopped: the run is closed with what came back. */
 export const RUN_QUIET_MS = 30 * 60_000;
+/** A run nobody's AI ever picked up is closed after a day. */
 export const RUN_WAIT_MS = 24 * 3_600_000;
+/** Once everything countable is in, Google's numbers are waited for this long and no longer. */
 const GOOGLE_WAIT_MS = 5 * 60_000;
 
 export interface RunJobs {
+  /** searches to look up, exactly as written */
   searches: string[];
+  /** questions to ask an AI, exactly as written */
   questions: string[];
+  /** nobody brings Google's numbers by themselves, so the AI is asked whether it can */
   google: boolean;
 }
 
 export interface Run {
   id: string;
   at: number;
+  /** who started it: the owner pressing the button, or their AI asking for the jobs */
   by: 'you' | 'ai';
+  /** the site's name when the run began: an answer is logged as naming it or not */
   brand: string;
   jobs: RunJobs;
+  /**
+   * where each search stood before this run: its place in the first ten (null: not among them) and the search
+   * it was seen in. Absent: never looked up
+   */
   before: Record<string, { place: number | null; engine: string }>;
+  /** jobs the AI said it has no way to do */
   cannot: Array<'google'>;
   research: 'started' | 'recent' | 'none';
+  /**
+   * our reading started with this run: once it is done, what it found (new pages, the site's name and
+   * competitors) adds jobs, once
+   */
   early?: boolean;
+  /** how many pages were opened at the reading this run rests on. Absent: not known (yet) */
   pages?: number;
+  /** when the AI first asked for the jobs, and what it called itself */
   aiAt?: number;
   agent?: string;
   endedAt?: number;
+  /** closed because nothing arrived for a long time, not because everything came back */
   stopped?: boolean;
 }
 
 export interface RunFacts {
+  /**
+   * a search (see runSearchKey) and what last came in for it: when, the site's place in the first ten, the
+   * search used
+   */
   serps: Record<string, { at: number; place: number | null; engine: string }>;
+  /** logged AI answers, oldest first */
   answers: Array<{ question: string; at: number; named: boolean; recommended?: boolean; engine: string }>;
+  /** when Google's numbers last came in through an AI */
   googleAt: number | null;
+  /** our reading of the site, while it runs. `competitors` is true once it has reached their lists */
   research: { step: string; done: number; of: number; competitors: boolean } | null;
   researchedAt: number | null;
+  /** the last reading of competitors' lists: when, how many gave a list, how many were tried */
   competitors: { at: number; read: number; tried: number } | null;
 }
 
@@ -49,23 +88,36 @@ export interface RunPart {
   state: 'waiting' | 'working' | 'done' | 'skipped';
   done: number;
   of: number;
+  /** what happened, in a few words */
   line: string;
 }
 
 export interface RunProgress {
   parts: RunPart[];
   left: { searches: string[]; questions: string[]; google: boolean };
+  /** something only the AI can do is still open */
   needsAi: boolean;
+  /** the AI has asked for the jobs, or a result of this run has arrived */
   aiStarted: boolean;
+  /** everything that can come back has */
   finished: boolean;
+  /** nothing arrived for so long that the run is closed as it stands */
   gaveUp: boolean;
+  /** the last moment something happened in this run */
   lastAt: number;
+  /** what came back, in plain lines. Only what arrived in this run */
   came: string[];
 }
 
+/** Two spellings of one search are one search: letters as typed, any case, any spacing. */
 export const runSearchKey = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim();
+/** A question is the same question with or without its question mark. */
 export const runQuestionKey = (s: string): string => sayable(s, 300).toLowerCase();
 
+/**
+ * A question as one plain line: letters, digits and the few signs a question needs. Nothing a shell or a
+ * model reads as more than text.
+ */
 export function plainLine(text: string, max = 300): string {
   let out = '';
   for (const ch of text) out += /[\p{L}\p{N}.,'+\-?:]/u.test(ch) ? ch : ' ';
@@ -74,13 +126,24 @@ export function plainLine(text: string, max = 300): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
+/**
+ * What one run looks up. The searches the owner follows come first, the ones not seen for longest before the
+ * rest. When they follow few, the engine adds the searches with most to win (from Google's numbers) and then
+ * what each page is about (from its address or heading): never the site's own name, never a single word.
+ */
 export function planRun(input: {
   followed: string[];
+  /** searches Google shows the site for, most to win first */
   chances: Array<{ query: string }>;
+  /** the words each page is looked up by, most to win first */
   pages: Array<{ about: string }>;
+  /** what buyers ask an AI, and when each was last asked (0: never) */
   questions: Array<{ question: string; lastAt: number }>;
+  /** a search (see runSearchKey) and when its results last came in */
   seen: Record<string, number>;
+  /** the site's name, however it is written */
   names: string[];
+  /** nobody brings Google's numbers by themselves */
   google: boolean;
 }): RunJobs {
   const taken = new Set<string>();
@@ -93,6 +156,7 @@ export function planRun(input: {
     searches.push(q);
   };
   const lastSeen = (q: string) => input.seen[runSearchKey(sayable(q, 120))] ?? 0;
+  // Array.sort is stable: among searches never looked up, the owner's own order stays.
   for (const q of [...input.followed].sort((a, b) => lastSeen(a) - lastSeen(b))) add(q, RUN_MOST_SEARCHES);
   const fits = (q: string) => {
     const words = sayable(q, 120).split(' ').filter(Boolean).length;
@@ -113,6 +177,10 @@ export function planRun(input: {
   return { searches, questions, google: input.google };
 }
 
+/**
+ * How long before the run something was read. Counted from the run's start, so the words stay true while the
+ * card is open.
+ */
 const before = (ms: number): string => {
   const min = Math.round(ms / 60_000);
   if (min < 2) return 'just before this run';
@@ -121,9 +189,14 @@ const before = (ms: number): string => {
   return `${h < 48 ? plural(h, 'hour') : plural(Math.round(h / 24), 'day')} before this run`;
 };
 
+/**
+ * Where a run stands, from what has really arrived since it began. The same facts give the same answer
+ * however often it is asked, so the screen, the command line and the AI all read one count.
+ */
 export function runProgress(run: Run, facts: RunFacts, now: number): RunProgress {
   const since = (at: number | null | undefined): at is number => typeof at === 'number' && at >= run.at;
 
+  // what only the AI can bring
   const hits = run.jobs.searches
     .map((q) => ({ q, hit: facts.serps[runSearchKey(q)] }))
     .map((x) => ({ ...x, hit: x.hit && since(x.hit.at) ? x.hit : null }));
@@ -142,6 +215,7 @@ export function runProgress(run: Run, facts: RunFacts, now: number): RunProgress
   const countable = searchesDone === run.jobs.searches.length && questionsDone === run.jobs.questions.length;
   const closed = Boolean(run.endedAt);
 
+  // what we read ourselves
   const reading = facts.research;
   const read = since(facts.researchedAt);
   const lost = run.research === 'started' && !reading && !read;
@@ -201,8 +275,10 @@ export function runProgress(run: Run, facts: RunFacts, now: number): RunProgress
     competitors.state === 'waiting' ||
     competitors.state === 'working';
 
+  // Google's numbers, when only the AI could bring them
   const googleCame = since(facts.googleAt);
   const googleWaits = run.jobs.google && !googleCame && !run.cannot.includes('google');
+  // Everything countable is in and Google's numbers still aren't: they are not waited for much longer.
   const googleLate = googleWaits && countable && (closed || now - lastAt > GOOGLE_WAIT_MS);
   const parts: RunPart[] = [pages, competitors];
   if (run.jobs.google) {
@@ -259,14 +335,17 @@ export function runProgress(run: Run, facts: RunFacts, now: number): RunProgress
     google: Boolean(googleWaits && !googleLate),
   };
 
+  // what came back
   const came: string[] = [];
   const got = hits.filter((x): x is { q: string; hit: NonNullable<(typeof x)['hit']> } => Boolean(x.hit));
   if (got.length) {
     const engines = [...new Set(got.map((x) => x.hit.engine.toLowerCase()))];
+    // The name of the search is whatever the AI called it: only plain words of it are passed on.
     const name = engines.length === 1 ? sayable(got[0]!.hit.engine, 40) : '';
     const where = name ? ` in ${name}` : '';
     const top = got.filter((x) => x.hit.place !== null).length;
     came.push(`In the first ten for ${top} of ${plural(got.length, 'search', 'searches')}${where}.`);
+    // A move is only a move when the same search was used both times.
     const moves = got
       .map((x) => ({ ...x, was: run.before[runSearchKey(x.q)] }))
       .filter((x) => x.was && x.was.engine.toLowerCase() === x.hit.engine.toLowerCase() && x.was.place !== x.hit.place)
@@ -304,9 +383,12 @@ export function runProgress(run: Run, facts: RunFacts, now: number): RunProgress
   };
 }
 
+// what the AI is told
+
 export interface RunSheet {
   run: string;
   site: string;
+  /** who sees the results, for the AI to keep in mind */
   owner: string;
   jobs: Array<{
     job: 'google' | 'searches' | 'questions' | 'profile';
@@ -318,9 +400,14 @@ export interface RunSheet {
   }>;
   rules: string[];
   then: string;
+  /** once nothing is left: what came back, to pass on */
   came_back?: string[];
 }
 
+/**
+ * The run as a sheet of jobs for the owner's AI: what is left, and exactly how to send each result. `via`
+ * chooses the wording: tools for an AI connected over MCP, commands for one working in a terminal.
+ */
 export function runSheet(
   run: Run,
   progress: RunProgress,
@@ -329,6 +416,7 @@ export function runSheet(
   const mcp = about.via === 'mcp';
   const brand = sayable(about.brand, 60) || about.site;
   const jobs: RunSheet['jobs'] = [];
+  // A run that is over asks for nothing more, whatever did not come back.
   const over = Boolean(run.endedAt);
   const left = over ? { searches: [], questions: [], google: false } : progress.left;
   if (left.google) {
@@ -398,6 +486,10 @@ export function runSheet(
   };
 }
 
+/**
+ * The one request an owner's AI is started with. Short on purpose: everything else is in the sheet the AI
+ * then asks for, so the request never goes stale and fits in any app's link.
+ */
 export function runAsk(site: string, via: 'mcp' | 'cli' | 'either', cli = 'ranktape'): string {
   const how =
     via === 'mcp'

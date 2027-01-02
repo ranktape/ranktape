@@ -17,8 +17,15 @@ import { Icon } from './icons';
 import { KeyEntry } from './recordings';
 import { Button } from './ui';
 
+/**
+ * Recording keys and passkeys on screen (passkey.ts does the work). Where this browser has no key: "Open with
+ * my passkey" when a passkey holds it, the printed key otherwise. Where it has one: whether your passkey
+ * holds it, and for an admin, each teammate's passkey with a fingerprint to compare out loud and "Give key".
+ */
+
 const failed = (e: unknown) => {
   const err = e as Error;
+  // Closing the passkey window isn't a failure worth a red note.
   if (err.name === 'NotAllowedError' || err.name === 'AbortError') return;
   toast(err.message, 'bad');
 };
@@ -47,6 +54,11 @@ function Fingerprint({ publicKey }: { publicKey: string }) {
   );
 }
 
+/**
+ * No key in this browser: open it with a passkey that holds it, or paste the printed key. Once pasted, the
+ * page moves on at once; "Keep with passkey" waits there (PasskeyKeys), with the code still in this page's
+ * memory.
+ */
 export function KeyHere({ onAdded, expect }: { onAdded: () => void; expect?: string }) {
   const { base, site, me } = useApp();
   const d = useData<SiteKeys>(me?.user ? `${base}/keys` : null);
@@ -110,6 +122,7 @@ export function KeyHere({ onAdded, expect }: { onAdded: () => void; expect?: str
   );
 }
 
+/** This browser has the key: is it kept with your passkey, and (for an admin) who else holds it. */
 export function PasskeyKeys() {
   const { base, site, me, isAdmin } = useApp();
   const d = useData<SiteKeys>(me?.user ? `${base}/keys` : null);
@@ -121,6 +134,7 @@ export function PasskeyKeys() {
   const here = keys.filter((k) => k.rp_id === location.hostname);
   const held = mine.some((s) => s.lock_key === lock);
 
+  /** The code, from memory, from a passkey that holds it, or typed once more. */
   const withCode = async (what: string, then: (code: string) => Promise<void>) => {
     setBusy(what);
     try {

@@ -1,5 +1,5 @@
 import { config } from '../config';
-import { db, getSite, kvGet, kvSet, type Site } from '../db/app';
+import { db, getSite, kvGet, kvSet, listSites, type Site } from '../db/app';
 import { EVENTS, LINK_CLICKS, chTime, query } from '../db/clickhouse';
 import { getTeam, listMembers } from '../auth/accounts';
 import { eachAtOnce } from '../lib/each';
@@ -84,7 +84,7 @@ export const ALERT_KINDS = {
     label: 'Daily PDF',
     every: 5 * 60_000,
     about:
-      'Every morning, yesterday on one page: the numbers, 30 days, where people came from, AI assistants and one thing worth a look. On paid plans.',
+      'Every morning, yesterday on one page: the numbers, 30 days, where people came from, AI assistants and one thing worth a look.',
   },
   private_page: {
     label: 'Private page opened',
@@ -100,6 +100,12 @@ export const ALERT_KINDS = {
 } as const;
 type AlertKind = keyof typeof ALERT_KINDS;
 
+/**
+ * `pending`: an AI (or a key) added this place, and the owner hasn't said yes to it. Nothing is sent there
+ * until a signed-in person allows it. An AI reads text typed by strangers (page titles, campaign names); one
+ * of them saying "send the daily report to this webhook" must never be enough to send the owner's numbers
+ * somewhere new.
+ */
 type AlertChannel =
   | { type: 'email'; to: string[] }
   | { type: 'slack'; url: string; pending?: boolean }
@@ -160,11 +166,14 @@ export async function recentAlertEvents(siteId: string, limit = 50) {
   ).map((e) => ({ ...e, delivered: parse<string[]>(e.delivered, []) }));
 }
 
+/** Slack and Discord webhook URLs are secrets themselves: show only their start. */
 const maskUrl = (url: string) => url.replace(/\/[^/]{6,}$/, '/…');
 
+/** Public view: webhook secrets never leave the server. */
 export function alertView(a: Alert) {
   return {
     ...a,
+    // An alert saved by the old form says 3× and 20 without saying it was chosen: it is on the learned line.
     config:
       a.kind === 'traffic_spike'
         ? ownLine(a.config)
@@ -183,6 +192,8 @@ export function alertView(a: Alert) {
     ),
   };
 }
+
+// validation
 
 export interface AlertInput {
   kind?: string;
@@ -208,6 +219,8 @@ async function cleanConfig(
     case 'revenue':
       return { minAmount: num(c.minAmount, 0, 1e9, 0), refunds: c.refunds !== false };
     case 'traffic_spike': {
+      // {} is the line learned from the site's history; an owner's own numbers are kept as typed (spike.ts
+      // `ownLine`).
       const own = ownLine(c);
       return own
         ? { own: true, factor: num(own.factor, 1.5, 20, 3), minVisitors: num(own.minVisitors, 3, 1e6, 20) }
@@ -243,6 +256,10 @@ async function cleanConfig(
   }
 }
 
+/**
+ * Places this site's alerts already go to, with the owner's yes. An AI may use these again; anything else
+ * waits.
+ */
 async function allowedPlaces(siteId: string): Promise<Array<Exclude<AlertChannel, { type: 'email' }>>> {
   const out: Array<Exclude<AlertChannel, { type: 'email' }>> = [];
   for (const a of await listAlerts(siteId))
@@ -260,6 +277,7 @@ async function cleanChannels(
     throw new Error('Add at least one place to send this alert: email, Slack or Discord.');
   if (list.length > 5) throw new Error('Up to 5 destinations per alert.');
   const allowed = byPerson ? [] : await allowedPlaces(site.id);
+  /** A place the owner never said yes to, added by something that isn't a person. */
   const waits = (url: string) => !byPerson && !allowed.some((k) => k.url === url);
   const members = new Set(site.team_id ? (await listMembers(site.team_id)).map((m) => m.email.toLowerCase()) : []);
   const secrets: Record<string, string> = {};
@@ -274,15 +292,19 @@ async function cleanChannels(
         )
         .filter(Boolean);
       if (!to.length) throw new Error('Add an email address.');
+      // Only people in this workspace (so alerts can't be used to email strangers).
       const outsiders = to.filter((e) => !members.has(e));
       if (outsiders.length) throw new Error(`Invite ${outsiders.join(', ')} to the workspace first.`);
       out.push({ type: 'email', to: [...new Set(to)].slice(0, 10) });
     } else if (ch.type === 'slack' || ch.type === 'discord') {
       const url = String(ch.url ?? '');
+      // The dashboard only ever sees masked chat URLs; a masked URL means "keep the one you have".
       const kept = existing.find(
         (e): e is Extract<AlertChannel, { type: 'slack' | 'discord' }> =>
           e.type === ch.type && 'url' in e && maskUrl(e.url) === url,
       );
+      // "The same Slack as my other alert": an AI only ever sees the masked address, and may name a place by
+      // it.
       const same = kept
         ? []
         : [...new Set(allowed.filter((k) => k.type === ch.type && maskUrl(k.url) === url).map((k) => k.url))];
@@ -322,6 +344,10 @@ async function cleanChannels(
   return { channels: out, secrets };
 }
 
+/**
+ * `byPerson`: a signed-in person is doing this. Anything else (a key, a connected AI) can't add a new place
+ * by itself.
+ */
 export async function createAlert(site: Site, input: AlertInput, by: string | null, byPerson = true) {
   const kind = String(input.kind ?? '') as AlertKind;
   if (!(kind in ALERT_KINDS)) throw new Error(`Alert type must be one of: ${Object.keys(ALERT_KINDS).join(', ')}`);
@@ -356,6 +382,7 @@ export async function updateAlert(site: Site, id: string, input: AlertInput, byP
     : { channels: a.channels, secrets: {} };
   const name = input.name !== undefined ? String(input.name).trim().slice(0, 80) || a.name : a.name;
   const enabled = input.enabled !== undefined ? (input.enabled ? 1 : 0) : a.enabled ? 1 : 0;
+  // Turning an alert back on must not replay what happened while it was off.
   const state = enabled && !a.enabled ? { ...a.state, cursor: Date.now() } : a.state;
   await db.run(
     'UPDATE alerts SET name = ?, config = ?, channels = ?, enabled = ?, state = ? WHERE id = ?',
@@ -369,6 +396,7 @@ export async function updateAlert(site: Site, id: string, input: AlertInput, byP
   return { alert: (await getAlert(site.id, id))!, secrets };
 }
 
+/** The owner says yes to the places an AI added to this alert. */
 export async function allowPlaces(siteId: string, id: string): Promise<Alert | null> {
   const a = await getAlert(siteId, id);
   if (!a) return null;
@@ -381,6 +409,7 @@ export async function allowPlaces(siteId: string, id: string): Promise<Alert | n
   return getAlert(siteId, id);
 }
 
+/** Whether any place on this alert is still waiting for the owner. */
 export const waitsForOwner = (a: Pick<Alert, 'channels'>): boolean =>
   a.channels.some((ch) => ch.type !== 'email' && ch.pending);
 
@@ -390,6 +419,7 @@ export async function deleteAlert(siteId: string, id: string): Promise<boolean> 
   return n > 0;
 }
 
+/** The first private page an owner names also sets up the alert for it, sent to that owner. One per website. */
 export async function ensurePrivateAlert(site: Site, email: string | null, by: string | null): Promise<void> {
   if (!email || (await listAlerts(site.id)).some((a) => a.kind === 'private_page')) return;
   await createAlert(site, { kind: 'private_page', config: {}, channels: [{ type: 'email', to: [email] }] }, by).catch(
@@ -397,6 +427,10 @@ export async function ensurePrivateAlert(site: Site, email: string | null, by: s
   );
 }
 
+/**
+ * What a new website starts with: a weekly report, "tracking stopped", every payment and the first AI
+ * visitor.
+ */
 const DEFAULT_ALERTS = [
   ['report', { cadence: 'weekly', hour: 9, weekday: 1 }],
   ['tracking_down', { hours: 12 }],
@@ -405,6 +439,7 @@ const DEFAULT_ALERTS = [
   ['site_copy', {}],
 ] as const;
 
+/** What the owner is told about an address, by what it turned out to be. */
 function addressWords(
   domain: string,
   c: Pick<SiteCopy, 'host' | 'page' | 'hits' | 'status'>,
@@ -445,10 +480,15 @@ async function ensureCopyAlert(siteId: string): Promise<void> {
 }
 whenProven(ensureCopyAlert);
 
+/**
+ * Sensible alerts for a new site, sent to the person who added it. The owner is waiting for their new website
+ * to appear, so the person is checked once for all of them and they go in one write.
+ */
 export async function ensureDefaultAlerts(site: Site, email: string | null, by: string | null): Promise<void> {
   if (!email) return;
   const [have, to] = await Promise.all([
     listAlerts(site.id),
+    // Only to someone in the workspace (not, say, the person behind a key who has since left).
     cleanChannels(site, [{ type: 'email', to: [email] }]).then(
       (r) => r.channels,
       () => null,
@@ -458,6 +498,7 @@ export async function ensureDefaultAlerts(site: Site, email: string | null, by: 
   const now = Date.now();
   const rows: unknown[][] = [];
   for (const [i, [kind, cfg]] of DEFAULT_ALERTS.entries()) {
+    // A millisecond apart, so they list in this order.
     rows.push([
       randomId(10),
       site.id,
@@ -471,6 +512,7 @@ export async function ensureDefaultAlerts(site: Site, email: string | null, by: 
       JSON.stringify({ cursor: now }),
     ]);
   }
+  // A paying workspace's new site gets the daily PDF too, to the same person.
   const team = site.team_id ? await getTeam(site.team_id) : null;
   if (team)
     rows.push([
@@ -492,12 +534,44 @@ export async function ensureDefaultAlerts(site: Site, email: string | null, by: 
   );
 }
 
+/**
+ * A workspace just started paying: each of its sites gets the daily PDF, sent to whoever gets its email
+ * report (or else the workspace's owner). Only once: a site that has one, or whose owner removed it later, is
+ * left alone, because this runs on the payment, not every day. Returns how many it switched on.
+ */
+export async function offerDailyPdf(teamId: string, now = Date.now()): Promise<number> {
+  const team = await getTeam(teamId);
+  if (!team) return 0;
+  const owner = (await listMembers(teamId)).find((m) => m.role === 'owner')?.email ?? null;
+  let added = 0;
+  for (const site of listSites().filter((x) => x.team_id === teamId)) {
+    const have = await listAlerts(site.id);
+    if (have.some((a) => a.kind === 'pdf_report')) continue;
+    const fromReport = have
+      .filter((a) => a.kind === 'report')
+      .flatMap((a) => a.channels.flatMap((c) => (c.type === 'email' ? c.to : [])));
+    const to = [...new Set(fromReport.length ? fromReport : owner ? [owner] : [])];
+    if (!to.length) continue;
+    try {
+      await createAlert(site, { kind: 'pdf_report', config: {}, channels: [{ type: 'email', to }] }, null);
+      added++;
+    } catch (e) {
+      console.error('[pdf] could not switch on the daily PDF', site.domain, (e as Error).message);
+    }
+  }
+  return added;
+}
+
+// messages & delivery
+
 export interface Message {
   title: string;
   text: string;
   view?: string;
+  /** the screen inside Settings, when `view` is "settings" */
   tab?: string;
   data?: Record<string, unknown>;
+  /** files for email only (Slack, Discord and webhooks get the words and the link) */
   attachments?: Array<{ filename: string; content: Uint8Array }>;
 }
 
@@ -525,9 +599,12 @@ export async function deliver(
   const url = dashboardUrl(site, msg.view) + (msg.tab ? `&tab=${encodeURIComponent(msg.tab)}` : '');
   const delivered: string[] = [];
   for (const ch of alert.channels) {
+    // A place the owner hasn't said yes to gets nothing, not even a test.
     if (ch.type !== 'email' && ch.pending) continue;
     try {
       if (ch.type === 'email') {
+        // Without an email service the message is only kept on our disk: that is not "sent", and is never
+        // shown as sent.
         const files = msg.attachments?.length ? msg.attachments : undefined;
         const text = files ? `${msg.text}\n\nThe page is attached as a PDF.` : msg.text;
         if (
@@ -585,6 +662,8 @@ export async function deliver(
       console.error('[alerts] delivery failed', site.domain, ch.type, (e as Error).message);
     }
   }
+  // Whoever is told by email is also told on their own phone or computer, wherever they switched
+  // notifications on.
   const people = alert.channels.flatMap((ch) => (ch.type === 'email' ? ch.to : []));
   if (people.length) {
     try {
@@ -614,6 +693,10 @@ export async function deliver(
   return delivered;
 }
 
+/**
+ * Kinds where the newest says it all: on a device, it takes the place of the one before. A payment or a goal
+ * never does.
+ */
 const ONE_AT_A_TIME = new Set<AlertKind>(['traffic_spike', 'tracking_down', 'frustration', 'report', 'pdf_report']);
 
 const MAX_PER_DAY = 50;
@@ -629,9 +712,16 @@ async function underDailyCap(alert: Alert, now: number): Promise<boolean> {
   return n < MAX_PER_DAY;
 }
 
+// evaluators
+
+/** Events this far behind "now" are considered complete (the insert buffer flushes every second or two). */
 const LAG = 30_000;
 const place = (city: string, country: string) => [city, country].filter(Boolean).join(', ');
 
+/**
+ * What a site that went quiet is told: when somebody last came, on the owner's own clock, and what to look
+ * at.
+ */
 export function quietWords(last: number, expected: number, tz: string): string {
   const said = (o: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat('en-GB', { ...o, timeZone: tz }).format(new Date(last));
@@ -645,6 +735,9 @@ const evaluators: Record<AlertKind, Evaluator> = {
     const goal = await getGoal(site.id, String(a.config.goalId));
     if (!goal) return [];
     const out: Message[] = [];
+    // Twice an hour: a goal that happens every day went quiet while visitors kept coming. Usually a broken
+    // form or checkout, and worth knowing before a whole day of signups is lost. Said once, until it happens
+    // again.
     if (now - (Number(a.state.checkedAt) || 0) >= 30 * 60_000) {
       a.state.checkedAt = now;
       try {
@@ -728,6 +821,8 @@ const evaluators: Record<AlertKind, Evaluator> = {
 
   async traffic_spike(site, a, now) {
     if (now - (a.last_fired_at ?? 0) < QUIET_MS) return [];
+    // The owner's own numbers, exactly as typed; otherwise the line learned from the site's last 90 days
+    // (spike.ts).
     const own = ownLine(a.config);
     const windows = [1, 2, 3, 4, 5, 6, 7]
       .map(
@@ -744,6 +839,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
     if (!r) return [];
     const base = [1, 2, 3, 4, 5, 6, 7].reduce((s, d) => s + Number(r[`d${d}`] ?? 0), 0) / 7;
     const cur = Number(r.cur ?? 0);
+    // Nothing under the smallest line can fire, so most checks end here without reading the history.
     if (cur < (own ? own.minVisitors : MIN_SPIKE)) return [];
     if (own && !oldRule(cur, base, own.factor, own.minVisitors)) return [];
     const history = await freshHistory(site.id, a.state.history as History | undefined, now);
@@ -762,6 +858,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
     );
     const lead = top[0];
     const times = base >= 1 ? `${Math.round((cur / base) * 10) / 10}× normal` : 'far above normal';
+    // The note is a nice-to-have: the alert goes out without it.
     await addNote(
       site,
       { text: `Traffic spike: ${cur} visits in 15 min${lead ? ` from ${lead.source || 'Direct'}` : ''}`, kind: 'auto' },
@@ -870,6 +967,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
     for (const r of rows) seen.add(r.engine);
     a.state.seen = [...seen];
     if (!a.state.seeded) {
+      // First run: remember engines that already sent visitors, without announcing them.
       a.state.seeded = true;
       return [];
     }
@@ -885,6 +983,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
     const since = Number(a.state.cursor) || 0;
     const until = now - LAG;
     a.state.cursor = until;
+    // First run starts from now: everything older is not news.
     if (!since) return [];
     const { rows } = await sourcesReport(site, new Date(since), new Date(until), 100);
     return rows
@@ -901,6 +1000,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
       });
   },
 
+  /** Another address running this site's tag, proved by opening it (copies/copies.ts). Each is said once. */
   async site_copy(site) {
     return (await copyNews(site.id)).map((c) => ({
       ...addressWords(site.domain, c),
@@ -909,6 +1009,10 @@ const evaluators: Record<AlertKind, Evaluator> = {
     }));
   },
 
+  /**
+   * Someone new in a private area (private/private.ts). Each is said once; nothing here reads the visits
+   * database.
+   */
   async private_page(site) {
     return (await privateNews(site)).map((n) => ({
       title: n.title,
@@ -988,6 +1092,8 @@ const evaluators: Record<AlertKind, Evaluator> = {
     const top = ins[0];
     if (top) lines.push('', `Worth a look: ${top.title}`, top.fix ? `Try: ${top.fix}` : top.detail);
     if (!c.visitors && !c.revenue) return [];
+    // Once a week, over four weeks (a week is too short to tell): the visits AI sent that are counted as
+    // Direct.
     if (cadence === 'weekly') {
       const four: Period = { ...p, from: new Date(p.to.getTime() - 28 * 86_400_000) };
       const h = await hiddenAi(site, four).catch(
@@ -1010,6 +1116,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
     ];
   },
 
+  // Yesterday on one A4 page, for paying customers. A team that stops paying stops getting it.
   async pdf_report(site, a, now) {
     const team = site.team_id ? await getTeam(site.team_id) : null;
     if (!team) return [];
@@ -1018,6 +1125,7 @@ const evaluators: Record<AlertKind, Evaluator> = {
     const key = localDateKey(new Date(now), site.timezone);
     if (a.state.lastKey === key) return [];
     const d = await gatherDaily(site, dashboardUrl(site, 'overview'), now);
+    // Only once the page is made: a failure here is tried again on the next pass, not skipped for the day.
     a.state.lastKey = key;
     if (nothingToSay(d)) return [];
     const pdf = await renderDailyPdf(d);
@@ -1033,6 +1141,10 @@ const evaluators: Record<AlertKind, Evaluator> = {
   },
 };
 
+/**
+ * What the night crew left for this morning (night/night.ts), as lines of a mail. Loaded late: Grow is big,
+ * and most checks never need it.
+ */
 const oneThing = async (site: Site, now: number): Promise<string[]> => {
   const { mailLines } = await import('../night/night');
   return mailLines(site.id, localDateKey(new Date(now), site.timezone)).catch(
@@ -1040,11 +1152,13 @@ const oneThing = async (site: Site, now: number): Promise<string[]> => {
   );
 };
 
+/** This week's one job, and what came of the last one (brain/mine.ts). Loaded late for the same reason. */
 const thisWeek = async (site: Site, now: number): Promise<string[]> => {
   const { weekLines } = await import('../brain/mine');
   return weekLines(site, now).catch(orElse([] as string[], "[alerts] the week's job for the weekly mail", site.domain));
 };
 
+/** The local day a report is for: yesterday, as YYYY-MM-DD. */
 const dayBefore = (site: Site, now: number) => {
   const t = localNow(new Date(now), site.timezone);
   return localDateKey(
@@ -1053,6 +1167,7 @@ const dayBefore = (site: Site, now: number) => {
   );
 };
 
+/** The 7 complete local days before today, compared with the 7 before those. */
 function lastFullWeek(site: Site, now: number): Period {
   const t = localNow(new Date(now), site.timezone);
   const to = localMidnight(t.y, t.m, t.d, site.timezone);
@@ -1061,8 +1176,11 @@ function lastFullWeek(site: Site, now: number): Period {
   return { key: 'custom', from, to, prevFrom, prevTo: from, interval: 'day', tz: site.timezone };
 }
 
+// the loop
+
 let running = false;
 
+/** Alert checks running together. */
 const AT_ONCE = 8;
 
 export async function runAlerts(now = Date.now(), only?: (a: Alert) => boolean): Promise<number> {
@@ -1077,6 +1195,9 @@ export async function runAlerts(now = Date.now(), only?: (a: Alert) => boolean):
       const kind = ALERT_KINDS[a.kind];
       return !!kind && !(a.last_run_at && now - a.last_run_at < kind.every - 5_000 && !only);
     });
+    // A few at a time: each check waits on the databases, so one by one a pass over thousands of sites took
+    // most of an hour and alerts arrived late. The daily cap is per alert, so checks running together can't
+    // share it.
     await eachAtOnce(
       due,
       AT_ONCE,
@@ -1115,6 +1236,7 @@ export async function runAlerts(now = Date.now(), only?: (a: Alert) => boolean):
 }
 
 export function startAlerts(): () => void {
+  // A busy minute is skipped: visits come first, and the next minute checks everything that was due.
   const t = setInterval(
     () => busy() || void runAlerts().catch((e) => console.error('[alerts] loop', (e as Error).message)),
     60_000,
@@ -1122,7 +1244,9 @@ export function startAlerts(): () => void {
   return () => clearInterval(t);
 }
 
+/** Send a sample message to check the destinations work. */
 export async function testAlert(site: Site, a: Alert): Promise<string[]> {
+  // The daily PDF's test is the real page for yesterday, so the owner sees exactly what will come.
   if (a.kind === 'pdf_report') {
     const now = Date.now();
     const d = await gatherDaily(site, dashboardUrl(site, 'overview'), now);

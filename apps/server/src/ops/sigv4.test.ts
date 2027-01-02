@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { signV4 } from './sigv4';
 
+/**
+ * AWS's own answers. The generic ones are the Signature Version 4 test suite as AWS's JavaScript SDK carries
+ * it; the S3 ones are the worked examples in Amazon S3's "Signature calculations for the Authorization
+ * header: transferring payload in a single chunk".
+ */
+
 const signature = (auth: string | undefined) => /Signature=([0-9a-f]{64})$/.exec(auth ?? '')?.[1];
 
 describe('signing: AWS test suite (service "service")', () => {
@@ -90,6 +96,7 @@ describe('signing: AWS test suite (service "service")', () => {
       expect(s.headers.authorization).toStartWith(
         'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=',
       );
+      // the generic suite has no body hash header; only S3 sends one
       expect(s.headers['x-amz-content-sha256']).toBeUndefined();
     });
   }

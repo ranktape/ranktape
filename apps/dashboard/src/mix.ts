@@ -1,5 +1,10 @@
 import { countMove, shareMove } from '@ranktape/shared';
 
+/**
+ * What a visit came to, in three heaps: it went well, somebody only looked around, or it went wrong. More of
+ * a good thing is good. More of a bad thing is bad only when it is a bigger part of the visits too: with more
+ * people, everything grows.
+ */
 export type Heap = 'good' | 'look' | 'bad';
 
 export function toneOf(

@@ -5,6 +5,7 @@ import type { Fetcher } from './http';
 test('whoever waits is let in between two pages of a site', async () => {
   const paths = ['/', '/a', '/b', '/c', '/d', '/e', '/f', '/g'];
   const html = `<html><head><title>A</title></head><body>${paths.map((p) => `<a href="${p}">${p}</a>`).join('')}</body></html>`;
+  // Every page is there at once, as they are when a fast site answers six at a time.
   const fetcher: Fetcher = async (url) => {
     const there = paths.includes(new URL(url).pathname);
     return {

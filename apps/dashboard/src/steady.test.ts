@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { retryAfterSeconds, retryWait, stillFresh } from './steady';
 
+// How the dashboard waits when the server is busy or asks it to slow down, and when coming back to a screen
+// asks the server again. These decide how many requests a rush of tab presses sends.
+
 describe('Retry-After', () => {
   test('reads seconds', () => {
     expect(retryAfterSeconds('5')).toBe(5);
@@ -10,6 +13,7 @@ describe('Retry-After', () => {
   test('reads a date, as seconds from now', () => {
     const now = Date.parse('2026-12-22T10:00:00Z');
     expect(retryAfterSeconds('Tue, 22 Dec 2026 10:00:30 GMT', now)).toBe(30);
+    // A date already past means "now", never a negative wait.
     expect(retryAfterSeconds('Tue, 22 Dec 2026 09:59:00 GMT', now)).toBe(0);
   });
 
@@ -40,6 +44,7 @@ describe('the wait before asking again', () => {
     const b = retryWait({ code: 'busy' }, 503, 1, 0.9);
     expect(a).toBe(2100);
     expect(b).toBe(2900);
+    // A 429 without Retry-After is waited out like a busy server.
     expect(retryWait(null, 429, 1, 0.5)).toBe(2500);
   });
 });

@@ -1,29 +1,48 @@
+/**
+ * Old numbers: what another tool counted for this website before RankTape did, one row a day. They stand
+ * beside our own numbers and are never added to them: every tool has its own idea of a visitor.
+ */
+
+/**
+ * The tools whose own export file we read. Google Analytics comes by sign-in instead
+ * (apps/server/src/connect/ga4.ts).
+ */
 export type OldTool = 'plausible' | 'umami' | 'fathom' | 'matomo';
 
 export interface OldDay {
+  /** YYYY-MM-DD */
   date: string;
+  /** People that day. One person on two days is in both, so days are never added up. */
   people: number;
   visits: number;
   views: number;
 }
 
+/** One tool's numbers as Home's chart gets them (apps/server/src/connect/old.ts). */
 export interface OldLine {
   id: string;
   name: string;
+  /** what its third number counts */
   views: string;
+  /** all it has, however few days are asked for */
   from: string;
   to: string;
   visits: number;
   pages: number;
+  /** the city whose clock its days follow, when that isn't the site's own */
   clock: string | null;
+  /** the days asked for: day, people, visits, page views. A day nobody came on is left out */
   days: Array<[string, number, number, number]>;
 }
 
 export interface OldKind {
   id: OldTool;
   name: string;
+  /** what the tool calls the third number: Matomo counts downloads and links out in it too */
   views: 'page views' | 'actions';
+  /** where the file comes from, press by press, in the tool's own words */
   steps: string[];
+  /** the tool's own page about it */
   help: string;
 }
 
@@ -76,10 +95,13 @@ export const OLD_TOOLS: OldKind[] = [
 
 export const oldTool = (id: string): OldKind | undefined => OLD_TOOLS.find((t) => t.id === id);
 
+/** Sixteen years of days: older than any of these tools. */
 export const MOST_OLD_DAYS = 6_000;
+/** The largest number the table keeps. No website has had more in one day. */
 const MOST = 4_294_967_295;
 const FIRST = '2000-01-01';
 
+/** A real day of the calendar, written the one way we write them. */
 export function isDay(s: unknown): s is string {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const t = Date.parse(`${s}T00:00:00Z`);
@@ -101,6 +123,10 @@ export function cleanDays(raw: unknown, today: string): OldDay[] | null {
   return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
+/**
+ * What a read brought, for the line under it. People are not in it: added over days they would be counted
+ * twice.
+ */
 export function sumOld(days: OldDay[]): { from: string; to: string; visits: number; views: number } | null {
   if (!days.length) return null;
   let visits = 0;

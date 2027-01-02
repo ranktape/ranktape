@@ -7,7 +7,7 @@ import { planReads, writeReads } from './reads';
 const T = { server: 'https://app.example', domain: 'shop.example' };
 
 function project(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'omh-reads-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rt-reads-'));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
@@ -39,6 +39,7 @@ describe('seeing AI reads: the file on the site', () => {
     writeReads(dir, p);
     expect(readFileSync(join(dir, 'site/middleware.js'), 'utf8')).toContain('https://app.example/api/bot');
     expect(planReads(dir, T).already).toBe(true);
+    // Two websites in one repo: no guessing.
     expect(planReads(project({ 'a/vercel.json': '{}', 'b/netlify.toml': '' }), T).file).toBeUndefined();
   });
 
@@ -113,6 +114,7 @@ describe('seeing AI reads: the file on the site', () => {
     const cloudflare = (await load({ 'wrangler.toml': 'pages_build_output_dir = "dist"' })).onRequest as (
       c: object,
     ) => Promise<Response>;
+    // The page itself, with a header of the site's own that must stay.
     const next = async () =>
       new Response('<h1>Pricing</h1>', { headers: { 'x-own': 'kept', 'Server-Timing': 'cache' } });
     for (const [what, request, want] of cases) {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-traffic-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-traffic-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -15,6 +15,7 @@ const { cliCommand } = await import('../lib/cli');
 const t = await import('./traffic');
 const indexnow = await import('../growth/indexnow');
 
+/** A web made of a few pages, so nothing here touches the network. */
 function web(pages: Record<string, { status?: number; text?: string; url?: string }>): Fetcher {
   return async (url) => {
     const p = pages[url];
@@ -63,6 +64,7 @@ describe('what an AI sends to the Traffic page', async () => {
       'named',
     ]);
     expect(v.ai.questions.find((q) => q.question === 'Is it good?')?.marks.map((m) => m.mark)).toEqual(['left_out']);
+    // Questions nobody has tried yet are there too, with nothing to show.
     expect(v.ai.questions.some((q) => q.asked === 0 && q.marks.length === 0)).toBe(true);
   });
 
@@ -139,6 +141,7 @@ describe('what an AI sends to the Traffic page', async () => {
       link: 'https://search.google.com/search-console/inspect?x=1',
     });
     expect(rows.find((x) => x.page === '/listed')).toMatchObject({ state: 'listed', rung: 'listed' });
+    // A link from somewhere else never reaches the page. We make Google's own instead.
     expect(rows.find((x) => x.page === '/bad-link')!.link).toStartWith(
       'https://search.google.com/search-console/inspect?resource_id=',
     );
@@ -180,6 +183,7 @@ describe('what an AI sends to the Traffic page', async () => {
     const fresh = await createSite({ domain: 'plan-lines.example' });
     const v = await t.trafficView(fresh);
     expect(v.plan[0]).toMatchObject({ id: 'connect', who: 'ai' });
+    // Bing is the quickest real route, and the file to add is ready to paste.
     const told = v.plan.find((p) => p.id === 'bing')!;
     expect(told.prompt).toMatch(/https:\/\/plan-lines\.example\/[a-f0-9]{32}\.txt/);
     expect(v.plan[0]!.prompt).toContain(`\`${cliCommand()} grow feed --help\``);
@@ -397,21 +401,25 @@ describe('research in one press', async () => {
 
     const v = await researched(site, web(pages));
     expect(v.researchedAt).toBeGreaterThan(0);
+    // The fall is found, and the reason is the page that left.
     expect(v.fall).toMatchObject({ date: '2026-10-13', before: 300, after: 30 });
     expect(v.fall!.lost[0]).toMatchObject({ page: '/old-tool', movedTo: '/' });
     expect(v.movers.up.map((m) => m.page)).toEqual(['/quiet']);
+    // Ladder: real counts, unknown stays unknown.
     expect(v.ladder.rungs.find((r) => r.id === 'listed')!.count).toBeGreaterThan(0);
     expect(v.ladder.rows.find((r) => r.page === '/quiet')).toMatchObject({ rung: 'shown', position: 12 });
     expect(v.plan.map((p) => p.id)).toContain('unread');
     expect(v.plan.map((p) => p.id)).toContain('almost');
     const unread = v.plan.find((p) => p.id === 'unread')!;
     expect(unread.prompt).toContain('/guide');
+    // The list that names rivals, but not you.
     const ids = v.recommend.map((r) => r.id);
     expect(ids).toContain('list:https://lists.example/best-invoice-apps');
     expect(ids).toContain('mention:https://lists.example/names-you');
     expect(ids).not.toContain('list:https://lists.example/links-you');
     expect(ids).not.toContain('mention:https://lists.example/links-you');
     expect(ids.some((i) => i.includes('reddit'))).toBe(false);
+    // Ask Google: a link only the owner can press, made from Google's own address.
     const ask = v.recommend.find((r) => r.id === 'ask-google')!;
     expect(ask.links!.map((l) => l.label)).toEqual(['/guide']);
     expect(ask.links![0]!.href).toContain('resource_id=sc-domain%3Aresearch-shop.example');
@@ -523,6 +531,7 @@ describe('a writing brief names what to rest the page on', async () => {
   });
 
   test('the strongest sources of the top pages, each one opened; dead ones dropped; rivals, the owner and private addresses never offered', async () => {
+    // The site's last test knows who it competes with.
     await db.run(
       'INSERT INTO grow_tests (id, site_id, report_id, score, local, source, run_id, report, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       'brief-test',
@@ -582,8 +591,10 @@ describe('a writing brief names what to rest the page on', async () => {
     ]);
     expect(r.brief.evidence).toMatchObject({ citing: 2, of: 2, signed: 2 });
     expect(r.brief.yours).toMatchObject({ sources: 1, author: false });
+    // Nothing was asked of a rival, a shop of videos, the menu's link or an address inside a network.
     for (const never of ['rival-clip', 'youtube', '169.254', 'gov.uk', 'smallblog'])
       expect(asked.join(' ')).not.toContain(never);
+    // The links of the top pages were read here and are not passed on as they are.
     expect(JSON.stringify(r)).not.toContain('Microsoft says');
     expect(JSON.stringify(r)).not.toContain('utm_source');
   });
@@ -677,6 +688,7 @@ describe('before anyone cites something, RankTape says what it is and whether it
       fetcher,
     );
     const by = Object.fromEntries(r.checked.map((c) => [c.url, c]));
+    // The same page asked for twice is one answer.
     expect(r.checked.filter((c) => c.url === 'https://www.cdc.gov/flu/about').length).toBe(1);
     expect(by['https://www.cdc.gov/flu/about']).toMatchObject({
       kind: 'government',
@@ -686,13 +698,17 @@ describe('before anyone cites something, RankTape says what it is and whether it
     });
     expect(by['https://www.who.int/news/item/gone']).toMatchObject({ kind: 'government', state: 'gone' });
     expect(by['https://www.who.int/news/item/gone']!.note).toContain('Do not cite it');
+    // Sent to the front door instead of the page: gone too.
     expect(by['https://www.who.int/news/item/moved']).toMatchObject({ state: 'gone' });
     expect(by['https://www.nature.com/articles/s1']).toMatchObject({ kind: 'research', state: 'unchecked' });
     expect(by['https://www.nature.com/articles/s1']!.note).toContain('open it yourself');
+    // What only looks like documentation, or has no standing, is opened but its own words are never passed
+    // on.
     expect(by['https://docs.someone.example/start']).toMatchObject({ kind: 'official', known: false, state: 'open' });
     expect(by['https://someone.example/blog/post']).toMatchObject({ kind: 'other', known: false, state: 'open' });
     expect(JSON.stringify(r)).not.toContain('IGNORE');
     expect(JSON.stringify(r)).not.toContain('SYSTEM');
+    // Not a source: never opened.
     for (const u of [
       'https://www.who.int/',
       'https://www.rival-cite.example/study',
@@ -737,6 +753,7 @@ describe('before anyone cites something, RankTape says what it is and whether it
   test("a page of the owner's: everything its text points to, and a dead source comes first", async () => {
     asked.length = 0;
     const r = await t.checkSources(site, { page: 'https://elsewhere.example/flu-guide?x=1' }, fetcher);
+    // Only ever the owner's own site, whatever site the address named.
     expect(asked[0]).toBe('https://cite-shop.example/flu-guide');
     expect(r.page).toBe('/flu-guide');
     expect(r.checked.map((c) => [c.url, c.kind, c.state])).toEqual([
@@ -748,6 +765,7 @@ describe('before anyone cites something, RankTape says what it is and whether it
     ]);
     expect(r.summary).toMatchObject({ strong: 1, gone: 1, not_a_source: 2 });
     expect(r.next).toContain('One source your page points to is gone');
+    // The menu's link and the owner's own help pages were never part of it.
     expect(JSON.stringify(r)).not.toContain('gov.uk');
     expect(JSON.stringify(r)).not.toContain('help.cite-shop');
   });
@@ -767,29 +785,37 @@ describe('before anyone cites something, RankTape says what it is and whether it
     const more: Fetcher = async (url, o) =>
       url === 'https://top-flu.example/guide' ? web({ [url]: { text: top } })(url, o) : fetcher(url, o);
     await t.feedSerp(site, { query: 'flu guide', results: [{ url: 'https://top-flu.example/guide', title: 'Guide' }] });
+    // The brief was made before the page existed: no page of the owner's yet.
     const made = await t.makeBrief(site, 'flu guide', undefined, more);
     expect(made.brief.yours).toBeNull();
+    // One strong source among the top pages is little: the brief says how to find more.
     expect(made.next).toContain('rest on little');
     expect(made.next).toContain('grow cite');
     expect((await t.trafficView(site)).briefs[0]).toMatchObject({ query: 'flu guide', page: null, yours: null });
 
+    // The page is written and live. The AI checks it, naming the search it was written for.
     const r = await t.checkSources(site, { page: '/flu-guide', query: 'Flu Guide' }, more);
     expect(r.bar).toEqual({ search: 'flu guide', top_pages_naming_a_source: '1 of 1' });
     const kept = (await t.trafficView(site)).briefs[0]!;
+    // Counted the way the top pages are counted: by what kind of place each link goes to (the CDC and the
+    // WHO).
     expect(kept).toMatchObject({
       query: 'flu guide',
       page: '/flu-guide',
       yours: { sources: 2, author: false, dated: false },
     });
     expect(kept.checkedAt).toBeGreaterThan(0);
+    // The sources of the brief itself are untouched.
     expect(kept.sources.map((x) => x.host)).toEqual(['cdc.gov']);
 
+    // Later the owner goes live again with the source removed: read again without anyone asking.
     pages['https://cite-shop.example/flu-guide'] = { text: page('<p>Flu spreads. We sell 3 plans.</p>') };
     const again = await t.refreshBriefPages(site, more);
     expect(again).toEqual([
       { search: 'flu guide', page: '/flu-guide', strong_sources: 0, top_pages_naming_a_source: '1 of 1' },
     ]);
     expect((await t.trafficView(site)).briefs[0]!.yours).toMatchObject({ sources: 0 });
+    // A page that stops opening changes nothing: what was last read stays.
     pages['https://cite-shop.example/flu-guide'] = { status: 500 };
     expect(await t.refreshBriefPages(site, more)).toEqual([]);
     expect((await t.trafficView(site)).briefs[0]!.yours).toMatchObject({ sources: 0 });
@@ -803,6 +829,7 @@ describe('before anyone cites something, RankTape says what it is and whether it
     pages['https://cite-shop.example/flu-guide'] = {
       text: page('<p>Flu spreads, <a href="https://www.cdc.gov/flu/about">says the CDC</a>.</p>'),
     };
+    // No page named this time, and Google shows none for this search yet.
     const again = await t.makeBrief(site, 'flu guide', undefined, more);
     expect(again.brief.yours).toMatchObject({ sources: 1 });
     expect((await t.trafficView(site)).briefs[0]).toMatchObject({
@@ -834,6 +861,7 @@ describe('before anyone cites something, RankTape says what it is and whether it
 
 describe('the Traffic page asks the app database once, not question after question', async () => {
   const site = await createSite({ domain: 'together.example' });
+  // The first look makes the site's Bing key; every look after it only reads.
   await t.trafficView(site);
 
   function listen() {
@@ -849,13 +877,17 @@ describe('the Traffic page asks the app database once, not question after questi
     const l = listen();
     try {
       const view = t.trafficView(site);
+      // Not waited for yet: these are the questions that left together.
       const together = [...l.asked];
       for (const part of ['FROM grow_tests', 'FROM indexnow', 'FROM site_urls', 'FROM grow_library', 'FROM deploys'])
         expect([part, together.some((q) => q.includes(part))]).toEqual([part, true]);
       const v = await view;
       expect(v.plan.some((p) => p.id === 'bing')).toBe(true);
+      // The Bing key is read once, and what an AI sent about Google comes with the other documents, not by
+      // itself.
       expect(l.asked.filter((q) => q.includes('FROM indexnow')).length).toBe(1);
       expect(l.asked.filter((q) => q.includes('FROM grow_library') && q.includes('doc = ?')).length).toBe(0);
+      // Nothing was left to ask once the answers were in.
       expect(
         l.asked
           .slice(together.length)
@@ -873,6 +905,8 @@ describe('the Traffic page asks the app database once, not question after questi
 
   test('the Bing key is made once and read in one go ever after', async () => {
     const fresh = await createSite({ domain: 'together-key.example' });
+    // Here there is no visits database to list old pages from: the key is made all the same, as on the
+    // Traffic page.
     const first = await indexnow.ensureKey(fresh).catch(() => indexnow.status(fresh));
     expect(first.key).toMatch(/^[0-9a-f]{32}$/);
     const l = listen();
@@ -900,7 +934,7 @@ describe('the Traffic page over HTTP', () => {
     });
     const team = await createTeam('Traffic team', owner.id);
     const site = await createSite({ domain: 'traffic-http.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(owner.id)}`;
+    const cookie = `rt_s=${await createSession(owner.id)}`;
     const withCookie = { ...json, cookie, origin: config.appOrigin };
 
     expect((await call(`/api/sites/${site.id}/grow/traffic`)).status).toBeGreaterThanOrEqual(401);
@@ -914,7 +948,7 @@ describe('the Traffic page over HTTP', () => {
       password: 'a long enough password',
       verified: true,
     });
-    const theirs = `omh_s=${await createSession(stranger.id)}`;
+    const theirs = `rt_s=${await createSession(stranger.id)}`;
     expect(
       (await call(`/api/sites/${site.id}/grow/traffic`, { headers: { cookie: theirs } })).status,
     ).toBeGreaterThanOrEqual(403);
@@ -947,6 +981,8 @@ describe('the Traffic page over HTTP', () => {
   });
 });
 
+// Tests have no analytics database (test-setup.ts points it at a closed port), so every count here fails to
+// arrive.
 describe("a count the database didn't give is never shown as 0", () => {
   test("today's search and AI visits fail out loud, so the screen keeps what it had instead of showing 0", async () => {
     const { trafficToday } = await import('./traffic');

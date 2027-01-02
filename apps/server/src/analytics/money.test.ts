@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { Glob } from 'bun';
 import { join } from 'node:path';
 
+// Money means one thing on every screen (money.ts).
 const HAND_WRITTEN = [
   { re: /type = 'revenue' AND revenue\s*[<>]/, use: 'SALE, REFUND or NEW_SALE' },
   { re: /sumIf\(revenue, type = 'revenue'\)/, use: 'NET_REVENUE' },

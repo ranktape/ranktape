@@ -1,15 +1,36 @@
+/**
+ * The sources a page should rest on. A page that states facts and points to where they come from is trusted
+ * more, by people, by Google and by AI answers. So before anyone writes for a search, we look at what the
+ * pages that already rank for it point to, and keep the strongest: a government body, a research paper, a
+ * standards body, the maker's own documentation. Not blogs, not shops, not social posts.
+ *
+ * Nothing is guessed, and no source is ever made up.
+ */
+
 import { freeHostOf } from './hosts';
 
+/** Why a source counts, from the strongest kind of evidence down. */
 export type SourceKind = 'government' | 'research' | 'standard' | 'official' | 'data' | 'reference' | 'news' | 'other';
 
 export interface Source {
   url: string;
   host: string;
   kind: SourceKind;
+  /** the kind in plain words */
   label: string;
+  /** how many of the top pages point to this very address */
   citedBy: number;
+  /** how many of them point to its site at all */
   siteCitedBy: number;
+  /**
+   * Set by whoever opens it: 'open' it answered just now, 'unchecked' it would not answer us (many journals
+   * turn machines away), so open it yourself before you cite it.
+   */
   state?: 'open' | 'unchecked';
+  /**
+   * what the page calls itself, when it was opened. The words another site used for its link are never passed
+   * on
+   */
   title?: string;
 }
 
@@ -20,12 +41,16 @@ export interface PageLink {
   place: 'nav' | 'footer' | 'main';
 }
 
+/** How much the top pages back up what they say. The bar a new page has to clear. */
 export interface EvidenceBar {
+  /** of the top pages read, how many point to at least one outside source in their text */
   citing: number;
   of: number;
+  /** a typical top page: numbers stated, tables, pictures */
   stats: number | null;
   tables: number | null;
   images: number | null;
+  /** how many of them say who wrote them, and how many show a date */
   signed: number;
   dated: number;
 }
@@ -55,6 +80,7 @@ const WEIGHT: Record<SourceKind, number> = {
 const under = (host: string, base: string): boolean => host === base || host.endsWith(`.${base}`);
 const anyUnder = (host: string, bases: readonly string[]): boolean => bases.some((b) => under(host, b));
 
+/** Never a source: places to share, shop, shorten or search, and people's own posts. */
 const NEVER = [
   'facebook.com',
   'fb.com',
@@ -115,6 +141,7 @@ const NEVER = [
   'wix.com',
   'squarespace.com',
 ] as const;
+/** Parts of Google that are documentation, not search. */
 const GOOGLE_DOCS = [
   'developers.google.com',
   'support.google.com',
@@ -211,6 +238,10 @@ const PUBLIC_BODIES = [
   'bund.de',
   'iea.org',
 ] as const;
+/**
+ * Whoever counted it themselves. Sites that only gather other people's numbers are left out: go to the
+ * original.
+ */
 const DATA = [
   'ourworldindata.org',
   'pewresearch.org',
@@ -265,6 +296,7 @@ const NEWS = [
   'searchengineland.com',
   'seroundtable.com',
 ] as const;
+/** The maker of a thing, writing about that thing: named by where it sits on their site. */
 const DOC_HOSTS = [
   'docs',
   'doc',
@@ -278,6 +310,7 @@ const DOC_HOSTS = [
   'documentation',
   'wiki',
 ] as const;
+/** Only words that mean documentation. "/guide/" or "/blog/" on somebody's site is an article like any other. */
 const DOC_PATHS = ['/docs/', '/doc/', '/documentation/', '/manual/', '/reference/', '/kb/', '/handbook/'] as const;
 const DOC_SITES = [
   'developer.mozilla.org',
@@ -301,9 +334,15 @@ const DOC_SITES = [
   'gitlab.com',
 ] as const;
 
+/** Second words that mean "government" in front of a country's two letters: gov.in, gouv.fr, go.jp, gc.ca… */
 const GOV_SECOND = new Set(['gov', 'gouv', 'gob', 'govt', 'go', 'gc', 'nic', 'mil']);
 const SCHOOL_SECOND = new Set(['edu', 'ac']);
 
+/**
+ * What kind of source an address is, and how we know. `known`: the site itself is one we know by name or by
+ * the kind of address only such bodies can hold (.gov, .edu). Not known: it only looks like documentation,
+ * which anybody's site can. null: never a source (a place to share, shop or search).
+ */
 export function sourceStanding(url: string): { kind: SourceKind; known: boolean } | null {
   let u: URL;
   try {
@@ -314,6 +353,7 @@ export function sourceStanding(url: string): { kind: SourceKind; known: boolean 
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
   const host = u.hostname.toLowerCase().replace(/^www\./, '');
   const labels = host.split('.');
+  // A bare machine name or a number is an address on somebody's network, not a publication.
   if (labels.length < 2 || host.includes(':') || labels.every((l) => l !== '' && Number.isInteger(Number(l))))
     return null;
   const last = labels[labels.length - 1]!;
@@ -328,6 +368,7 @@ export function sourceStanding(url: string): { kind: SourceKind; known: boolean 
   if (anyUnder(host, RESEARCH)) return known('research');
   if (last === 'edu' || (last.length === 2 && SCHOOL_SECOND.has(second) && labels.length >= 3))
     return known('research');
+  // "gov.uk" is a whole government in two words; "go" needs a name in front of it ("meti.go.jp").
   const country = last.length === 2 && GOV_SECOND.has(second) && (second !== 'go' || labels.length >= 3);
   if (last === 'gov' || last === 'mil' || last === 'int' || country || anyUnder(host, PUBLIC_BODIES))
     return known('government');
@@ -342,8 +383,13 @@ export function sourceStanding(url: string): { kind: SourceKind; known: boolean 
   return { kind: 'other', known: false };
 }
 
+/** What kind of source this address is. null: never one (a place to share, shop or search). */
 export const classifySource = (url: string): SourceKind | null => sourceStanding(url)?.kind ?? null;
 
+/**
+ * Names that sit in front of a country's two letters without being anyone's own: "example.co.uk" is one
+ * organisation, "co.uk" is not.
+ */
 const COUNTRY_SECOND = new Set([
   'co',
   'com',
@@ -373,6 +419,10 @@ const COUNTRY_SECOND = new Set([
   'ind',
 ]);
 
+/**
+ * The organisation behind a host, as near as an address can say: "blog.acme.com" and "developers.acme.com"
+ * are both acme.com. A page that points to its own organisation isn't pointing to an outside source.
+ */
 export function orgOf(host: string): string {
   const h = host.toLowerCase().replace(/^www\./, '');
   const labels = h.split('.');
@@ -387,6 +437,7 @@ export function orgOf(host: string): string {
 const TRACKING =
   /^(utm_|fbclid$|gclid$|msclkid$|mc_cid$|mc_eid$|ref$|ref_src$|ref_topic$|source$|igshid$|si$|sjid$|visit_id$|share$|_hsenc$|_hsmi$|_ga$|_gl$|trk$|campaign$)/i;
 
+/** The same page is the same source however it was linked: no fragment, no tracking words, no trailing slash. */
 export function cleanSourceUrl(href: string): string | null {
   let u: URL;
   try {
@@ -406,11 +457,14 @@ export function cleanSourceUrl(href: string): string | null {
 
 const siteOf = (host: string): string => host.replace(/^www\./, '');
 
+/** Words taken from somebody else's page, made safe to pass on: one line, nothing invisible, not long. */
 export function oneLine(text: string, max: number): string {
   let out = '';
   let gap = false;
   for (const ch of text) {
     const c = ch.codePointAt(0)!;
+    // Spaces of every kind, line ends and control characters become one plain space; marks that hide or
+    // reorder text go.
     const invisible =
       (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) || c === 0xfeff;
     if (invisible) continue;
@@ -418,6 +472,7 @@ export function oneLine(text: string, max: number): string {
       gap = out.length > 0;
       continue;
     }
+    // Never past the end, and never half a letter.
     if (out.length + (gap ? 1 : 0) + ch.length > max) break;
     if (gap) out += ' ';
     gap = false;
@@ -426,6 +481,10 @@ export function oneLine(text: string, max: number): string {
   return out;
 }
 
+/**
+ * What a page calls itself, read from the start of its HTML without building the page: finding the words
+ * between <title> and </title> needs no more than three searches for fixed words.
+ */
 export function titleOf(html: string): string {
   const head = html.slice(0, 120_000);
   const low = head.toLowerCase();
@@ -477,6 +536,11 @@ export function titleOf(html: string): string {
   return oneLine(out, 140);
 }
 
+/**
+ * Some sites hand a plain-text version of a page to readers that aren't browsers (documentation sites do, for
+ * AI tools). It has no <title>; its name is its first line, written "# Name". Only that line is read, and
+ * only when the text isn't a web page at all.
+ */
 function headingOf(text: string): string {
   const start = text.trimStart();
   const top = start.slice(0, 2000).toLowerCase();
@@ -487,15 +551,24 @@ function headingOf(text: string): string {
 }
 
 export interface SourceInput {
+  /** the top pages for this search, each with the links found in it */
   pages: Array<{ url: string; links?: PageLink[] }>;
+  /** the owner's own site: never suggested as a source for itself */
   ownDomain: string;
+  /** sites the owner competes with: a reader is never sent to them for the facts */
   rivals?: string[];
   max?: number;
 }
 
+/**
+ * The strongest outside pages the top results point to in their text, strongest first. A front door
+ * ("who.int") is not a source for a fact, so only pages inside a site count. A site of no special standing is
+ * kept only when two or more of the top pages point to it: then the field itself treats it as a reference.
+ */
 export function pickSources(input: SourceInput): Source[] {
   const own = orgOf(input.ownDomain);
   const rivals = new Set((input.rivals ?? []).filter(Boolean).map(orgOf));
+  // Kept in the order they were met: the first result's first source comes first among equals.
   const byUrl = new Map<string, { url: string; host: string; kind: SourceKind; known: boolean; pages: Set<string> }>();
   const byHost = new Map<string, { pages: Set<string>; orgs: Set<string> }>();
 
@@ -513,7 +586,10 @@ export function pickSources(input: SourceInput): Source[] {
       const u = new URL(url);
       const host = siteOf(u.hostname);
       const org = orgOf(host);
+      // A page pointing to its own organisation ("blog.acme.com" to "developers.acme.com") isn't naming an
+      // outside source.
       if (org === pageOrg || org === own || rivals.has(org)) continue;
+      // A front door names an organisation. It doesn't back up a fact.
       if (u.pathname.length <= 1 && !u.search) continue;
       const standing = sourceStanding(url);
       if (!standing) continue;
@@ -541,6 +617,8 @@ export function pickSources(input: SourceInput): Source[] {
       orgs: byHost.get(s.host)?.orgs.size ?? 1,
       met,
     }))
+    // A body we know by name stands by itself. A site that only looks the part, or has no standing at all, is
+    // kept when two different organisations among the top pages point to it.
     .filter((s) => s.known || s.orgs >= 2)
     .sort(
       (a, b) =>
@@ -551,6 +629,7 @@ export function pickSources(input: SourceInput): Source[] {
         a.met - b.met,
     );
 
+  // No one site fills the list: two addresses each at most, and three for all the sites of one organisation.
   const perHost = new Map<string, number>();
   const perOrg = new Map<string, number>();
   const out: Source[] = [];
@@ -567,6 +646,11 @@ export function pickSources(input: SourceInput): Source[] {
   return out;
 }
 
+/**
+ * How many sources of standing a page points to in its text: research, a public body, a standards body,
+ * official documentation, published data, a reference work or the news. A link to just any site isn't
+ * counted: it may be a shop, a partner or a friend, and we can't tell.
+ */
 export function countSources(pageUrl: string, links: PageLink[] | undefined): number {
   return outsideLinks(pageUrl, links, 400).filter((url) => {
     const kind = classifySource(url);
@@ -579,6 +663,10 @@ const isFrontDoor = (url: string): boolean => {
   return u.pathname.length <= 1 && !u.search;
 };
 
+/**
+ * The outside pages a page points to in its text, each once, in the order they appear. Menus, footers and its
+ * own organisation's pages are left out.
+ */
 export function outsideLinks(pageUrl: string, links: PageLink[] | undefined, max = 40): string[] {
   let pageOrg = '';
   try {
@@ -597,20 +685,29 @@ export function outsideLinks(pageUrl: string, links: PageLink[] | undefined, max
   return [...seen];
 }
 
+/** What RankTape says about one address somebody wants to cite. */
 export interface SourceVerdict {
   url: string;
+  /** null: not a source at all */
   kind: SourceKind | null;
   label: string;
+  /** true: a body known by name. false: it only looks like documentation, or has no special standing */
   known: boolean;
+  /** one plain line: cite it, or why not */
   note: string;
 }
 
+/**
+ * Judges one address by what it is, before anybody opens it: a kind of source, the owner's own site, a rival,
+ * a front door, or no source at all. Whether it is still there is for whoever opens it to add.
+ */
 export function judgeSource(href: string, input: { ownDomain: string; rivals?: string[] }): SourceVerdict | null {
   const url = cleanSourceUrl(href);
   if (!url) return null;
   const host = new URL(url).hostname;
   const org = orgOf(host);
   const no = (note: string): SourceVerdict => ({ url, kind: null, label: 'Not a source', known: false, note });
+  // A bare machine name or a number is an address on somebody's network.
   if (
     !host.includes('.') ||
     host.includes(':') ||
@@ -649,6 +746,7 @@ const middle = (xs: number[]): number | null => {
   return s.length ? s[Math.floor(s.length / 2)]! : null;
 };
 
+/** The bar the top pages set: how many of them back up what they say, and how much a typical one shows. */
 export function evidenceBar(
   pages: Array<{
     url: string;
@@ -675,6 +773,7 @@ export function evidenceBar(
   };
 }
 
+/** Where a rule in a writing brief comes from, so nobody has to take our word for it. */
 export interface Basis {
   rule: string;
   says: string;

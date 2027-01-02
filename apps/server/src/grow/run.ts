@@ -44,6 +44,16 @@ import {
 } from './traffic';
 import { orElse, tell as damaged } from '../lib/fellback';
 
+/**
+ * A run: one press, and everything about the site is looked at again. We read the site's pages and its
+ * competitors' lists ourselves; the owner's own AI looks up where the site stands in a search and what an AI
+ * answers a buyer, and sends each result as it gets it. The count on screen is made only from what arrived
+ * (see the engine's `run`).
+ *
+ * One run at a time per site. It closes by itself: when everything is back, or when the AI went quiet.
+ */
+
+/** What is kept of a run that ended, newest first. */
 interface EndedRun {
   id: string;
   at: number;
@@ -51,18 +61,26 @@ interface EndedRun {
   by: Run['by'];
   agent?: string;
   stopped?: boolean;
+  /** an AI took part: it asked for the jobs, or sent a result */
   aiStarted: boolean;
   parts: RunPart[];
   came: string[];
 }
 
 const KEEP_RUNS = 30;
+/** A reading of the site this fresh is not made again for a new run. */
 const READ_FRESH_MS = 10 * 60_000;
+/** An AI asking again this soon after a run ended is asking what came back, not for a new run. */
 const JUST_ENDED_MS = 30 * 60_000;
 const TODO = 'run';
 
 const tell = (siteId: string) => publish(siteId, 'grow', { type: 'traffic-run' });
 
+/**
+ * What a run is counted from, in one read, asked every few seconds while a run is on screen. Google's numbers
+ * and the pages themselves can be large and are not needed here: of Google's numbers only the time they came
+ * in is read.
+ */
 const KEPT_SQL = `SELECT doc, at, CASE WHEN doc = 'search' THEN NULL ELSE value END AS value FROM grow_library WHERE site_id = ? AND doc IN ('run', 'runs', 'serps', 'ai', 'researched', 'gaps', 'search')`;
 
 interface Kept {
@@ -72,6 +90,7 @@ interface Kept {
   answers: AiAnswer[];
   researched: number;
   gaps: SavedGaps | null;
+  /** when Google's numbers last came in through an AI */
   googleAt: number | null;
 }
 
@@ -126,6 +145,10 @@ function factsFrom(site: Site, k: Kept): RunFacts {
   };
 }
 
+/**
+ * What a run looks up, from what is known of the site right now. `keep` are searches already in the run: they
+ * stay, in their order, and the rest is added after them.
+ */
 async function plan(
   site: Site,
   facts: RunFacts,
@@ -139,15 +162,20 @@ async function plan(
   const checkOf = new Map(known.checks.map((c) => [c.page, c]));
   const have = new Set(keep.map(runSearchKey));
   const jobs = planRun({
+    // The owner's own searches, then what buyers type in each area of the product (the first two of each
+    // area).
     followed: [
       ...keep,
       ...[...view.tracked.map((t) => t.keyword), ...areaSearches(profile)].filter((k) => !have.has(runSearchKey(k))),
     ],
     chances: view.searches,
+    // What each page is about, most to win first. A page nobody is meant to find through search is left out.
     pages: known.pages.pages
       .filter((p) => p.who !== 'none' && p.stage !== 'hidden')
       .map((p) => ({ about: topic(checkOf.get(p.page), p.page) })),
     questions: view.ai.questions.map((q) => ({ question: q.question, lastAt: q.lastAt })),
+    // Adding to a run keeps its own searches first: only a new run sorts by what was not looked up for
+    // longest.
     seen: keep.length ? {} : Object.fromEntries(Object.entries(facts.serps).map(([k, v]) => [k, v.at])),
     names: known.names,
     google: !(google?.connected && google.property),
@@ -155,12 +183,14 @@ async function plan(
   return { jobs, brand: view.brand, pages: known.checks.length };
 }
 
+/** The main searches of each product area, the main area first: two each, so every area is looked up in a run. */
 function areaSearches(profile: ProductProfile | null): string[] {
   const out: string[] = [];
   for (const i of [0, 1]) for (const a of profile?.areas ?? []) if (a.searches[i]) out.push(a.searches[i]!);
   return out;
 }
 
+/** Where each search stood before the run began. A result that came in during the run is not a "before". */
 const placesBefore = (searches: string[], facts: RunFacts, began: number, had: Run['before'] = {}): Run['before'] => {
   const before: Run['before'] = { ...had };
   for (const q of searches) {
@@ -171,6 +201,10 @@ const placesBefore = (searches: string[], facts: RunFacts, began: number, had: R
   return before;
 };
 
+/**
+ * Our reading of the site is done: what it found (new pages, the site's name and competitors) adds jobs,
+ * once. If that can't be worked out, the run goes on with the jobs it has.
+ */
 async function addFound(site: Site, run: Run, facts: RunFacts): Promise<Run> {
   let next: Run = { ...run, early: false };
   try {
@@ -198,6 +232,11 @@ async function addFound(site: Site, run: Run, facts: RunFacts): Promise<Run> {
   return next;
 }
 
+/**
+ * A map of the product saved while a run is open (the run's first job asks for one) adds each area's searches
+ * and questions to that same run, so this run already covers every area. Everything the run had stays, in its
+ * order.
+ */
 async function addAreas(site: Site): Promise<Run | null> {
   const k = await kept(site.id);
   const run = k.run;
@@ -207,6 +246,7 @@ async function addAreas(site: Site): Promise<Run | null> {
   const hadSearch = new Set(run.jobs.searches.map(runSearchKey));
   const added = fresh.jobs.searches.filter((q) => !hadSearch.has(runSearchKey(q)));
   const hadQuestion = new Set(run.jobs.questions.map(runQuestionKey));
+  // At most one run's worth of new questions: enough for every area, not a second run.
   const asked = fresh.jobs.questions.filter((q) => !hadQuestion.has(runQuestionKey(q))).slice(0, RUN_QUESTIONS);
   if (!added.length && !asked.length) return run;
   const next: Run = {
@@ -220,9 +260,14 @@ async function addAreas(site: Site): Promise<Run | null> {
 }
 onProfileSaved(async (site) => void (await addAreas(site)));
 
+/**
+ * A run that is over shows what was true when it closed. Results keep coming in afterwards (the next run, an
+ * AI looking something up): they belong to no run that already ended.
+ */
 const frozen = (progress: RunProgress, note: EndedRun | undefined): RunProgress =>
   note ? { ...progress, parts: note.parts, came: note.came, aiStarted: note.aiStarted } : progress;
 
+/** Closes a run as it stands, keeps a note of it, and takes the job off the AI's list. */
 async function close(
   site: Site,
   run: Run,
@@ -231,6 +276,8 @@ async function close(
   history: EndedRun[],
   now: number,
 ): Promise<{ run: Run; note: EndedRun }> {
+  // It ended when the last thing arrived, or when the waiting was up: not at the moment somebody happened to
+  // look.
   const endedAt = Math.min(
     now,
     progress.finished
@@ -259,6 +306,7 @@ async function close(
   return { run: ended, note };
 }
 
+/** The run as it stands now. A run that is over is closed here, whoever happens to look first. */
 async function settled(
   site: Site,
   k: Kept,
@@ -283,6 +331,7 @@ async function settled(
   return { run: ended.run, progress: frozen(runProgress(ended.run, facts, now), ended.note), facts };
 }
 
+/** Starts a run, or answers with the one already open. */
 export async function openRun(
   site: Site,
   by: Run['by'],
@@ -298,6 +347,8 @@ export async function openRun(
   if (researchJob(site.id)) research = 'started';
   else if (lastRead && now - lastRead < READ_FRESH_MS) research = 'recent';
   else if (limits.growResearch.take(site.id)) {
+    // The research reads the site's name and competitors from the test, so a site that never had one gets one
+    // too.
     if (!opts.fetcher && !(await testJob(site.id)) && !(await latestTest(site.id)))
       void startWebTest(site).catch((e: Error) => console.error('[grow] first test', site.domain, e.message));
     startResearch(site, opts.fetcher ?? engineFetcher);
@@ -314,11 +365,15 @@ export async function openRun(
     before: placesBefore(jobs.searches, had.facts, now),
     cannot: [],
     research,
+    // A reading that starts now adds to the run when it is done; one made before says how many pages it
+    // opened.
     ...(research === 'started' ? { early: true } : research === 'recent' ? { pages } : {}),
     ...(by === 'ai' ? { aiAt: now } : {}),
     ...(agent ? { agent } : {}),
   };
   await library.write(site.id, 'run', run);
+  // An AI connected over MCP looks at its list of jobs when the owner next talks to it: the run waits there
+  // too.
   if (by === 'you')
     await setTodos(site, {
       todo: {
@@ -332,6 +387,10 @@ export async function openRun(
   return run;
 }
 
+/**
+ * What the screen shows: the run with its parts, what came back, the runs before it, and the request that
+ * starts an AI.
+ */
 export async function runView(site: Site, now = Date.now()) {
   const k = await kept(site.id);
   const { run, progress } = await settled(site, k, now);
@@ -353,6 +412,7 @@ export async function runView(site: Site, now = Date.now()) {
             came: progress.came,
           }
         : null,
+    // The run on screen is the newest: the list is the ones before it.
     earlier: k.runs.filter((h) => h.id !== run?.id).slice(0, 6),
     ask: {
       mcp: runAsk(site.domain, 'mcp'),
@@ -362,6 +422,10 @@ export async function runView(site: Site, now = Date.now()) {
   };
 }
 
+/**
+ * The run as a sheet of jobs for the owner's AI. Asking is what starts the AI's part: with no run open it
+ * opens one itself, so "do a run every morning" needs nobody at the dashboard.
+ */
 export async function runJobs(
   site: Site,
   opts: { via: 'mcp' | 'cli'; agent?: string; cannot?: string[]; again?: boolean; fetcher?: Fetcher; now?: number },
@@ -396,12 +460,15 @@ export async function runJobs(
       }
     }
   }
+  // While our reading is still going, what it finds adds jobs: an AI with nothing left is told to come back.
   const sheet = runSheet(run, progress!, {
     site: site.domain,
     brand: run.brand || site.domain,
     via: opts.via,
     more: Boolean(run.early && !run.endedAt && facts.research),
   });
+  // Nobody has mapped what the site offers yet, or the map is old: that comes first, since every area gets
+  // its own searches, questions and rivals from it.
   const profile = run.endedAt
     ? undefined
     : await getProfile(site.id).catch(orElse(null, '[run] the product map', site.domain));

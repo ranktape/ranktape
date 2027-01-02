@@ -26,9 +26,11 @@ const KIND_ICON: Record<string, string> = {
   deploy: 'bolt',
 };
 
+/** One step, in one line. `when` is empty while it is the same as on the step above it. */
 function EventRow({ e, fresh, when }: { e: AgentEvent; fresh: boolean; when: string }) {
   const [open, setOpen] = useState(false);
   const strong = e.kind === 'ask' || e.kind === 'test' || e.kind === 'deploy' || e.kind === 'error';
+  // A changed file is told by what was done to it. Which file, and every other detail, waits behind a press.
   const told = e.kind === 'file' && e.detail ? e.detail : e.text;
   const rest = e.kind === 'test' ? '' : told === e.text ? e.detail : e.text;
   const look = `block w-full break-words text-start text-[16px] ${strong ? 'font-medium' : ''}`;
@@ -101,9 +103,11 @@ function NoteRow({ n }: { n: AgentNote }) {
   );
 }
 
+/** Steps and notes shown before anybody asks for the rest. */
 const STEPS = 6;
 const NOTES = 4;
 
+/** Your agent at work, live. You can see every step, and talk to it from here. */
 export function AgentTab({ run, runs, onReload }: { run: AgentRun | null; runs: RunSummary[]; onReload: () => void }) {
   const phone = usePhone();
   const told = useTold();
@@ -162,6 +166,8 @@ function useAgentRoom({ run, runs, onReload }: { run: AgentRun | null; runs: Run
   const seen = useRef(new Set<number>());
   const firstPaint = useRef(true);
   useNow(20_000);
+  // Everything the AI did through the command line or MCP, live: first, because it is what happened most
+  // recently.
   const feed = useAiActivity();
 
   useEffect(() => {
@@ -216,10 +222,12 @@ function useAgentRoom({ run, runs, onReload }: { run: AgentRun | null; runs: Run
   }
 
   const live = run.status === 'running';
+  // What a point was about can be over: nothing stays local once it went live.
   const wentLive = run.events.some((e) => e.kind === 'deploy');
   const notes = run.notes.filter(
     (n) => !(n.rule === 'stays-local' && !live) && !(n.rule === 'local-score' && wentLive),
   );
+  // Notes from the agent already show under "Points to note".
   const events = [...run.events].filter((e) => e.kind !== 'note').reverse();
   const asks = run.events.filter((e) => e.kind === 'ask');
   const lastAsk = asks[asks.length - 1];

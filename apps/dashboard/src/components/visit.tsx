@@ -15,6 +15,13 @@ import { Icon } from './icons';
 import { openPayment, openVisit } from './open';
 import type { Verdict, VisitFacts } from './verdict';
 
+/**
+ * One visit and one payment: what we know of them, in words, and as a row. Lists on any screen show these;
+ * everything that only a press opens (the whole visit, its recording, the person) is in people.tsx, which a
+ * phone fetches after its first numbers.
+ */
+
+/** One visit, as /sessions answers it. */
 export interface Visit extends VisitFacts {
   session_id: string;
   visitor_id: string;
@@ -39,12 +46,18 @@ export interface Visit extends VisitFacts {
   os: string;
   link_id: string;
   user_id: string;
+  /** what the browser said about how they came: the site and page that sent them, the campaign, the AI */
   referrer_host?: string;
   referrer_path?: string;
   utm_campaign?: string;
   utm_term?: string;
   ai_engine?: string;
+  /** tag, app, referrer, in_app, click_id or link (see channels.ts). With no source, reopen: a tab left open. */
   via?: string;
+  /**
+   * Only on a visit with no trail. An object: they had been here before, and this is what first brought them.
+   * null: their first visit. Left out: the server can't tell.
+   */
   earlier?: { first_seen: string; source: string; channel: string } | null;
   intent: number;
   frustration: number;
@@ -60,6 +73,7 @@ export interface Step {
   detail?: Record<string, string | number>;
 }
 
+/** One payment, as /payments answers it: who paid, and the visit it came from. */
 export interface Payment {
   provider: string;
   tx_id: string;
@@ -72,7 +86,9 @@ export interface Payment {
   channel: string | null;
   source: string | null;
   attributed: string;
+  /** the playful name the buyer has everywhere ("Calm Robin") */
   who: string | null;
+  /** a real visitor and visit to open (null when the payment isn't tied to one) */
   visitor_id: string | null;
   session_id: string | null;
   visit_at: number | null;
@@ -96,19 +112,27 @@ export interface Payment {
   link_id?: string;
 }
 
+// the visit in words
+
 export const ADS = new Set(['paid_search', 'paid_social', 'display']);
 export const isDirect = (s: Pick<Visit, 'channel' | 'source' | 'link_id'>) =>
   !s.link_id && (s.channel === 'direct' || !s.source || s.source === 'Direct');
 
 type NoTrail = Pick<Visit, 'via' | 'earlier' | 'entry_path'>;
 
+/** The inside of the site, as opposed to its front door. */
 const inner = (path: string | undefined) => Boolean(path) && path !== '/';
 
+/** A time in the middle of a sentence: "3 d ago", or "on 2 Nov" once it is a date. */
 const sinceWords = (t: string) => {
   const ms = parseTime(t);
   return Date.now() - ms < 7 * 86_400_000 ? timeAgo(ms) : `on ${shortDate(ms)}`;
 };
 
+/**
+ * A visit with no trail, said by what we do know about the person. The same groups as the Direct panel, so a
+ * row and the panel above it never say different things: came back, was sent a link, typed the address.
+ */
 function noTrail(s: Partial<NoTrail>): string {
   if (s.via === 'reopen') return 'Came back to a tab left open';
   if (s.earlier)
@@ -118,6 +142,7 @@ function noTrail(s: Partial<NoTrail>): string {
   return 'Came straight to your site';
 }
 
+/** The same, with the reasons, for one visit opened on its own. */
 export function noTrailStory(s: Partial<NoTrail>): { title: string; lines: string[] } {
   const e = s.earlier;
   const before = e
@@ -170,6 +195,7 @@ export function noTrailStory(s: Partial<NoTrail>): { title: string; lines: strin
   };
 }
 
+/** How they got here, as the start of a sentence. */
 export function cameFrom(s: Pick<Visit, 'channel' | 'source' | 'ai_engine' | 'link_id'> & Partial<NoTrail>): string {
   const src = s.source || 'Direct';
   if (s.link_id) return src === 'Direct' ? 'Came through your link' : `Came through your link on ${src}`;
@@ -194,8 +220,10 @@ const ENDINGS: Record<Verdict, (s: Visit, currency: string, now?: string) => str
   looked: () => '',
 };
 
+/** A page as an owner says it: "/" is their home page. */
 export const pageWords = (path: string) => (path === '/' || path === '' ? 'your home page' : path);
 
+/** The whole visit in one sentence: how they came, what they saw, and how it ended. */
 export function storyOf(s: Visit, currency: string, now?: string): string {
   const from = cameFrom(s);
   const v = s.verdict ?? 'looked';
@@ -205,6 +233,7 @@ export function storyOf(s: Visit, currency: string, now?: string): string {
   return `${from}, ${saw}${time}${ENDINGS[v](s, currency, now)}.`;
 }
 
+/** "Zürich, Switzerland", or just the country; a city that is its own country is said once: "Singapore". */
 export const placeOf = (s: Pick<Visit, 'city' | 'region' | 'country'>, full = false) =>
   [
     s.city === countryName(s.country) ? '' : s.city,
@@ -214,6 +243,10 @@ export const placeOf = (s: Pick<Visit, 'city' | 'region' | 'country'>, full = fa
     .filter(Boolean)
     .join(', ');
 
+/**
+ * Where they were and on what, leaving out what a whole list shares: in a list of India, "Ahmedabad ·
+ * Desktop", not "Ahmedabad, India · Desktop" six times over.
+ */
 const PLACE_DIMS = new Set(['country', 'region', 'city']);
 function placeIn(s: Pick<Visit, 'city' | 'region' | 'country'>, shared?: string): string {
   if (shared === 'city') return '';
@@ -221,6 +254,12 @@ function placeIn(s: Pick<Visit, 'city' | 'region' | 'country'>, shared?: string)
   return placeOf(s);
 }
 
+// a person in a list
+
+/**
+ * One visit as a row: who, from where, when, and the visit in one sentence. `shared`: what the whole list has
+ * in common.
+ */
 export function PersonLine({ s, currency, shared }: { s: Visit; currency: string; shared?: string }) {
   const meta = [placeIn(s, shared), shared === 'device' ? '' : deviceLabel(s.device)]
     .filter((x) => x && x !== 'Unknown')
@@ -249,6 +288,10 @@ export function PersonLine({ s, currency, shared }: { s: Visit; currency: string
   );
 }
 
+/**
+ * The same visit in one glance, for the dashboard: where from, what they opened, how long they stayed, and
+ * what they paid.
+ */
 export function PersonGlance({ s, currency }: { s: Visit; currency: string }) {
   return (
     <button
@@ -269,6 +312,7 @@ export function PersonGlance({ s, currency }: { s: Visit; currency: string }) {
   );
 }
 
+/** And a payment: where from, who, how much. */
 export function PaymentGlance({ p, currency, more = false }: { p: Payment; currency: string; more?: boolean }) {
   return (
     <button
@@ -297,6 +341,8 @@ export function PaymentGlance({ p, currency, more = false }: { p: Payment; curre
   );
 }
 
+// a payment
+
 export const unlinked = (p: Pick<Payment, 'attributed' | 'source'>) =>
   p.attributed === 'none' || !p.source || p.source === 'Unattributed';
 
@@ -307,6 +353,7 @@ export function paidWords(p: Pick<Payment, 'kind' | 'name' | 'amount_site'>, cur
   return p.name && p.name !== 'Purchase' ? `Paid ${amt} for ${p.name}` : `Paid ${amt}`;
 }
 
+/** Where the money came from, as a sentence start ("Found you on Google", "ChatGPT sent them"…). */
 function paidFrom(p: Payment): string {
   if (unlinked(p)) return 'Not tied to a visit yet';
   return cameFrom({
@@ -318,6 +365,7 @@ function paidFrom(p: Payment): string {
   });
 }
 
+/** "first payment", or "paid 3 times, $87 in all". Nothing when the provider didn't say who the customer is. */
 export function customerWords(p: Payment, currency: string): string {
   if (p.customer_payments === null || p.customer_payments === undefined) return '';
   const n = p.customer_payments;
@@ -342,6 +390,7 @@ export function BuyerBadge({ p, size, shared }: { p: Payment; size: number; shar
   );
 }
 
+/** One payment as a row: who, how much, when, and where they came from. */
 export function PaymentLine({ p, currency, shared }: { p: Payment; currency: string; shared?: string }) {
   const place = p.country ? placeIn({ city: p.city ?? '', region: p.region ?? '', country: p.country }, shared) : '';
   const extra = customerWords(p, currency);

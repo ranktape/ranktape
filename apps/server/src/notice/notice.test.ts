@@ -4,6 +4,8 @@ import { db } from '../db/sql';
 import { dayToJudge, noticedIn, planNotice, receiptFor, saveNight } from './notice';
 import type { Finding, Night } from './think';
 
+/** A night is kept with its receipt, read back for "what we noticed", and planned once per site per day. */
+
 const stamp = Date.now().toString(36);
 const sites: Site[] = [];
 afterAll(async () => {
@@ -51,6 +53,7 @@ describe('kept and read back', () => {
     expect(await noticedIn(site.id, '2026-12-22', '2026-12-31')).toEqual([]);
     expect((await receiptFor(site.id, 'visits-down-2026-12-21'))?.queries[0]?.sql).toBe('SELECT 1');
     expect(await receiptFor(site.id, 'nothing')).toBeNull();
+    // Saving the same night again replaces it, never doubles it.
     await saveNight(site.id, '2026-12-21', nightOf([finding('visits-down-2026-12-21', '2026-12-21')]));
     expect(
       (await db.get<{ n: number }>('SELECT count(*) AS n FROM notice_findings WHERE site_id = ?', site.id))?.n,

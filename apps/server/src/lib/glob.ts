@@ -4,8 +4,11 @@ const STAR = 2;
 const DEEP = 3;
 
 export interface Glob {
+  /** what each place in the pattern is */
   kind: Uint8Array;
+  /** the character a literal place needs */
   char: Uint16Array;
+  /** nothing but letters: compared in one step */
   plain: string | null;
 }
 
@@ -21,6 +24,7 @@ export function compileGlob(pattern: string): Glob {
         deep = true;
         i++;
       }
+      // Stars next to each other are one star: the wider of the two.
       const last = kind.length - 1;
       if (kind[last] === STAR || kind[last] === DEEP) kind[last] = deep || kind[last] === DEEP ? DEEP : STAR;
       else {
@@ -39,12 +43,18 @@ export function compileGlob(pattern: string): Glob {
   };
 }
 
+/** How much work one address may cost across all of a site's patterns. Real patterns use a few hundred steps. */
 const GLOB_BUDGET = 40_000;
 
+/**
+ * Does the whole text match? `budget.left` is shared between calls: when it runs out the answer is "no
+ * match", so a pattern made to be slow only stops matching.
+ */
 export function globMatch(g: Glob, text: string, budget: { left: number } = { left: GLOB_BUDGET }): boolean {
   if (g.plain !== null) return g.plain === text;
   const n = g.kind.length;
   const SLASH = 47;
+  // Every place in the pattern we could be at, after each character. A star also lets us stand just past it.
   let now = new Uint8Array(n + 1);
   let next = new Uint8Array(n + 1);
   let active: number[] = [];
@@ -78,6 +88,7 @@ export function globMatch(g: Glob, text: string, budget: { left: number } = { le
   return now[n] === 1;
 }
 
+/** A site's list of patterns, ready to ask "does any of them match this address?". */
 export function globSet(patterns: string[]): (text: string) => boolean {
   const globs = patterns
     .slice(0, 50)
@@ -91,6 +102,11 @@ export function globSet(patterns: string[]): (text: string) => boolean {
   };
 }
 
+/**
+ * The "pages that show someone wants to buy" setting is a small pattern like `pricing|checkout|sign-?up`.
+ * Only the parts that can never be slow are allowed: words, `|`, `( )`, `^ $`, `.`, and up to four `?`.
+ * Returns what's wrong in plain words, or null when it's fine.
+ */
 export function keyPagesProblem(pattern: string): string | null {
   if (pattern.length > 300) return 'Keep it under 300 characters.';
   if (!/^[\p{L}\p{N}_\-/.|()^$? ]*$/u.test(pattern))

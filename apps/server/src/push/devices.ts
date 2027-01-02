@@ -3,9 +3,17 @@ import { db } from '../db/app';
 import { randomId } from '../lib/crypto';
 import { isPushService, sendPush, unb64u, type PushSender } from './webpush';
 
+/**
+ * The phones and computers a person switched notifications on for. A device belongs to one sign-in: when that
+ * sign-in ends, however it ends (signing out there, "sign out everywhere", the account paused or erased),
+ * nothing more is sent to it. So a lost or lent device stops hearing about a business the moment its sign-in
+ * is ended.
+ */
+
 export interface Device {
   id: string;
   user_id: string;
+  /** the sign-in it was switched on from */
   session: string;
   endpoint: string;
   p256dh: string;
@@ -17,8 +25,10 @@ export interface Device {
 }
 
 const MOST_PER_PERSON = 10;
+/** A device that could not be reached this many times in a row is forgotten. */
 const GIVE_UP_AFTER = 8;
 
+/** Plain words for the device, worked out from what the browser calls itself. Never shown to anyone else. */
 export function deviceLabel(ua: string): string {
   const os = /iPhone/.test(ua)
     ? 'iPhone'
@@ -49,6 +59,7 @@ export function deviceLabel(ua: string): string {
   return [browser, os].filter(Boolean).join(' on ') || 'A browser';
 }
 
+/** What a browser sends when notifications are switched on. Checked before anything is kept. */
 export function readSubscription(input: unknown): { endpoint: string; p256dh: string; auth: string } | null {
   const o = (input ?? {}) as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   if (!isPushService(o.endpoint) || typeof o.keys?.p256dh !== 'string' || typeof o.keys.auth !== 'string') return null;
@@ -58,6 +69,7 @@ export function readSubscription(input: unknown): { endpoint: string; p256dh: st
   return { endpoint: o.endpoint, p256dh: o.keys.p256dh, auth: o.keys.auth };
 }
 
+/** Switch notifications on for this browser, or keep them on. The same browser sent twice stays one device. */
 export async function saveDevice(
   userId: string,
   session: string,
@@ -77,6 +89,8 @@ export async function saveDevice(
     label.slice(0, 60),
     now,
   );
+  // Tidy up in the same trip: devices whose sign-in has ended can never be reached again, and nobody has
+  // dozens of phones, so the oldest make room.
   await db.run(
     `DELETE FROM push_devices WHERE user_id = ? AND (
        session NOT IN (SELECT id_hash FROM auth_sessions WHERE user_id = ? AND expires_at > ?)
@@ -90,6 +104,7 @@ export async function saveDevice(
   );
 }
 
+/** A person's devices that can still be reached: their sign-in is alive. Never the addresses or keys. */
 export async function listDevices(
   userId: string,
   now = Date.now(),
@@ -105,6 +120,7 @@ export async function removeDevice(userId: string, endpoint: string): Promise<bo
   return (await db.run('DELETE FROM push_devices WHERE user_id = ? AND endpoint = ?', userId, endpoint)).changes > 0;
 }
 
+/** Signing out of a browser switches its notifications off. */
 export async function removeSessionDevices(session: string): Promise<void> {
   await db.run('DELETE FROM push_devices WHERE session = ?', session);
 }
@@ -122,6 +138,7 @@ export interface Note {
   title: string;
   body: string;
   url: string;
+  /** a newer notification with the same tag takes the place of the older one on the device */
   tag?: string;
   urgent?: boolean;
 }
@@ -131,6 +148,10 @@ const oneLine = (s: string, max: number) => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
+/**
+ * The message as browsers read it. This is the standard "declarative" shape: Safari shows it by itself, and
+ * our own small worker shows the same thing in Chrome, Edge and Firefox. A few lines, never the whole report.
+ */
 export function notePayload(n: Note): string {
   const lines = n.body
     .split('\n')
@@ -151,6 +172,7 @@ export function notePayload(n: Note): string {
   });
 }
 
+/** Sends to each device, and keeps the list honest: reached, not reached this time, or gone for good. */
 export async function sendToDevices(
   devices: Device[],
   n: Note,
@@ -174,6 +196,11 @@ export async function sendToDevices(
   return results.filter((r) => r === 'ok').length;
 }
 
+/**
+ * Tells people of one workspace, by their email addresses, on every device where they switched notifications
+ * on and are still signed in. Someone who has left the workspace is not told. Returns how many devices were
+ * reached.
+ */
 export async function notifyPeople(
   teamId: string | null | undefined,
   emails: string[],

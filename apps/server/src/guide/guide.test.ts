@@ -9,6 +9,7 @@ import { buildServer } from '../mcp/server';
 import { saveIntegration } from '../revenue/integrations';
 import { shotsOf } from './pictures';
 
+/** "How do I connect a payment?", as an AI app, the command line and a stranger's browser ask it. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const get = (path: string, key?: string) =>
   app.fetch(new Request(`http://localhost:3300${path}`, { headers: key ? { authorization: `Bearer ${key}` } : {} }));
@@ -73,7 +74,9 @@ describe('asked in an AI app', () => {
       `${config.appUrl}/?site=guide-shop.example&view=settings&tab=payments&guide=connect-payment`,
     );
     expect(said.pictures).toBe(`${config.appUrl}/how/connect-payment`);
+    // The words on the buttons stand in quotes; no stars of ours reach an answer.
     expect(JSON.stringify(said)).not.toContain('**');
+    // The card gets the words with their stars, and where each button stands.
     expect(JSON.stringify(_meta)).toContain('"boxes"');
   });
   test('a picture of one step, as an image, when asked for; a step with none says which have one', async () => {

@@ -1,3 +1,7 @@
+/**
+ * Builds the `ranktape` CLI and packs it as an npm tarball the server hands out at /cli/ranktape.tgz, so `npx
+ * --yes https://<server>/cli/ranktape.tgz setup` works without anything being published on npm.
+ */
 import { spawnSync } from 'node:child_process';
 import { readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';

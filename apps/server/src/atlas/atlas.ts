@@ -7,20 +7,26 @@ const DAY = 86_400_000;
 const hostOf = (url: string): string | null =>
   URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/^www\./, '') : null;
 
+/** Whether a link is on this site: the domain itself or any of its subdomains. */
 export function onSite(url: string, domain: string): boolean {
   const host = hostOf(url);
   const d = domain.toLowerCase().replace(/^www\./, '');
   return !!host && (host === d || host.endsWith(`.${d}`));
 }
 
+/** found and picked for one answer and one site; null where the engine doesn't say what it searched. */
 export function placeOf(
   answer: Pick<AiTaskAnswer, 'sources' | 'retrieved'>,
   domain: string,
 ): { found: boolean | null; picked: boolean | null } {
   if (!answer.retrieved) return { found: null, picked: null };
   const picked = answer.sources.some((s) => onSite(s.url, domain));
+  // A cited page counts as found even when it isn't in the search list: DataForSEO's own example cites pages
+  // that aren't among its search_results.
   return { found: picked || answer.retrieved.some((r) => onSite(r.url, domain)), picked };
 }
+
+// grouping searches by what they ask
 
 const STOP = new Set([
   'a',
@@ -58,6 +64,11 @@ const STOP = new Set([
   'be',
   'can',
 ]);
+/**
+ * A light stem, enough to put the usual forms of one word together: "invoices", "invoicing" and "invoice" are
+ * one, "pricing" and "price", "indian" and "india". Rough on purpose; a missed pair only splits a group in
+ * two.
+ */
 function stem(w: string): string {
   let s = w;
   if (s.length > 4 && s.endsWith('ies')) s = `${s.slice(0, -3)}y`;
@@ -69,6 +80,7 @@ function stem(w: string): string {
   return s;
 }
 
+/** A search as the set of words that carry its meaning: lower case, no filler words, plurals as their one. */
 export function wordsOf(search: string): string[] {
   const words =
     search
@@ -85,17 +97,28 @@ const overlap = (a: string[], b: string[]) => {
   return shared / (a.length + b.length - shared);
 };
 
+/** Two searches ask the same thing when at least this share of their meaning words is shared (Jaccard). */
 const SAME_INTENT = 0.5;
 const MOST_SEARCHES = 2000;
 
 interface SearchGroup {
+  /** the wording seen most often (ties: the shortest, then A to Z) */
   label: string;
+  /** the different wordings, most seen first, at most 5 */
   searches: string[];
+  /** how many times ChatGPT ran a search of this group */
   times: number;
+  /** on how many different days */
   days: number;
   returning: boolean;
 }
 
+/**
+ * Searches grouped by what they ask, with no AI: the research found only 13% of ChatGPT's searches recur word
+ * for word, so "best crm for startups" and "top CRMs for a startup" must land together. Single-link groups
+ * over the Jaccard overlap of meaning words; the result doesn't depend on the order the searches came in.
+ * Takes plain searches with no site attached: pooling across sites later can feed it many sites' searches.
+ */
 export function groupSearches(items: Array<{ search: string; day: string }>): SearchGroup[] {
   const list = items
     .slice(0, MOST_SEARCHES)
@@ -126,6 +149,12 @@ export function groupSearches(items: Array<{ search: string; day: string }>): Se
     .sort((a, b) => b.days - a.days || b.times - a.times || a.label.localeCompare(b.label));
 }
 
+/**
+ * How much of what ChatGPT searches for these questions has been seen: the chance that its next search falls
+ * in a group already seen (sample coverage, Chao and Jost 2012: 1 - f1/n x (n-1)f1 / ((n-1)f1 + 2 f2), where
+ * f1 and f2 are the groups seen once and twice). null under 40 searches: its natural miss is about ±0.09 at
+ * 30.
+ */
 export function coverageOf(groups: Array<{ times: number }>): number | null {
   const n = groups.reduce((a, g) => a + g.times, 0);
   if (n < 40) return null;
@@ -135,6 +164,9 @@ export function coverageOf(groups: Array<{ times: number }>): number | null {
   return Math.max(0, 1 - (f1 / n) * (((n - 1) * f1) / ((n - 1) * f1 + 2 * f2)));
 }
 
+// shares with honest bands
+
+/** Two-sided 95% t values by degrees of freedom; past 30, the normal 1.96. */
 const T95: Array<[number, number]> = [
   [1, 12.71],
   [2, 4.3],
@@ -153,21 +185,27 @@ const T95: Array<[number, number]> = [
 ];
 const t95 = (df: number) => (df > 30 ? 1.96 : ([...T95].reverse().find(([d]) => d <= df)?.[1] ?? 12.71));
 
+/** Wider than this either side, the screen says how long until the band narrows. */
 export const WIDE = 0.15;
 
 export interface Share {
+  /** answers counted, and how many of them said yes */
   answers: number;
   yes: number;
+  /** how many different questions and days they came from; days are the band's units */
   questions: number;
   days: number;
   rate: number | null;
+  /** the 95% band, from 0 to 1; null before a second day of answers (no honest band exists) */
   low: number | null;
   high: number | null;
+  /** a suggestion only, never a purchase: about how many more answers would bring the band within ±15 points */
   more_answers: number | null;
 }
 
 type Answer = { question: string; day: string; yes: boolean };
 
+/** The share, and the parts its band is made of: each day's total distance from its questions' own rates. */
 function partsOf(rows: Answer[]) {
   const byQuestion = new Map<string, { n: number; s: number }>();
   for (const r of rows) {
@@ -186,6 +224,10 @@ function partsOf(rows: Answer[]) {
   return { n, yes, k: byQuestion.size, byQuestion, byDay };
 }
 
+/**
+ * A share of answers, with a 95% band for what the same questions will give in later weeks. Never narrower
+ * than if every answer were independent (Wilson), so a run of identical answers can't promise certainty.
+ */
 export function shareOf(rows: Answer[]): Share {
   const { n, yes, k, byDay } = partsOf(rows);
   const days = byDay.size;
@@ -194,6 +236,8 @@ export function shareOf(rows: Answer[]): Share {
   if (days < 2) return { answers: n, yes, questions: k, days, rate: p, low: null, high: null, more_answers: null };
   let sum = 0;
   for (const u of byDay.values()) sum += u * u;
+  // Each question's own rate is estimated from the same answers, which shrinks the spread a little: (n −
+  // 1)/(n − k).
   const se = Math.sqrt((days / (days - 1)) * (n > k ? (n - 1) / (n - k) : 1) * sum) / n;
   const half = t95(days - 1) * se;
   const [wl, wh] = wilson(p, n);
@@ -212,6 +256,7 @@ export function shareOf(rows: Answer[]): Share {
 }
 
 const Z = 1.96;
+/** The Wilson 95% interval for a share p of n. */
 function wilson(p: number, n: number): [number, number] {
   const z2 = Z * Z;
   const centre = (p + z2 / (2 * n)) / (1 + z2 / n);
@@ -219,6 +264,11 @@ function wilson(p: number, n: number): [number, number] {
   return [Math.max(0, centre - half), Math.min(1, centre + half)];
 }
 
+/**
+ * About how many more answers would bring both parts of the band within ±15 points, if they keep coming at
+ * today's pace (more days, each like these): the day part shrinks with the square root of the answers, its t
+ * value falls as the days grow, and the Wilson floor narrows on its own.
+ */
 function moreFor(n: number, days: number, se: number, p: number): number | null {
   for (let m = n + 1; m <= 20 * n + 2000; m++) {
     const [wl, wh] = wilson(p, m);
@@ -228,11 +278,24 @@ function moreFor(n: number, days: number, se: number, p: number): number | null 
 }
 
 export interface Change {
+  /**
+   * the share over the same questions in the last 7 days and in the days before; null when a side has no
+   * answers
+   */
   before: number | null;
   now: number | null;
+  /**
+   * 'up' or 'down' only when the move is bigger than day-to-day noise (95%); otherwise null, and the screen
+   * says nothing
+   */
   clear: 'up' | 'down' | null;
 }
 
+/**
+ * Did the share move in the last 7 days? Compared question by question (only questions asked on both sides,
+ * each weighted by its answers on both), with days as units on each side, so a week where nothing changed
+ * says "up" or "down" at most about 5% of the time, and adding a new question can't fake a move.
+ */
 export function changeOf(rows: Answer[], since: string): Change {
   const before = partsOf(rows.filter((r) => r.day < since));
   const now = partsOf(rows.filter((r) => r.day >= since));
@@ -268,6 +331,7 @@ export function changeOf(rows: Answer[], since: string): Change {
   };
   const a = side(now, 1),
     b = side(before, -1);
+  // Never less spread than if every answer were independent (two shares of the pooled rate).
   const na = shared.reduce((x, q) => x + now.byQuestion.get(q)!.n, 0),
     nb = shared.reduce((x, q) => x + before.byQuestion.get(q)!.n, 0);
   const pooled = shared.reduce((x, q) => x + now.byQuestion.get(q)!.s + before.byQuestion.get(q)!.s, 0) / (na + nb);
@@ -276,16 +340,23 @@ export function changeOf(rows: Answer[], since: string): Change {
   return { ...none, clear };
 }
 
+// one site's atlas
+
 export interface Atlas {
   days: number;
+  /** answers read for this site in those days, and how many came from an AI that says what it searched */
   answers: number;
   measured: number;
   found: Share;
   picked: Share;
   knew: Share;
+  /** the same three over the last 7 days against the days before, on the questions asked in both */
   lately: { found: Change; picked: Change; knew: Change };
+  /** what ChatGPT searched in the answers where none of the site's pages came back, grouped, most days first */
   missed: SearchGroup[];
+  /** the chance ChatGPT's next search for these questions is one already seen here (coverageOf); null: too few */
   coverage: number | null;
+  /** which questions those came from, for the owner to read */
   questions: Array<{ question: string; found: number; asked: number }>;
 }
 

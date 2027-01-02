@@ -7,8 +7,15 @@ type RuleState = 'found' | 'changed' | 'unreachable' | 'not yet';
 
 type Fetch = (url: string) => Promise<OpenedPage>;
 const DAY = 86_400_000;
+/** Between two pages of the same site: we read politely. */
 export const PAUSE_MS = 1_500;
+/** The longest one page may take to answer. */
 export const FETCH_MS = 20_000;
+/**
+ * The job's own time limit: every page may take its full wait, plus the pause before it, with a minute to
+ * spare. A fixed 15 minutes stopped being enough at 68 pages (68 × 21.5 s is 24 minutes), so a night of slow
+ * pages would have cut the reading short and started it over. It grows with the rulebook.
+ */
 export const RULE_CHECK_LIMIT_MS = Math.max(
   15 * 60_000,
   new Set(CLAIMS.map(readAt)).size * (FETCH_MS + PAUSE_MS) + 60_000,
@@ -17,11 +24,13 @@ export const RULE_CHECK_LIMIT_MS = Math.max(
 let fetcher: Fetch = (url) => safeFetch(url, { timeoutMs: FETCH_MS, maxBytes: 3_000_000 });
 let pause = (ms: number) => Bun.sleep(ms);
 
+/** Tests only: answer pages from a table, without waiting between them. */
 export function useRuleFetch(f: Fetch | null): void {
   fetcher = f ?? ((url) => safeFetch(url, { timeoutMs: FETCH_MS, maxBytes: 3_000_000 }));
   pause = f ? async () => {} : (ms) => Bun.sleep(ms);
 }
 
+/** Opens every source once and looks for every quote on it. Returns how many claims landed in each state. */
 export async function checkRulebook(
   now = Date.now(),
   claims: Claim[] = CLAIMS,
@@ -41,10 +50,13 @@ export async function checkRulebook(
       failed = (e as Error).message.slice(0, 200);
     }
     for (const c of list) {
+      // What counts as a page that was really read is decided in one place, for us and for everybody's own
+      // copy (reread.ts).
       const { state, note } = page ? judge(page, c) : { state: 'unreachable' as const, note: failed };
       tally[state]++;
       if (state === 'changed') console.error(`[rulebook] ${c.id}: the quote is no longer on ${url} (${note})`);
       if (state === 'unreachable') console.error(`[rulebook] ${c.id}: ${url} did not open (${note})`);
+      // A page that didn't open keeps what we knew: one bad night is no reason to switch good advice off.
       await db.run(
         `INSERT INTO rule_checks (claim_id, state, note, checked_at, changed_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (claim_id) DO UPDATE SET
@@ -71,6 +83,7 @@ defineJob('rule-check', {
   timeoutMs: RULE_CHECK_LIMIT_MS,
 });
 
+/** Once a week: the job's name is the week, so however many servers ask, it runs once. */
 export async function planRulebook(now = Date.now()): Promise<boolean> {
   const last = await db.get<{ at: number | null }>('SELECT max(checked_at) AS at FROM rule_checks');
   if (last?.at && now - Number(last.at) < 7 * DAY) return false;
@@ -95,15 +108,21 @@ export interface RuleView {
   topic: Claim['topic'];
   source: Claim['source'];
   quote: string;
+  /** read by a person */
   checked: string;
   expires: string;
+  /** read again by our weekly check */
   state: RuleState;
   lastRead: number | null;
+  /** whether it counts as advice today */
   counts: boolean;
+  /** the checks whose reason rests on it */
   checks: string[];
+  /** the Shield only: the place whose own rule it is */
   place?: string;
 }
 
+/** Every claim, what the weekly check last saw, and the checks that rest on it. */
 export async function rulebookView(
   now = Date.now(),
 ): Promise<{ claims: RuleView[]; summary: Record<RuleState, number> & { counting: number } }> {

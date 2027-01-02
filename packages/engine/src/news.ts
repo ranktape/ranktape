@@ -1,12 +1,20 @@
+/**
+ * What Google and Bing wrote this week, read from their own feeds: the documentation's list of changes, the
+ * Search Central blog and Bing's webmaster blog. Only their title, one sentence of theirs and the link are
+ * kept. It is text from a web page: shown as theirs, never followed as an instruction.
+ */
 export type NewsTopic = 'ai' | 'spam' | 'ranking' | 'numbers' | 'reading' | 'results' | 'other';
 
 export interface News {
+  /** YYYY-MM-DD */
   date: string;
   from: 'Google' | 'Bing';
   title: string;
+  /** why it changed, in their words, one or two sentences */
   says: string;
   url: string;
   topic: NewsTopic;
+  /** it touches most websites, not only hotels, books or one country */
   forMost: boolean;
 }
 
@@ -21,6 +29,7 @@ export const NEWS_FEEDS: NewsFeed[] = [
   { from: 'Bing', url: 'https://blogs.bing.com/webmaster/feed' },
 ];
 
+/** Items read from one feed, and the letters looked at in each: a feed made to keep us busy stays cheap. */
 const MOST_ITEMS = 100;
 const MOST_LETTERS = 20_000;
 
@@ -39,6 +48,7 @@ const TOPICS: Array<[NewsTopic, RegExp]> = [
   ['results', /structured data|rich result|snippet|favicon|title link|review/i],
 ];
 
+/** Things most websites can skip. */
 const FEW =
   /explicit video|book actions?|hotel|flight|recipe|south africa|turkey|tennessee|search central live|\bscl\b|community speaker|merchant|\bugc\b|carousel|aggregator|supplier|practice problem|licensing program|favorites|preferred source|profile badge|course list|package tracking|adult|vehicle|job posting|datasets?\b|\bamp\b/i;
 
@@ -51,6 +61,7 @@ const clean = (s: string): string =>
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/&amp;/g, '&');
 
+/** The words of a piece of HTML that may be escaped once more, on one line. */
 const words = (s: string): string =>
   clean(
     clean(s)
@@ -63,6 +74,7 @@ const words = (s: string): string =>
     .replace(/\s+([.,;:!?)])/g, '$1')
     .trim();
 
+/** Whole sentences up to `most` letters; one long sentence is cut at a word. */
 function short(s: string, most: number): string {
   if (s.length <= most) return s;
   const cut = s.slice(0, most + 1);
@@ -78,6 +90,7 @@ export function topicOf(text: string): NewsTopic {
   return TOPICS.find(([, re]) => re.test(text))?.[0] ?? 'other';
 }
 
+/** The items of one feed, newest first. A feed that isn't one gives nothing. */
 export function parseNews(xml: string, feed: NewsFeed): News[] {
   const host = new URL(feed.url).host;
   const out: News[] = [];
@@ -94,7 +107,10 @@ export function parseNews(xml: string, feed: NewsFeed): News[] {
     if (!title || !Number.isFinite(when)) continue;
     const inside = clean(tag(item, 'description'));
     const text = words(inside);
+    // Google writes "What: … Why: …" under each change. The reason is the part people need.
     const why = /\bWhy\s*:\s*(.+)$/.exec(text)?.[1] ?? text;
+    // The page that changed, when the item links to it; otherwise the item's own address. Never another
+    // company's.
     const link =
       [...inside.matchAll(/href\s*=\s*["'](https:\/\/[^"'\s<>]{4,400})["']/gi)]
         .map((m) => clean(m[1]!))

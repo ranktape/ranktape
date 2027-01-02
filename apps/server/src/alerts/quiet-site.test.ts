@@ -6,6 +6,11 @@ import { ch } from '../db/clickhouse';
 import { db } from '../db/sql';
 import { createAlert, quietWords, runAlerts } from './alerts';
 
+/**
+ * A site that went quiet: its owner reads when somebody last came on their own clock, never as the database
+ * writes it.
+ */
+
 const LAST = Date.UTC(2026, 11, 25, 12, 10, 19, 301);
 const stamp = Date.now().toString(36);
 let user: User;

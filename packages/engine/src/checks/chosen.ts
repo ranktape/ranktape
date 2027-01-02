@@ -1,9 +1,11 @@
 import type { Check } from '../types';
 import { make, plural, some, type Ctx } from './ctx';
 
+/** Words of a site that takes money. */
 const SELLING =
   /\b(add to (?:cart|bag|basket)|buy now|book a demo|request a quote|contact sales|talk to sales|get a quote|start (?:your )?free trial|per seat|enterprise plan)\b/i;
 
+/** Why would someone pick you over the others? */
 export function chosenChecks(c: Ctx): Check[] {
   const { crawl, rivals, human, places, brand, category } = c;
   const out: Check[] = [];
@@ -19,6 +21,7 @@ export function chosenChecks(c: Ctx): Check[] {
   if (!home) return out;
   const reached = rivals.rivals.filter((r) => r.reached);
 
+  // Do you know who you're up against?
   if (!reached.length) {
     add(
       'rivals',
@@ -43,6 +46,7 @@ export function chosenChecks(c: Ctx): Check[] {
     );
   }
 
+  // Do you sound different?
   if (reached.length) {
     if (rivals.onlyYou.length >= 3) {
       add('different', 4, 'pass', `You say ${rivals.onlyYou.length} things none of them say`, some(rivals.onlyYou, 5), {
@@ -85,6 +89,7 @@ export function chosenChecks(c: Ctx): Check[] {
     }
   }
 
+  // Comparison pages
   const paths = crawl.pages.flatMap((p) => [p.url, ...p.links.filter((l) => l.internal).map((l) => l.href)]).join(' ');
   const hasCompare = /\/(vs|alternatives?|compare)(\/|-|\b)|-vs-/i.test(paths);
   const rivalCompare = reached.filter((r) => r.comparePages.length);
@@ -120,8 +125,10 @@ export function chosenChecks(c: Ctx): Check[] {
     );
   }
 
+  // Price
   if (human.price === 'hidden') {
     const shown = reached.filter((r) => r.hasPricing);
+    // A free app or a museum has no price to show: a tip, unless the site sells.
     add(
       'price-public',
       3,
@@ -156,6 +163,7 @@ export function chosenChecks(c: Ctx): Check[] {
     );
   }
 
+  // Audience
   if (!human.whoItsFor.clear) {
     add(
       'audience',
@@ -184,6 +192,7 @@ export function chosenChecks(c: Ctx): Check[] {
     );
   }
 
+  // Features as keywords
   const unique = c.context.unique ?? [];
   if (unique.length) {
     const titles = crawl.pages
@@ -215,6 +224,7 @@ export function chosenChecks(c: Ctx): Check[] {
     }
   }
 
+  // Positioning draft (not scored)
   if (rivals.positioning && category) {
     add('positioning', 0, 'info', 'A first draft of your position', rivals.positioning);
   }

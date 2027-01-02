@@ -7,6 +7,8 @@ import { publish } from '../live/live';
 const KEEP_TESTS = 60;
 const STALE_RUN_MS = 2 * 3_600_000;
 
+// first-time setup
+
 export type GrowGoal = 'google' | 'ai';
 
 export async function getGoals(siteId: string): Promise<GrowGoal[]> {
@@ -22,6 +24,8 @@ export async function setGoals(siteId: string, goals: GrowGoal[], now = Date.now
     now,
   );
 }
+
+// tests
 
 export interface TestSummary {
   id: string;
@@ -46,6 +50,7 @@ interface TestRow {
   created_at: number;
 }
 
+/** What the list of tests shows of a report. Saved beside it, so the list never has to read the report itself. */
 type Brief = Pick<TestSummary, 'sections' | 'fixes' | 'pages'>;
 const briefOf = (report: Report): Brief => ({
   sections: report.sections.map((s) => ({ id: s.id, score: s.score })),
@@ -53,6 +58,11 @@ const briefOf = (report: Report): Brief => ({
   pages: report.pages.length,
 });
 
+/**
+ * The list of tests, newest first. A report can be megabytes and a site keeps sixty, so only the few numbers
+ * the list shows are read. A test saved before those were kept apart has them worked out from its report
+ * here, once, and written down for next time.
+ */
 export async function listTests(siteId: string, limit = KEEP_TESTS): Promise<TestSummary[]> {
   const rows = await db.all<
     Pick<TestRow, 'id' | 'score' | 'local' | 'source' | 'created_at'> & {
@@ -77,12 +87,23 @@ export async function listTests(siteId: string, limit = KEEP_TESTS): Promise<Tes
   });
 }
 
+/**
+ * A saved report never changes, and every Grow screen reads the newest one. It can be megabytes and the app
+ * database is an ocean away, so a report read once is held here by its test's id. The database is still asked
+ * every time which test is the newest (a few bytes): what is held is only ever the report's own text, which
+ * cannot go out of date. Held reports are shared between requests, so nothing may write to one.
+ */
 const HOLD_ALL = 24 * 1024 * 1024;
 const HOLD_ONE = 3 * 1024 * 1024;
 const HOLD_MS = 30 * 60_000;
 const heldReports = new Map<string, { siteId: string; report: Report; size: number; used: number }>();
 let heldSize = 0;
+/**
+ * each site's newest test, as last seen: lets one question both check that and skip the report we already
+ * hold
+ */
 const newestSeen = new Map<string, string>();
+/** the same question asked by several requests at once travels once */
 const asking = new Map<string, Promise<{ id: string; report: Report; at: number } | null>>();
 
 function dropHeld(id: string): void {
@@ -95,12 +116,17 @@ function dropHeld(id: string): void {
 function held(siteId: string, id: string, now: number): Report | null {
   const e = heldReports.get(id);
   if (!e || e.siteId !== siteId) return null;
+  // Most recently used goes last, so the oldest is the first to make room.
   heldReports.delete(id);
   e.used = now;
   heldReports.set(id, e);
   return e.report;
 }
 
+/**
+ * A held report is frozen all the way down: anything that tries to write to one fails at once, in that one
+ * request.
+ */
 function frozen<T>(v: T): T {
   if (v && typeof v === 'object' && !Object.isFrozen(v)) {
     Object.freeze(v);
@@ -122,6 +148,7 @@ function hold(siteId: string, id: string, text: string, now: number): Report {
   return report;
 }
 
+/** A deleted website's reports leave memory with it. With no site named, everything held is let go. */
 export function forgetReports(siteId?: string): void {
   for (const [id, e] of heldReports) if (!siteId || e.siteId === siteId) dropHeld(id);
   if (siteId) {
@@ -133,9 +160,11 @@ export function forgetReports(siteId?: string): void {
   }
 }
 
+/** How much is held, for the tests. */
 export const reportsHeld = () => ({ count: heldReports.size, size: heldSize });
 
 export async function getTest(siteId: string, id: string, now = Date.now()): Promise<Report | null> {
+  // The database still says whether this website has that test; only the report's text is spared the trip.
   const have = held(siteId, id, now);
   const row = await db.get<{ report: string | null }>(
     'SELECT CASE WHEN ? = 1 THEN NULL ELSE report END AS report FROM grow_tests WHERE site_id = ? AND id = ?',
@@ -148,6 +177,7 @@ export async function getTest(siteId: string, id: string, now = Date.now()): Pro
   return hold(siteId, id, row.report, now);
 }
 
+/** The newest test of the live site (a test of a local build says nothing about what people see today). */
 async function lastLiveTest(siteId: string, exceptId?: string): Promise<{ id: string; report: Report } | null> {
   const row = await db.get<TestRow>(
     'SELECT * FROM grow_tests WHERE site_id = ? AND local = 0 AND id != ? ORDER BY created_at DESC, seq DESC LIMIT 1',
@@ -157,6 +187,10 @@ async function lastLiveTest(siteId: string, exceptId?: string): Promise<{ id: st
   return row ? { id: row.id, report: JSON.parse(row.report) as Report } : null;
 }
 
+/**
+ * The website's newest test. Which one that is comes from the database every time; its report comes along
+ * only when we don't already hold it. Requests arriving together share one question.
+ */
 export function latestTest(
   siteId: string,
   now = Date.now(),
@@ -193,14 +227,25 @@ export async function compareTests(siteId: string, fromId: string, toId: string)
   return a && b ? compareReports(a, b) : null;
 }
 
+/** How every "we never got in" ends, so the screen can tell it from a test that broke. */
 export const STAYS = 'Your last reading stays.';
+/** Why a reading that never got in was not kept. */
 const shutWords = (site: Site, report: Report): string => {
   if (report.local) return `We couldn't open your local build. ${STAYS}`;
   const door = report.checks.find((c) => c.id === 'reachable' && c.status === 'unknown');
+  // "Not now" (503) is a server that restarts as often as one that turns us away, and a line that was cut (0)
+  // says nothing at all. Only a real "no" is called a firewall.
   const no = door && !/^Status (503|0)\b/.test(door.evidence?.[0]?.saw ?? '');
   return `${no ? `A firewall stopped us at ${site.domain}` : `We couldn't open ${site.domain}`}. ${STAYS}`;
 };
 
+/**
+ * Save a test. The same report sent twice stays one test. Very old ones are thinned out, but the first is
+ * kept forever: it's the "before".
+ *
+ * A site that is down for a minute has not lost its score or its list of fixes. So a reading that never got
+ * in is refused when we hold one that did, and kept only until one does.
+ */
 export async function saveTest(
   site: Site,
   report: Report,
@@ -235,6 +280,10 @@ export async function saveTest(
     JSON.stringify(briefOf(report)),
     now,
   );
+  // The very next request sees this test: nobody joins a question that was asked before it was saved. We hold
+  // our own copy of what was just written, so reading it back doesn't cross the ocean either. Naming it the
+  // newest is only a guess the database corrects: if another test is newer, that one's report comes back
+  // instead.
   asking.delete(site.id);
   if (text.length <= HOLD_ONE) hold(site.id, id, text, Date.now());
   newestSeen.set(site.id, id);
@@ -265,6 +314,8 @@ export async function saveTest(
   publish(site.id, 'grow', { type: 'test', id, score: report.score });
   return { id, scoreDelta: previous && !report.local ? report.score - previous.report.score : null, repeat: false };
 }
+
+// the agent's work
 
 export interface AgentRun {
   id: string;
@@ -305,6 +356,7 @@ export async function activeRun(siteId: string, now = Date.now()): Promise<Agent
     siteId,
   );
   if (!run) return null;
+  // An agent can be closed without saying goodbye.
   if (now - run.last_at > STALE_RUN_MS) {
     await db.run("UPDATE agent_runs SET status = 'stopped', ended_at = last_at WHERE id = ?", run.id);
     return null;
@@ -421,6 +473,8 @@ export async function endRun(
   return getRun(siteId, runId);
 }
 
+// messages and points to note
+
 export async function runNotes(siteId: string, runId: string | null, limit = 100): Promise<AgentNote[]> {
   const rows = runId
     ? await db.all<AgentNote>(
@@ -480,6 +534,7 @@ async function addRuleNote(siteId: string, runId: string, rule: string, text: st
   if (!had) await addNote(siteId, runId, 'rules', text, rule, now);
 }
 
+/** Messages from the owner the agent hasn't read yet. Reading them marks them as read. */
 export async function readInbox(siteId: string, runId: string | null, now = Date.now()): Promise<AgentNote[]> {
   const rows = await db.all<AgentNote>(
     "SELECT * FROM agent_notes WHERE site_id = ? AND author = 'owner' AND read_at IS NULL AND (run_id = ? OR run_id IS NULL) ORDER BY at",
@@ -496,8 +551,13 @@ export async function readInbox(siteId: string, runId: string | null, now = Date
   return rows;
 }
 
+/**
+ * Points to note. Plain rules, no AI: each one turns something that just happened into a thing the owner
+ * should know or decide. Each rule fires once per run.
+ */
 async function pointsAfterEvent(siteId: string, runId: string, e: AgentEvent, now: number): Promise<void> {
   if (e.kind === 'ask') await addNote(siteId, runId, 'rules', `It asks: ${e.text}`, `ask-${e.id}`, now);
+  // A design check that passed is good news, not a point to note.
   if (e.kind === 'guard' && !/\b(pass|passed|no new|ok)\b/i.test(e.text))
     await addRuleNote(siteId, runId, 'guard', `The design check flagged: ${e.text}`, now);
   if (e.kind === 'error') await addRuleNote(siteId, runId, 'error', `It hit a problem: ${e.text}`, now);

@@ -4,6 +4,10 @@ import { strengthAt } from '@ranktape/shared/src/tape';
 import { Tape, type OnTape } from '../pages/grow/Tape';
 import { reach } from '../pages/grow/tapeMarks';
 
+/**
+ * The first line of the first look: the web as a tape measure, pulled out to where this domain stands, or to
+ * where its first link would bring it. The rivals the test finds step onto it as they are found.
+ */
 export default function PlaceTape({ p, domain, still }: { p: PlaceSeen; domain: string; still: boolean }) {
   const [looked, setLooked] = useState<string | null>(null);
   const at = (place: number) => strengthAt(place, p.of);

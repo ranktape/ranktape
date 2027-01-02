@@ -116,6 +116,7 @@ test('a site with its own door for programs is read there, and only while the ru
       },
       { claims: [law], pauseMs: 0 },
     );
+  // The way eCFR's search door really answers: JSON, with its tags written as codes.
   const answer = (ends: string) =>
     `{"results":[{"starts_on":"2024-10-21","ends_on":${ends},"type":"Section","full_text_excerpt":"part for a business to \\u003cstrong\\u003ewrite a consumer review\\u003c/strong\\u003e, consumer"}]}`;
   expect((await read(answer('null')))[0]).toEqual({ id: 'law', state: 'found', note: '' });

@@ -1,5 +1,6 @@
 import { deflateRawSync } from 'node:zlib';
 
+/** For tests only: a ZIP as every tool writes one, packed files first, then the list of them at its end. */
 export function zip(files: Record<string, string | Uint8Array>, how: 8 | 0 = 8): Uint8Array<ArrayBuffer> {
   const parts: Buffer[] = [];
   const list: Buffer[] = [];
@@ -32,6 +33,7 @@ export function zip(files: Record<string, string | Uint8Array>, how: 8 | 0 = 8):
   return new Uint8Array(Buffer.concat([...parts, dir, end]));
 }
 
+/** Text as Excel wants it, which is how Matomo writes. */
 export const sixteenBit = (text: string): Uint8Array<ArrayBuffer> =>
   new Uint8Array(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]));
 
@@ -42,6 +44,10 @@ export interface Planted {
   views: number;
 }
 
+/**
+ * The same days as each tool would export them, with everything around them that is in a real export and must
+ * not be counted.
+ */
 export function exportsOf(
   days: Planted[],
 ): Record<

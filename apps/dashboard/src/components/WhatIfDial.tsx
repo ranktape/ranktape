@@ -32,6 +32,10 @@ const SLOTS = 20;
 const W = 600;
 const H = 120;
 
+/**
+ * The what-if dial (gsc/whatif.ts): drag along Google's first two pages and read what this search would bring
+ * at each spot, from the site's own click rate at that spot and how its own past moves really went.
+ */
 export function WhatIfDial({ query, page }: { query: string; page: string }) {
   const { base } = useApp();
   const q = useData<WhatIf>(`${base}/gsc/whatif?${new URLSearchParams({ query, page })}`, 10 * 60_000, null);
@@ -47,6 +51,7 @@ export function WhatIfDial({ query, page }: { query: string; page: string }) {
 
 function Dial({ d }: { d: Extract<WhatIf, { available: true }> }) {
   const here = Math.min(SLOTS, Math.max(1, Math.round(d.now.position)));
+  // Spots with a number: a move between pages this site has too few of has none.
   const offered = d.spots.filter((s) => s.clicks !== null).map((s) => s.position);
   const start =
     offered.includes(3) && here > 3
@@ -91,6 +96,7 @@ function Dial({ d }: { d: Extract<WhatIf, { available: true }> }) {
         )}
       </p>
       {offered.length > 1 && (
+        // For keys and screen readers; the picture below is the dial for a pointer or a finger.
         <input
           type="range"
           min={offered[0]}

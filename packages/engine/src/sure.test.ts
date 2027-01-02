@@ -12,6 +12,7 @@ type Page =
   | string
   | { status?: number; type?: string; body?: string; to?: string; robots?: string; headStatus?: number };
 const HOME = 'https://site.example';
+/** A pretend website. `to` sends on, as fetch follows it: the answer comes from the other address. */
 const site =
   (pages: Record<string, Page>, bots?: (ua: string) => number | null): Fetcher =>
   async (url, o) => {
@@ -378,6 +379,7 @@ describe('what the twelve sites it had never seen showed', () => {
         'newsletter software',
       ),
     ).toEqual(['pass', 'pass']);
+    // Still said where it is true.
     expect(
       await at(
         'Acme | Welcome',

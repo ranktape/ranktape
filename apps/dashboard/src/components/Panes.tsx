@@ -2,16 +2,32 @@ import { Fragment, useEffect, useRef, useState, type ReactNode, type TouchEvent 
 import { usePhone } from '../media';
 import { Icon } from './icons';
 
+/**
+ * A long screen on a phone is a few short ones beside each other: press a picture or swipe to go to the next.
+ * The one you are on says its name. On a computer nothing changes: every part stands under the one before it.
+ *
+ * All the parts are there, the ones out of sight hidden, so whatever points at something inside one (the
+ * guide's ring, a link to a card) asks for it with `showPane` first. Which one was open is kept while the app
+ * is open.
+ */
 export interface PaneDef {
   key: string;
   label: string;
   icon: string;
   body: ReactNode;
 }
+/**
+ * How much of a phone's screen the pictures over a pane take, with the gap under them: for what keeps room
+ * while it loads.
+ */
 export const PANE_KEYS = 56;
 const open = new Map<string, string>();
 const ASKED = 'rt:pane';
 
+/**
+ * Brings the part of the screen an element stands in to the front, when it isn't there already. True when
+ * something moved.
+ */
 export function showPane(el: Element | null | undefined): boolean {
   const pane = el?.closest<HTMLElement>('[data-pane][hidden]');
   if (!pane) return false;
@@ -19,15 +35,20 @@ export function showPane(el: Element | null | undefined): boolean {
   return true;
 }
 
+/**
+ * Opens one part of a screen by its name: pressing a platform opens its links. Nothing to do on a computer,
+ * where all of them show.
+ */
 export function openPane(id: string, key: string) {
   document
     .querySelector(`#${CSS.escape(`${id}-${key}-pane`)}`)
     ?.dispatchEvent(new CustomEvent(ASKED, { bubbles: true, detail: key }));
 }
 
+/** What moves sideways by itself keeps its swipe: a strip of cards, a wide table, the Earth, a slider. */
 function movesItself(from: EventTarget, root: HTMLElement): boolean {
   for (let el = from as HTMLElement | null; el && el !== root; el = el.parentElement) {
-    if (el.matches('canvas, input, textarea, select, [data-noswipe], .omh-globe')) return true;
+    if (el.matches('canvas, input, textarea, select, [data-noswipe], .rt-globe')) return true;
     if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
   }
   return false;
@@ -58,6 +79,7 @@ export function Panes({
     setSide(i > at ? 'right' : 'left');
     open.set(id, next.key);
     setAsked(next.key);
+    // From far down one part to the top of the next, as if it had always been there.
     const top = box.current ? box.current.getBoundingClientRect().top + window.scrollY - 60 : 0;
     if (window.scrollY > top) window.scrollTo({ top, behavior: 'instant' });
   };

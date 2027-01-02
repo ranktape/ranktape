@@ -91,6 +91,7 @@ describe('reading a feed', () => {
     expect(bad[0]!.url).toBe('https://developers.google.com/search/updates#december-2026');
     expect(bad[0]!.title).toBe('Update now');
     expect(JSON.stringify(bad)).not.toMatch(/evil|javascript:|<|steal|\u202e/);
+    // And with no address of the feed's own, there is nothing to link, so it is left out.
     expect(parseNews(item('A', 'b', undefined, 'https://evil.example/'), DOCS)).toEqual([]);
   });
 
@@ -132,6 +133,7 @@ describe('the week', () => {
     expect(quiet.looks.find((l) => l.id === 'place')!.now).toBe(
       'The December 2026 core update ended on 18 December. A full week has passed, so your places can be judged now.',
     );
+    // Three weeks on it is old news.
     expect(week(at(2027, 1, 12)).looks.find((l) => l.id === 'place')!.now).toBeNull();
     expect(googleLine(week(at(2026, 12, 25), { updates: [] }).google)).toBe(
       "We couldn't read Google's status page this week.",
@@ -147,6 +149,7 @@ describe('the week', () => {
       'Google named longer questions when it announced the January 2027 core update.',
     );
     expect(w.looks.find((l) => l.id === 'made')!.now).toBe("Google's December 2026 spam update ended on 9 December.");
+    // Always the same eight, each once: the ones with a reason first.
     expect(w.looks.map((l) => l.id).sort()).toEqual([
       'after',
       'build',
@@ -217,6 +220,7 @@ describe('the week', () => {
     expect(page).toContain('**Coming: the January 2027 core update.**');
     expect(page).not.toMatch(/undefined|null|NaN|\[object/);
     for (const m of page.matchAll(/\]\((\S+?)[ )]/g)) expect(m[1]).toStartWith('https://');
+    // A name people know, never a letter they have to look up.
     expect(page).toContain('Why: Google Search Central ([1](https://');
     expect(page).toContain('[Nielsen Norman Group](https://www.nngroup.com/');
     expect(page).not.toMatch(/\[[ABCD]\]\(/);
@@ -280,6 +284,7 @@ describe('changing our mind', () => {
     );
     const search = checks(['OAI-SearchBot', 'ChatGPT-User']).find((c) => c.id === 'ai-robots')!;
     expect(search).toMatchObject({ status: 'fail', title: 'Your robots.txt keeps out ChatGPT search' });
+    // The fix lets the search crawler in, and leaves the owner's other choice alone.
     expect(search.fix!.code!.text).toBe('User-agent: OAI-SearchBot\nAllow: /');
   });
 
@@ -312,9 +317,11 @@ describe('changing our mind', () => {
       title: 'The Gemini app can’t answer with your pages',
       fix: { code: { file: 'public/robots.txt', text: 'User-agent: Google-Extended\nAllow: /' } },
     });
+    // It is the owner's choice, and both sides of it are said.
     expect(shut.fix!.how).toContain(
       'They also let Google train on your pages, so it’s your choice. To stay out, change nothing.',
     );
+    // The fix does what it says.
     expect(gemini(`User-agent: Google-Extended\nDisallow: /\n\n${shut.fix!.code!.text}`)!.status).toBe('pass');
     expect(gemini('User-agent: __usage_ai-training\nDisallow: /')).toMatchObject({
       status: 'warn',
@@ -322,7 +329,9 @@ describe('changing our mind', () => {
     });
     expect(gemini(`User-agent: __usage_ai-training\nDisallow: /\n\n${shut.fix!.code!.text}`)!.status).toBe('pass');
     expect(gemini('User-agent: GPTBot\nDisallow: /')!.status).toBe('pass');
+    // Shut for everybody is one fault, said once.
     expect(gemini('User-agent: *\nDisallow: /')).toBeUndefined();
+    // "You block training crawlers, and that costs you no answers" never counts this one.
     const line = (text: string) => of(text).find((c) => c.id === 'ai-robots')!.why;
     expect(line('User-agent: Google-Extended\nDisallow: /')).toBe(
       'ChatGPT, Claude, Perplexity and others can all read you.',

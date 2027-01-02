@@ -18,6 +18,7 @@ import type {
 } from '../types';
 import { sourcesOf } from '../rulebook';
 
+/** Everything the checks may look at. They do no network work: all of it was gathered first. */
 export interface Ctx {
   crawl: Crawl;
   context: SiteContext;
@@ -33,8 +34,11 @@ export interface Ctx {
   twin: TwinFacts | null;
   rendered: RenderedCheck | null;
   psi: PsiResult | null;
+  /** this is a host's free address: the domain it names as the real one, and whether that opens */
   own: OwnSite | null;
+  /** pages that are one page with a word swapped */
   made: MadeReport;
+  /** pages that still say an old year */
   aged: AgedReport;
   local: boolean;
   searched: boolean;

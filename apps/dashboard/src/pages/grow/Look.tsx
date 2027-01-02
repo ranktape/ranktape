@@ -30,8 +30,20 @@ import {
 import { blocks, type Bit } from './lookText';
 import { useCli, useNow } from './shared';
 
+/**
+ * See it live: one search, as a customer sees it. One line says where the owner stands on Google, in Google's
+ * own AI answer and with ChatGPT, and how strong the websites on page one are beside theirs. Under it the two
+ * real pages, each shown the moment it arrives, and under those what to do: the page to make, and easier
+ * searches (LookPlan.tsx).
+ */
+
+/**
+ * Another screen's "See it live": the search it stands for, looked at as soon as this one opens. Never from
+ * an address, which could spend a look by itself.
+ */
 export const lookNext = { query: '' };
 
+/** Rows drawn before the answer is there, so the window has its size from the start. */
 const ROWS = [0, 1, 2, 3, 4, 5, 6];
 
 type Shown = 'google' | 'ai';
@@ -81,6 +93,7 @@ function Window({
   );
 }
 
+/** One place the owner can stand, said in a word or two. On a phone it also opens its window. */
 function Mark({
   icon,
   name,
@@ -115,6 +128,7 @@ function Mark({
   );
 }
 
+/** Seconds something has been on its way: a wait with a clock is shorter than one without. */
 function Seconds({ since }: { since: number }) {
   const now = useNow(1000);
   return (
@@ -124,6 +138,10 @@ function Seconds({ since }: { since: number }) {
   );
 }
 
+/**
+ * Page one, by strength, with a line at the owner's own height: whether it can be won is seen before it is
+ * read.
+ */
 function Ladder({ g }: { g: GoogleSide }) {
   const l = ladder(g);
   if (!l) return null;
@@ -256,6 +274,7 @@ function Result({ r, i }: { r: Seen; i: number }) {
   );
 }
 
+/** Google's own AI answer, folded the way Google folds it. */
 function Overview({ g, names }: { g: GoogleSide; names: string[] }) {
   const [open, setOpen] = useState(false);
   const a = g.answer;
@@ -508,6 +527,10 @@ function AiWindow({ l, names, shown }: { l: Look; names: string[]; shown: boolea
   );
 }
 
+/**
+ * Which country's Google, one press away. A phone and a computer both have a good list of countries of their
+ * own.
+ */
 function FromWhere({
   from,
   canEdit,
@@ -549,6 +572,7 @@ function FromWhere({
   );
 }
 
+/** On a computer the page to make stands beside the easier searches and the pages others wrote. */
 function Plan({ parts }: { parts: Array<PaneDef | null> }) {
   const all = parts.filter((p): p is PaneDef => Boolean(p));
   const page = all.find((p) => p.key === 'page');
@@ -603,6 +627,7 @@ export function LookTab() {
     : [];
   const now = looks.find((l) => l.query.toLowerCase() === open?.toLowerCase()) ?? looks[0] ?? null;
   const asking = Boolean(now && [now.google, now.ai, now.plan].some((x) => x?.state === 'asking'));
+  // Behind a proxy that holds the live line back, the answer is still noticed.
   useEffect(() => {
     if (!asking) return;
     const t = setInterval(q.reload, 5000);
@@ -656,6 +681,7 @@ export function LookTab() {
     return <section className="card h-[132px] p-5 sm:p-8" aria-busy="true" />;
   }
   const press = can && d.on && d.left > 0 ? (query: string) => void look(query) : null;
+  // Seen from another country than the one picked now: "look again" shows the difference.
   const moved = Boolean(now?.from && now.from.country + now.from.language !== d.from.country + d.from.language);
   const chips = [
     ...looks.map((l) => ({ q: l.query, had: true })),

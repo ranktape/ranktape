@@ -12,9 +12,18 @@ import {
 } from '@ranktape/shared';
 import { OPENED_PAGE } from './counted';
 
+/**
+ * People an AI sent whose visit names nobody, from the site's own rows. How it works:
+ * packages/shared/src/hidden.ts.
+ */
+
 const MOST_READS = 20_000;
 const MOST_LANDINGS = 100_000;
 
+/**
+ * The hidden AI visits of a site in some dates, worked out once for the AI screen, the Sources ring and the
+ * findings.
+ */
 export const hiddenAi = (site: Site, p: Period): Promise<Hidden & { since: number }> =>
   cachedReport('hidden', site, p, {}, () => hiddenNow(site, p));
 
@@ -31,6 +40,7 @@ async function hiddenNow(site: Site, p: Period): Promise<Hidden & { since: numbe
   const to = Math.min(p.to.getTime(), Date.now());
   let since = p.from.getTime();
   if (!reads.length) return { ...findHidden({ reads, direct: [], named: [], from: since, to }), since };
+  // Only an app whose reads we see can tell us how often a visit has one.
   const visits = await query<{ session: string; landing: string; engine: string; ms: number }>(
     `SELECT session_id AS session, any(entry_path) AS landing, any(ai_engine) AS engine, toUnixTimestamp64Milli(minIf(ts, ${OPENED_PAGE})) AS ms
      FROM ${EVENTS}
@@ -39,6 +49,7 @@ async function hiddenNow(site: Site, p: Period): Promise<Hidden & { since: numbe
      GROUP BY session_id HAVING countIf(${OPENED_PAGE}) > 0 ORDER BY ms DESC LIMIT ${MOST_LANDINGS}`,
     { ...params, apps },
   );
+  // A very busy site: the newest days that fit, whole on both sides.
   if (readRows.length === MOST_READS) since = Math.max(since, reads.at(-1)!.at);
   if (visits.length === MOST_LANDINGS) since = Math.max(since, num(visits.at(-1)!.ms));
   const inside = <T extends HiddenLanding>(list: T[]) =>

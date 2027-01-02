@@ -141,6 +141,7 @@ describe('a campaign: a goal, a few blocks, one result', () => {
 
   test("its days follow the site's clock: waiting, day N of M, then over", () => {
     const c = { starts: '2026-12-01', ends: '2026-12-31' };
+    // 30 Nov 19:00 UTC is already 1 Dec 00:30 in India, and still 30 Nov in Los Angeles.
     const t = Date.UTC(2026, 10, 30, 19, 0);
     expect(campaignDays(c, 'Asia/Kolkata', t)).toEqual({ state: 'running', day: 1, days: 31 });
     expect(campaignDays(c, 'America/Los_Angeles', t)).toEqual({ state: 'waiting', day: 0, days: 31 });
@@ -170,7 +171,7 @@ async function workspace(tag: string) {
     viewer.id,
     Date.now(),
   );
-  return { site, owner: `omh_s=${await createSession(owner.id)}`, viewer: `omh_s=${await createSession(viewer.id)}` };
+  return { site, owner: `rt_s=${await createSession(owner.id)}`, viewer: `rt_s=${await createSession(viewer.id)}` };
 }
 const ask = (cookie: string, method: string, path: string, body?: unknown) =>
   app.request(path, {

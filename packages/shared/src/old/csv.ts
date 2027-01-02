@@ -1,15 +1,23 @@
+/**
+ * A CSV read as it comes, a piece at a time, so a file of a gigabyte needs no more memory than a small one.
+ * Quoted cells may hold commas, quotes and line ends (RFC 4180). The line end may be any of the three there
+ * are.
+ */
 export class Csv {
   private cell = '';
   private row: string[] = [];
+  /** 0: in a plain cell, 1: inside quotes, 2: just after a closing quote */
   private at: 0 | 1 | 2 = 0;
   private wasCR = false;
   private sep = '';
 
   constructor(
     private onRow: (cells: string[]) => void,
+    /** a cell or a row larger than this is no export of numbers */
     private readonly most = 200_000,
   ) {}
 
+  /** The heading decides what stands between the cells: a tab (Matomo's "TSV"), or a comma. */
   private decide(text: string): void {
     const line = /^[^\r\n]*/.exec(text)![0];
     this.sep = line.includes('\t') ? '\t' : line.includes(';') && !line.includes(',') ? ';' : ',';
@@ -31,6 +39,7 @@ export class Csv {
         continue;
       }
       if (this.at === 2 && c === '"') {
+        // Two quotes in a row are one quote, and the cell goes on.
         this.cell += '"';
         this.at = 1;
         from = i + 1;

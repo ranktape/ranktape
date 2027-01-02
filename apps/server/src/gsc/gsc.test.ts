@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { googleWhy, listProperties } from './gsc';
 
+/** Why listProperties failed, when Google (or the road to it) answers this way. */
 async function whyFrom(answer: () => Promise<Response>): Promise<string> {
   try {
     await listProperties('token', answer as unknown as typeof fetch);
@@ -27,6 +28,7 @@ describe('why Google said no, as a code the page turns into words', () => {
         throw new DOMException('The operation timed out.', 'TimeoutError');
       }),
     ).toBe('slow');
+    // A port or an address in the error is not an answer from Google.
     expect(
       await whyFrom(async () => {
         throw new Error('connect ECONNREFUSED 142.250.180.10:443');

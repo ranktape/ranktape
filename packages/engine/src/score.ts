@@ -42,6 +42,7 @@ export function overallScore(sections: SectionScore[]): number {
 const SPEED = { today: 0, days: 1, weeks: 2 } as const;
 const EFFORT = { minutes: 0, hours: 1, days: 2 } as const;
 
+/** Best first: failures, then biggest effect, then quickest to do. */
 export function rankFixes(checks: Check[]): Report['fixes'] {
   const withFix = checks.filter(
     (c): c is Check & { fix: Fix } => Boolean(c.fix) && (c.status === 'fail' || c.status === 'warn'),
@@ -56,6 +57,7 @@ export function rankFixes(checks: Check[]): Report['fixes'] {
       (SECTIONS[c.section as SectionId].weight > 15 ? 1 : 0)
     );
   };
+  // Two checks can lead to the same fix: show it once, where it ranks highest.
   const seen = new Set<string>();
   return [...withFix]
     .sort((a, b) => value(b) - value(a))
@@ -72,6 +74,7 @@ const MEASURE: Partial<Record<SectionId, string>> = {
   trusted: 'Watch the leave rate and buy rate on the page in RankTape Live.',
 };
 
+/** What to do, in order, and how you'll know it worked. No promises. */
 export function buildPlan(fixes: Report['fixes']): PlanStep[] {
   const today = fixes.filter((f) => f.effort === 'minutes' && f.impact >= 2 && f.speed !== 'weeks').slice(0, 5);
   const used = new Set(today.map((f) => f.id));

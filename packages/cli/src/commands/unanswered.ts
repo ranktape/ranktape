@@ -76,9 +76,11 @@ import {
 import { openPage, taste } from './blind';
 import { readSite } from './blindmap';
 
+/** Questions at once: each has a search, ten pages and one or two answers of your own AI behind it. */
 const AT_ONCE = 8;
 const LOOK_AT = 12;
 const READ = 9;
+/** Passages of every page for a need, the second time it is looked for. */
 const DEEPER = 5;
 export const slug = (s: string): string =>
   s
@@ -92,12 +94,15 @@ export const here = (file: string): string => relative(process.cwd(), file) || f
 export interface Saved {
   site: string;
   at: string;
+  /** did the questions come from a search box, or from your AI's own head? */
   typed: boolean;
   found_by: string;
+  /** the site in its own words, for telling a rival from a reader */
   about?: string;
   openings: Opening[];
 }
 
+/** What people type around the site's subjects, and which of it is worth a page here. */
 async function whatPeopleType(
   a: Args,
   pages: SitePage[],
@@ -138,6 +143,7 @@ async function whatPeopleType(
       return got;
     }),
   );
+  // Taken in turns from every subject, or the first subject would fill the list.
   const deep = Math.max(0, ...lists.map((l) => l.length));
   const found = typedQuestions(
     Array.from({ length: deep }, (_, k) => lists.flatMap((l) => (l[k] ? [l[k]] : []))).flat(),
@@ -160,7 +166,12 @@ export interface PageOne {
   place: number | null;
   from: string;
 }
+/**
+ * Two pages of one site at most: a forum or a help centre may hold half of a page one, and each of its pages
+ * says something else.
+ */
 const FROM_ONE_SITE = 2;
+/** The pages a search gives for a question, opened. Yours is left out and its place kept. */
 export async function pageOne(
   question: string,
   host: string,
@@ -189,6 +200,7 @@ export async function pageOne(
     .filter((u) => {
       const site = nameInAddress(u) || hostOf(u);
       if (site === '' || site === own) return false;
+      // "/en-ca/invoice-details" and "/en-de/invoice-details" are one page in two countries, and one answer.
       const copy = `${site} ${new URL(u).pathname.replace(/\/+$/, '').split('/').pop()}`;
       if (copies.has(copy)) return false;
       copies.add(copy);
@@ -205,6 +217,10 @@ export async function pageOne(
   };
 }
 
+/**
+ * One question: its page one, read once for every need, and a second time for the needs nobody seemed to
+ * meet.
+ */
 export async function lookAt(
   question: string,
   needs: Need[],
@@ -222,6 +238,8 @@ export async function lookAt(
   };
   const seen = await read(needs, 1);
   const others = (k: number) => seen[k]!.filter((x) => !table[x.page]!.yours).length;
+  // "Nobody says it" is a big thing to say: five times as much of every page is put on the table before it is
+  // said.
   const again = needs.map((_, k) => k).filter((k) => others(k) < 2);
   if (again.length) {
     const more = await read(
@@ -233,9 +251,15 @@ export async function lookAt(
   return openingOf(question, needs, seen, table, { ...found, about });
 }
 
+/** Needs only one page meets: nobody there to agree with it. */
 const thin = (o: Opening): number => o.needs.filter((n) => n.by.length === 1).length;
 const holes = (o: Opening): string => o.needs.map((n) => (n.by.length ? dim('●') : green('○'))).join('');
 
+/**
+ * ranktape unanswered <site> [--many 10] [--about "late fees, invoices"] [--questions file.txt] [--country
+ * IN] [--ai claude] [--no-publish] [--json] The questions people type that nobody on page one has answered,
+ * the widest hole first.
+ */
 export async function unansweredCommand(a: Args, fetcher: Fetcher = defaultFetcher, given?: Taster): Promise<void> {
   const source = a._[0];
   if (!source) throw new CliError('Which site? ranktape unanswered yoursite.com');
@@ -260,6 +284,7 @@ export async function unansweredCommand(a: Args, fetcher: Fetcher = defaultFetch
       throw new CliError(
         'Nothing to look up. Say what your customers type about: --about "late fees, unpaid invoices"',
       );
+    // Written down before any page is read. In two halves, while the first searches are already on their way.
     const half = Math.ceil(questions.length / 2);
     const needs = [questions.slice(0, half), questions.slice(half)].map((some) =>
       some.length
@@ -371,6 +396,7 @@ export async function unansweredCommand(a: Args, fetcher: Fetcher = defaultFetch
   }
 }
 
+/** To the dashboard this folder is connected to: the questions, the pages and the words that answer. */
 async function sendOn(link: SiteLink, typed: boolean, openings: Opening[]): Promise<string> {
   try {
     await call(link, 'POST', '/unanswered', { typed, openings });
@@ -398,6 +424,9 @@ function printOpening(o: Opening): void {
 export const cut = (s: string, most: number): string =>
   s.length > most ? `${s.slice(0, most).replace(/\s\S*$/, '')}…` : s;
 
+// the page that fills it
+
+/** The last look, or the one for the site you name. */
 export function lastLook(site?: string): Saved {
   const dir = reportsDir();
   const files = site
@@ -436,6 +465,7 @@ export function chosen(looked: Saved, which: string): Opening {
 
 export const formFor = (question: string): string => join(reportsDir(), `facts-${slug(question)}.md`);
 export const draftFor = (question: string): string => join(reportsDir(), `answer-${slug(question)}.md`);
+/** What the owner said: the form as far as it was filled in, or a file of their own, whole. */
 export function ownersFacts(file: string): string {
   if (!existsSync(file)) return '';
   const text = readFileSync(file, 'utf8');
@@ -474,6 +504,8 @@ export async function answerCommand(a: Args, fetcher: Fetcher = defaultFetcher, 
   let owner = ownersFacts(form);
   if (!owner && ask.length && canAsk() && !has(a, 'json')) owner = await askOwner(ask);
 
+  // Without one thing the others don't say, this would be their page in other words, and there is no reason
+  // to rank it.
   if (!owner && !none.some((n) => n.yours)) {
     ensureState();
     const why = none.length
@@ -547,6 +579,7 @@ export async function answerCommand(a: Args, fetcher: Fetcher = defaultFetcher, 
       throw new CliError(
         `${taster.name} kept adding things that are in none of your facts, ${tries} times. Tell it more: ${here(form)}`,
       );
+    // The best of a few tries was partly lucky. New rounds, that chose nothing, say what it is really worth.
     const { count } = await against(best.page.markdown, 'New rounds for the best one', TRY_ROUNDS + 1);
     const holesLeft = none.map((n): Need => ({ ask: n.ask, like: '' }));
     const notes = notesFor(holesLeft, [{ url: '', markdown: best.page.markdown }], 3);

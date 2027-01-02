@@ -1,5 +1,10 @@
 import { NUMERIC_TO_ALPHA2 } from '../geo-codes';
 
+/**
+ * Country outlines (Natural Earth 1:110m via world-atlas, bundled, so maps work offline and send nothing to a
+ * map server). Each feature carries its ISO alpha-2 code.
+ */
+
 type Ring = Array<[number, number]>;
 interface CountryFeature {
   type: 'Feature';
@@ -11,6 +16,10 @@ export interface Countries {
   features: CountryFeature[];
 }
 
+/**
+ * Rings that cross the date line (Russia, Fiji) jump from +180 to -180. Keep them continuous instead
+ * (longitudes past ±180 are fine for maps and globes), so no line is drawn across the whole world.
+ */
 function unwrap(ring: Ring): Ring {
   let shift = 0;
   let prev: number | null = null;

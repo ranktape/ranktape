@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { inflateRawSync } from 'node:zlib';
 import { crc32, wordpressZip, zipFiles } from './wordpress';
 
+/** Reads a zip back the way any unzip tool does: from the directory at the end, then each file. */
 function unzip(zip: Uint8Array): Map<string, string> {
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   const end = zip.length - 22;
@@ -38,13 +39,13 @@ describe('the WordPress plugin download', () => {
   });
 
   test('is one folder WordPress can install, already pointed at this server', () => {
-    const zip = wordpressZip('https://omh.example');
+    const zip = wordpressZip('https://rt.example');
     expect(zip).not.toBeNull();
     const files = unzip(zip!);
     expect([...files.keys()].every((n) => n.startsWith('ranktape/'))).toBe(true);
     const main = files.get('ranktape/ranktape.php')!;
     expect(main).toContain('Plugin Name:');
-    expect(main).toContain("'server'       => 'https://omh.example'");
+    expect(main).toContain("'server'       => 'https://rt.example'");
     expect(main).not.toContain('app.ranktape.com');
   });
 });

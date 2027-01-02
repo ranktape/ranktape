@@ -9,8 +9,10 @@ export interface Geo {
   country: string;
   region: string;
   city: string;
+  /** rounded to ~11 km; 0 when unknown */
   lat: number;
   lon: number;
+  /** visitor's IANA time zone when the CDN tells us (for "it's 2 am in Tokyo") */
   tz: string;
 }
 
@@ -20,6 +22,8 @@ function socketIp(c: Context): string {
   try {
     return getConnInfo(c).remote.address || '';
   } catch (e) {
+    // Without a server (a test calling the app directly) there is no connection to read: '' is the answer
+    // then.
     if (c.env) tell('[http] reading the address a visit came from', c.req.path, e);
     return '';
   }
@@ -27,10 +31,12 @@ function socketIp(c: Context): string {
 
 const DOOR = 'x-door-ip';
 
+/** The visitor's IP, trusting proxy headers only from the proxy we actually run behind. */
 export function clientIp(c: Context, trust: TrustProxy = config.trustProxy): string {
   const h = (k: string) => c.req.header(k)?.trim() || '';
   if (trust === 'cloudflare') return h('cf-connecting-ip') || socketIp(c);
   if (trust === 'vercel' && h(DOOR)) return h(DOOR);
+  // Vercel overwrites this one on every request, and a proxy between it and us can't change it.
   if (trust === 'vercel')
     return (
       h('x-vercel-forwarded-for').split(',')[0]!.trim() ||
@@ -39,7 +45,10 @@ export function clientIp(c: Context, trust: TrustProxy = config.trustProxy): str
       socketIp(c)
     );
   if (trust === 'door') return h(DOOR) || socketIp(c);
+  // A list of addresses grows at its end: the last one is what the proxy saw, and the first is only what the
+  // visitor says.
   if (trust === 'proxy') return h('x-real-ip') || h('x-forwarded-for').split(',').at(-1)!.trim() || socketIp(c);
+  // Railway's edge sets this one itself.
   if (trust === 'railway') return h('x-real-ip') || socketIp(c);
   if (trust === 'any')
     return h('cf-connecting-ip') || h('x-forwarded-for').split(',')[0]!.trim() || h('x-real-ip') || socketIp(c);
@@ -74,6 +83,8 @@ export function readGeo(headers: Headers, ip = '', trust: TrustProxy = config.tr
       tz: h('cf-timezone'),
     };
   } else if (useVercel && h('x-vercel-ip-country')) {
+    // Vercel gives a region as a code ("MH"). Our list has its name, the one a visit straight to us gets, so
+    // one region never stands in a report twice.
     const ours = placeOf(ip);
     g = {
       country: h('x-vercel-ip-country'),
@@ -84,6 +95,7 @@ export function readGeo(headers: Headers, ip = '', trust: TrustProxy = config.tr
       tz: h('x-vercel-ip-timezone'),
     };
   } else if (config.devGeo && trust === 'any' && isLoopback(ip)) {
+    // Local development: put localhost visitors somewhere on the globe.
     const [country = '', region = '', city = '', lat = '0', lon = '0'] = config.devGeo.split(',');
     g = { country, region, city, lat: num(lat), lon: num(lon), tz: '' };
   } else {
@@ -105,6 +117,7 @@ function isLoopback(ip: string): boolean {
   return ip === '' || ip === '::1' || ip.startsWith('127.') || ip === '::ffff:127.0.0.1' || ip === 'localhost';
 }
 
+/** Read a JSON body with a size cap. Returns null for bad JSON. */
 export async function readJson<T = Record<string, unknown>>(c: Context, maxBytes = 64_000): Promise<T | null> {
   const text = await c.req.text();
   if (text.length > maxBytes) return null;
@@ -116,6 +129,7 @@ export async function readJson<T = Record<string, unknown>>(c: Context, maxBytes
   }
 }
 
+/** Error that becomes a clean JSON response: { error } with an HTTP status. */
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -127,6 +141,7 @@ export class HttpError extends Error {
 }
 
 export const bad = (msg: string, code?: string) => new HttpError(400, msg, code);
+/** Simple glob for paths: "/blog/*" matches "/blog/a"; "**" matches across slashes. */
 export function globToRegex(glob: string): string {
   const esc = glob
     .trim()

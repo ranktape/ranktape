@@ -1,19 +1,35 @@
+/**
+ * The picture under the sign-in form: the web as a mountain of ice needles, before the sun is up. Its land is
+ * in packages/shared/src/land.
+ *
+ * It says two true things. On the top stands what Google is doing today, and while Google is changing its
+ * rankings a wave runs over the mountain now and then. On the plain in front stands your own needle, once we
+ * know your website. The moment you are in, the sun comes out and it grows.
+ */
 import { seenAt, type Camera } from '@ranktape/shared/src/land/camera';
 import { Land } from '@ranktape/shared/src/land/land';
 import { theMountain } from '@ranktape/shared/src/land/terrain';
 
 export interface Dawn {
+  /** the website behind the address being typed, "You" for somebody new, or nothing */
   name: (words: string) => void;
+  /** Google is changing its rankings today */
   moves: (on: boolean) => void;
+  /** they are in */
   win: () => void;
   stop: () => void;
 }
 
 const WIDE: Camera = { at: [0, 12, 8], far: 100, down: 14, side: -20, wide: 46 };
 const NARROW: Camera = { at: [-2, 11, 18], far: 120, down: 16, side: -14, wide: 44 };
+/**
+ * Left free over the peak, for the words that stand on it, and under your needle, for the links at the foot
+ * of the page.
+ */
 const [ABOVE, BELOW] = [92, 62];
 const [ABOVE_PHONE, BELOW_PHONE] = [52, 96];
 
+/** `top` and `me`: the two labels, which this keeps on their needles. Null where the browser can't draw it. */
 export function dawn(
   canvas: HTMLCanvasElement,
   { top, me }: { top: HTMLElement; me: HTMLElement },
@@ -23,6 +39,10 @@ export function dawn(
   const shape = theMountain(phone, phone ? 0.72 : 0.78);
   const summit = shape.spot(1);
   const plain = shape.near(phone ? -9 : -25, phone ? 37 : 42);
+  /**
+   * The form takes the room it needs, so the picture is not always as tall. The camera steps back until all
+   * of it fits, from the words on the peak to the foot of your needle.
+   */
   const view = (c: Camera, nearer = 1): Camera => {
     const size = [canvas.clientWidth, canvas.clientHeight] as const;
     const [above, below] = phone ? [ABOVE_PHONE, BELOW_PHONE] : [ABOVE, BELOW];

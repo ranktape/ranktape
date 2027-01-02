@@ -14,8 +14,14 @@ import { CountUp } from '../components/kit';
 import { Spark } from '../components/spark';
 import { Board, NeedLine } from './sites/Board';
 
+/** From this many on, a list that says who needs somebody beats a wall of cards. */
 const MANY = 4;
 
+/**
+ * All your websites at once: each one is a card with its last 30 days as a line, how many people came, and
+ * who is on it right now. Press one to open it. Busiest first. With many of them it is a list instead, the
+ * ones that need somebody on top (sites/Board.tsx).
+ */
 export default function Sites({ me, sites }: { me: Me | null; sites: Site[] }) {
   const glance = useData<Glance[]>('/api/sites/glance', 60_000);
   const byId = useMemo(() => new Map((glance.data ?? []).map((g) => [g.id, g])), [glance.data]);

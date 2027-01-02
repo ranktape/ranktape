@@ -6,6 +6,7 @@ const p = (search: number, ai = 0, links = 0, name = 0): People => ({ search, ai
 describe('Domain Performance', () => {
   test('is ten points for every ten times as many people', () => {
     expect([0, 1, 10, 100, 1_000, 1_000_000].map(dpOf)).toEqual([0, 0, 10, 20, 30, 60]);
+    // Everybody on Earth is 99, and nothing goes past 100.
     expect(dpOf(8.3e9)).toBe(99.2);
     expect(dpOf(1e12)).toBe(100);
   });
@@ -63,6 +64,7 @@ describe('what moved it', () => {
       const g = grown(a, b);
       expect(g.parts.reduce((s, x) => s + x.points, 0)).toBeCloseTo(g.points, 6);
       expect(g.points).toBeCloseTo(dpOf(inAll(b)) - dpOf(inAll(a)), 6);
+      // No part points the wrong way by more than the rounding.
       for (const w of WAYS) {
         const part = g.parts.find((x) => x.way === w)!;
         if (part.now > part.before) expect(part.points).toBeGreaterThanOrEqual(-0.2);

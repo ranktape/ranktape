@@ -53,6 +53,7 @@ teamRoutes.patch('/:team', async (c) => {
   return c.json(await renameTeam(id, body?.name || ''));
 });
 
+// members & invites
 teamRoutes.get('/:team/members', async (c) => {
   const id = c.req.param('team');
   await teamAccess(c, id, 'viewer');
@@ -63,6 +64,8 @@ teamRoutes.post('/:team/invites', async (c) => {
   const id = c.req.param('team');
   await teamAccess(c, id, 'admin');
   const user = currentUser(c);
+  // Confirming first keeps strangers from using us to send email. With no email to send, it would only be a
+  // dead end.
   const emailed = canEmail();
   if (emailed && !user.email_verified_at)
     throw new HttpError(403, 'Confirm your email address first (check your inbox), then invite people.');
@@ -79,6 +82,8 @@ teamRoutes.post('/:team/invites', async (c) => {
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
   }
+  // The link only lets in the address it was made for, so the person inviting can also hand it over
+  // themselves.
   const url = `${config.appUrl}/?invite=${invite.token}`;
   if (emailed) {
     await sendEmail({
@@ -109,6 +114,7 @@ teamRoutes.patch('/:team/members/:user', async (c) => {
   const body = await readJson<{ role: Role }>(c);
   const target = c.req.param('user');
   const targetRole = await roleIn(id, target);
+  // Only owners can create or demote owners.
   if ((body?.role === 'owner' || targetRole === 'owner') && myRole !== 'owner')
     throw new HttpError(403, 'Only an owner can change owners.');
   try {
@@ -123,6 +129,7 @@ teamRoutes.delete('/:team/members/:user', async (c) => {
   const id = c.req.param('team');
   const target = c.req.param('user');
   const me = currentUser(c);
+  // Anyone can leave; admins can remove others; only owners can remove owners.
   if (target !== me.id) {
     const myRole = await teamAccess(c, id, 'admin');
     if ((await roleIn(id, target)) === 'owner' && myRole !== 'owner')
@@ -137,6 +144,7 @@ teamRoutes.delete('/:team/members/:user', async (c) => {
   return c.json({ ok: true });
 });
 
+// API keys (for scripts, CI and local AI tools)
 teamRoutes.get('/:team/keys', async (c) => {
   const id = c.req.param('team');
   await teamAccess(c, id, 'admin');
@@ -178,6 +186,7 @@ teamRoutes.delete('/:team/apps/:family', async (c) => {
   return c.json({ ok: true });
 });
 
+/** Delete a workspace, its sites and all their data (owner only). */
 teamRoutes.delete('/:team', async (c) => {
   const id = c.req.param('team');
   await teamAccess(c, id, 'owner');

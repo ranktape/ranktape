@@ -36,6 +36,7 @@ const PAGE_TYPES = [
   'Dataset',
 ];
 
+/** Can AI assistants read you and quote you? */
 export function readChecks(c: Ctx): Check[] {
   const { crawl, stack, places, bots, twin, rendered, brand } = c;
   const out: Check[] = [];
@@ -51,7 +52,11 @@ export function readChecks(c: Ctx): Check[] {
   if (!home) return out;
   const pages = crawl.pages.filter((p) => p.status === 200);
 
+  // AI crawlers: robots.txt
   if (bots) {
+    // A crawler that only comes when a person asks doesn't decide whether you are in its answers: OpenAI says
+    // so of ChatGPT-User, and Perplexity-User ignores robots.txt (openai-user-not-search,
+    // perplexity-user-ignores). Keeping them out is a choice, not a fault.
     const blockedAnswers = bots.filter((b) => b.bot.purpose !== 'training' && !b.bot.onlyWhenAsked && !b.allowed);
     const blockedAsked = bots.filter((b) => b.bot.onlyWhenAsked && !b.allowed);
     const blockedTraining = bots.filter((b) => b.bot.purpose === 'training' && !b.bot.alsoAnswers && !b.allowed);
@@ -99,6 +104,8 @@ export function readChecks(c: Ctx): Check[] {
       );
     }
 
+    // Google-Extended is two things under one name: training, and answers in the Gemini app. A robots.txt
+    // that shuts everybody out is said above.
     const gemini = geminiDoor(crawl.robots);
     if (gemini.door === 'open') {
       add(
@@ -143,11 +150,15 @@ export function readChecks(c: Ctx): Check[] {
       );
     }
 
+    // AI crawlers: what the server really does
     const refused = bots.filter((b) => b.refused && b.allowed);
     const thin = bots.filter((b) => b.thin && b.allowed);
     const tested = bots.filter((b) => b.status !== null);
     if (refused.length && refused.some((b) => b.bot.purpose !== 'training')) {
       const answers = refused.filter((b) => b.bot.purpose !== 'training');
+      // We are not Google or OpenAI, and a careful server knows it: it lets the real crawler in by its
+      // address and turns away whoever only says the name. From outside, that looks the same as a wall. So
+      // this is never called a fault.
       add(
         'ai-firewall',
         5,
@@ -210,6 +221,8 @@ export function readChecks(c: Ctx): Check[] {
     }
   }
 
+  // Without JavaScript Chinese, Japanese and Thai put no spaces between words, so counting by spaces calls a
+  // full page empty.
   const homeWords = Math.max(home.words, countTo(home.text, 10_000));
   const copy = crawl.homeCopy;
   const keeper = home.unseen || copy ? copyKeeper(crawl.homeHtml, crawl.host) : null;
@@ -265,6 +278,8 @@ export function readChecks(c: Ctx): Check[] {
     );
   } else if (rendered) {
     const share = Math.round(rendered.jsShare * 100);
+    // What counts is whether a reader without JavaScript has something to read, not the share: a page with
+    // 840 words of its own and a demo of 11,000 drawn beside them is a full page.
     if (rendered.jsShare > 0.5 && rendered.renderedWords > 50 && rendered.rawWords < 80) {
       add(
         'no-js',
@@ -365,8 +380,10 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // Plain-text version
   const host = copyKeeper(crawl.homeHtml, crawl.host);
   if (twin && host) {
+    // Lovable makes these copies and Base44 doesn't: nothing an owner could change either way.
     if (twin.acceptWorks)
       add(
         'twin',
@@ -439,6 +456,7 @@ export function readChecks(c: Ctx): Check[] {
       ? aiFileFaults(twin.llms.text, home, { dead: twin.llms.dead ?? [], moved: twin.llms.moved ?? [] })
       : [];
     if (stale.length) {
+      // A link that sends people on still gets them there: worth tidying, no lie.
       const onlyMoved = stale.every((f) => f.what === 'moved');
       add(
         'llms-true',
@@ -482,6 +500,7 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // Who you are
   const onHome = home.jsonLd;
   const org = onHome.find((j) => ORG_TYPES.includes(j.type));
   const socials = socialLinks(crawl.pages);
@@ -550,6 +569,7 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // What the pages are
   const typed = pages.filter((p) => p.jsonLd.some((j) => PAGE_TYPES.includes(j.type)));
   const broken = pages.filter((p) => p.jsonLdErrors > 0);
   if (broken.length) {
@@ -611,6 +631,7 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // Answer-first writing
   const questions = pages.reduce((a, p) => a + p.questions, 0);
   const answered = pages.reduce((a, p) => a + p.answered, 0);
   if (!questions) {
@@ -664,6 +685,7 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // Facts and sources
   const stats = pages.reduce((a, p) => a + p.stats, 0);
   const quotes = pages.reduce((a, p) => a + p.quotes, 0);
   const outbound = pages.reduce(
@@ -706,6 +728,7 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // A one-sentence definition
   const nameLower = brand.name.toLowerCase();
   const defined = new RegExp(
     `\\b${nameLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[^.]{0,40}\\b(is|are|helps?|lets?|gives?|makes?)\\b`,
@@ -743,6 +766,7 @@ export function readChecks(c: Ctx): Check[] {
     );
   }
 
+  // Authors and dates on writing
   const articles = pages.filter((p) => /\/(blog|articles?|posts?|guides?|news|learn|resources)\//i.test(pathOf(p.url)));
   if (articles.length) {
     const noDate = articles.filter((p) => !p.date);

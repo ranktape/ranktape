@@ -33,6 +33,7 @@ afterEach(() => {
 
 const page = (text: string, status = 200) =>
   ({ status, text, url: '', headers: {}, ms: 1 }) as unknown as Awaited<ReturnType<Fetcher>>;
+/** Google's box, and one website that sells an invoicing app and has a page for dentists. */
 let asked: string[] = [];
 let answers = true;
 const web: Fetcher = async (url) => {
@@ -113,6 +114,7 @@ describe('ranktape gaps', () => {
     expect(got.open).toEqual([{ search: 'invoicing app for couples', often: 3, sites: 0 }]);
     expect(got.crowded.map((x) => x.search)).toEqual(['invoicing app for contractors']);
     expect(got.untyped.map((x) => x.search)).toEqual(['invoicing app for teens']);
+    // One question answers the first two; the third is asked at its letter and whole.
     expect(asked).toEqual(['invoicing app for', 'invoicing app for t', 'invoicing app for teens']);
     const t = await run('--check', file);
     expect(t).toMatch(/3 keywords/);

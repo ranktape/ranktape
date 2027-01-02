@@ -7,6 +7,11 @@ import { limits } from '../lib/ratelimit';
 import { publish } from '../live/live';
 import { dropOld, keepOld, oldNumbers } from './old';
 
+/**
+ * Old numbers, for the team's own screens only. Google's rules let us show an owner their Analytics and pass
+ * it to nobody else, so a shared page, a key and a connected AI are all refused here, and no other address
+ * has these numbers.
+ */
 export const oldRoutes = new Hono<AppEnv>();
 
 const tool = (c: Ctx) => {
@@ -26,6 +31,7 @@ oldRoutes.get('/:site/old', async (c) => {
   return c.json({ old: await oldNumbers(site, days[0]!, days[days.length - 1]!) });
 });
 
+/** The largest honest answer: sixteen years of days with large numbers in them. */
 const MOST_BYTES = 700_000;
 
 oldRoutes.put('/:site/old/:tool', async (c) => {

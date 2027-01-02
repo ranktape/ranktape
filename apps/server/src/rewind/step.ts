@@ -10,10 +10,15 @@ import {
 import { answerAsk, answered, LAUNCHES, openAsks, stepFor } from '../../../../packages/shared/src/launches';
 import type { MineView } from './mine';
 
+/** Two of the others did it. One site is a story, two are a reason. */
 const AT_LEAST = 2;
 const stepId = (kind: string): string => `rewind-${kind}`;
 
 type Said = (id: string) => boolean;
+/**
+ * The page to make next, or the question to answer next, or null: nothing is missing. `said` are steps the
+ * owner said no to.
+ */
 export const stepOf = (
   v: Pick<MineView, 'host' | 'age' | 'known' | 'others' | 'moves' | 'front'>,
   said: Said = () => false,
@@ -47,8 +52,10 @@ function stairOf(v: Pick<MineView, 'host' | 'front'>, said: Said): PushItem | nu
   };
 }
 
+/** Of the pages the ones they watch had at their age: the one to make next, when at least two of them had it. */
 function moveOf(v: Pick<MineView, 'host' | 'age' | 'known' | 'others' | 'moves'>, said: Said): PushItem | null {
   const told = v.others.flatMap((o) => (o.tape ? [{ host: o.host, name: o.name, age: o.tape.age }] : []));
+  // Without having seen the owner's own pages, nobody can say that one is missing.
   if (!v.known || told.length < AT_LEAST) return null;
   const m = v.moves.find(
     (x: RewindMove) =>
@@ -64,6 +71,7 @@ function moveOf(v: Pick<MineView, 'host' | 'age' | 'known' | 'others' | 'moves'>
     id: stepId(m.kind),
     title: `${lead} ${m.line}`,
     count: n,
+    // Read after the number. "By your age" is true of the ones that are younger too.
     label: `of ${told.length} ${m.had ? 'had' : 'made'} ${m.line} ${m.had ? 'by your age' : 'within a year of your age'}`,
     why: `It answers “${m.asks}” We haven't seen one on your site.`,
     who: 'both',

@@ -4,6 +4,7 @@ import { createApp } from '../app';
 import type { Principal } from '../auth/middleware';
 import { buildServer, DOORS, FRONT } from './server';
 
+// Loading the app loads every route file, and each one adds its tools.
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
 const principal = {
@@ -40,6 +41,8 @@ describe('the front door: a short list of tools, and every other tool one search
       expect([name, names.includes(name)]).toEqual([name, true]);
     for (const t of every)
       if (t.annotations?.destructiveHint) expect([t.name, names.includes(t.name)]).toEqual([t.name, true]);
+    // Under the 40 some apps cap at, with room to spare, and a small part of what every conversation used to
+    // carry.
     expect(few.length).toBeLessThanOrEqual(25);
     expect(JSON.stringify(few).length).toBeLessThan(JSON.stringify(every).length * 0.4);
     await lean.close();
@@ -73,6 +76,7 @@ describe('the front door: a short list of tools, and every other tool one search
     const lean = await connect(false);
     const full = await connect(true);
     const listed = new Set((await lean.listTools()).tools.map((t) => t.name));
+    // A card's own tool is not for the AI at all: cards.test.ts holds that nothing names it.
     const forCard = (t: { _meta?: unknown }) =>
       (t._meta as { ui?: { visibility?: string[] } } | undefined)?.ui?.visibility?.join() === 'app';
     const hidden = (await full.listTools()).tools.filter((t) => !listed.has(t.name) && !forCard(t));
@@ -85,6 +89,7 @@ describe('the front door: a short list of tools, and every other tool one search
       const hit = found.tools.find((x) => x.name === t.name);
       expect([t.name, hit?.how]).toEqual([t.name, `call ${door} with tool "${t.name}" and its args`]);
       expect([t.name, typeof hit?.args]).toEqual([t.name, 'object']);
+      // The wrong door turns it away and names the right one, before anything runs.
       const wrong = Object.values(DOORS).find((d) => d.name !== door)!.name;
       const refused = await lean.callTool({ name: wrong, arguments: { tool: t.name, args: {} } });
       expect([t.name, refused.isError, text(refused).includes(`goes through ${door}`)]).toEqual([t.name, true, true]);

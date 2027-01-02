@@ -49,11 +49,13 @@ export function siteView(site: Site, role: string | null) {
           : null
         : undefined,
     online: liveStats(site.id).online,
+    /** what someone outside the team is shown: nothing, a link, or everyone; and the extras the owner allowed */
     shared: { link: Boolean(site.share_token), public: Boolean(site.settings.public), ...shareChoices(site) },
   };
 }
 
 export async function snippet(site: Site, attribution = false): Promise<string> {
+  // Through the site's own tracking domain as soon as that works.
   const own = await activeProxy(site.id);
   if (own) return proxyTag(site, own, attribution);
   return `<script defer src="${config.appUrl}${TAG_FILE}" data-site="${site.domain}"${attribution ? ' data-attribution="true"' : ''}></script>`;
@@ -71,6 +73,7 @@ siteRoutes.get('/', async (c) => {
   );
 });
 
+/** Every site at a glance, for the All sites page (glance.ts). One request for all of them. */
 siteRoutes.get('/glance', async (c) => {
   const p = principal(c);
   let sites = sitesForTeams(await callerTeamIds(p, teamsForUser));
@@ -78,6 +81,10 @@ siteRoutes.get('/glance', async (c) => {
   return c.json(await glanceOf(sites));
 });
 
+/**
+ * One question to the Google searches of every website at once (gsc/sift.ts): who has long questions nobody
+ * clicks?
+ */
 siteRoutes.get('/sift', async (c) => {
   const p = principal(c);
   let sites = sitesForTeams(await callerTeamIds(p, teamsForUser));
@@ -110,10 +117,17 @@ siteRoutes.get('/:site', async (c) => {
   });
 });
 
+/**
+ * A ready-made notice for the site's visitors, for India's data rules (legal/notice.ts), built from what the
+ * code keeps and this site's own switches: recordings, private pages, payments. The owner's name and contact
+ * are only put into the words; nothing is saved.
+ */
 siteRoutes.get('/:site/notice', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   const owner = (c.req.query('owner') ?? '').trim().slice(0, 80) || site.name || site.domain;
   const contact = (c.req.query('contact') ?? '').trim().slice(0, 120) || '[your email for privacy questions]';
+  // A payment company, not any platform: Search Console or Vercel connected doesn't mean the site takes
+  // payments.
   const payments = (await listIntegrations(site.id)).some((i) => providerById(i.provider));
   const date = new Date().toLocaleDateString('en-GB', {
     day: 'numeric',
@@ -122,7 +136,7 @@ siteRoutes.get('/:site/notice', async (c) => {
     timeZone: 'UTC',
   });
   const posthog = Boolean(site.settings.posthog);
-  const n = indiaNotice({
+  const facts = {
     site: site.domain,
     owner,
     contact,
@@ -130,9 +144,9 @@ siteRoutes.get('/:site/notice', async (c) => {
     privatePages: (site.settings.privatePaths ?? []).length > 0,
     payments,
     posthog,
-    hobby: false,
     date,
-  });
+  };
+  const n = indiaNotice(facts);
   return c.json({
     notice: n,
     text: noticeText(n),
@@ -154,6 +168,7 @@ siteRoutes.patch('/:site', async (c) => {
   if (typeof body.currency === 'string') patch.currency = body.currency;
   if (body.settings && typeof body.settings === 'object') {
     const asked = body.settings as Record<string, unknown>;
+    // Who outside the team may look, and at what, is a person's call.
     if ('public' in asked || 'share' in asked) personOnly(c, 'change who can see this website');
     patch.settings = cleanSettings(asked, site.settings);
   }
@@ -164,6 +179,7 @@ siteRoutes.patch('/:site', async (c) => {
   }
 });
 
+/** Private read-only share link (anyone with the link can view the dashboard). */
 siteRoutes.post('/:site/share', async (c) => {
   const { site, role } = await siteAccess(c, c.req.param('site'), 'admin');
   personOnly(c, 'make a link that shares this website');
@@ -174,6 +190,7 @@ siteRoutes.delete('/:site/share', async (c) => {
   return c.json({ site: siteView(await updateSite(site.id, { share_token: null }), role) });
 });
 
+/** Is the tracker installed and sending data? (Older clients; `/setup` says more.) */
 siteRoutes.get('/:site/install', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   const s = await setupStatus(site);
@@ -193,9 +210,12 @@ siteRoutes.get('/:site/install', async (c) => {
   });
 });
 
+/** Setup checklist: which of the steps that make RankTape useful are done for this site. */
 siteRoutes.get('/:site/checklist', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   const team = site.team_id;
+  // Six small questions, asked together: one after the other they kept this line off the Overview for a
+  // second.
   const [[row], integrations, goals, alerts, grants, keys, found] = await Promise.all([
     query<{ pv: number; rev: number }>(
       `SELECT countIf(type = 'pageview') AS pv, countIf(type = 'revenue') AS rev FROM ${EVENTS}
@@ -210,8 +230,10 @@ siteRoutes.get('/:site/checklist', async (c) => {
     foundOn(site.id),
   ]);
   return c.json({
+    // What set itself up: a sign-up form, a checkout (analytics/found.ts).
     found: found.map((f) => ({ name: f.name, path: f.path, at: f.at })),
     tracking: (row?.pv ?? 0) > 0 || liveStats(site.id).online > 0 || Boolean(await firstVisitAt(site)),
+    // Connected counts from the moment the secret is saved, not from the first sale.
     payments:
       integrations.some((i) => providerById(i.provider) && (i.status === 'ok' || i.has_secret)) || (row?.rev ?? 0) > 0,
     paid: (row?.rev ?? 0) > 0,
@@ -234,6 +256,7 @@ siteRoutes.delete('/:site', async (c) => {
   await deleteSite(site.id);
   await purgeAppData(site.id);
   const aiEnded = site.team_id ? await endAiAccessIfNoSites(site.team_id) : 0;
+  // Analytics go in the background (ClickHouse deletes are slow); the hourly sweep retries if this fails.
   void purgeAnalytics(site.id).catch((e) =>
     console.error('[sites] analytics purge failed', site.domain, (e as Error).message),
   );

@@ -3,6 +3,11 @@ import { countryName } from '../format';
 import { Flag } from './logos';
 import { loadCountries } from './world';
 
+/**
+ * A flat world map (Equal Earth projection, so countries keep their true size), each country shaded by how
+ * many visitors it sent, in one gray ramp. Live visitors pulse on top. Click a country to filter.
+ */
+
 const A1 = 1.340264;
 const A2 = -0.081106;
 const A3 = 0.000893;
@@ -66,8 +71,10 @@ export function WorldMap({
   dots = [],
   className = '',
 }: {
+  /** visitors per country (alpha-2) */
   values: Map<string, number>;
   onPick?: (code: string) => void;
+  /** live visitors [lon, lat] */
   dots?: Array<[number, number]>;
   className?: string;
 }) {
@@ -80,6 +87,7 @@ export function WorldMap({
       on = false;
     };
   }, []);
+  // Log steps: one country with 10x the visitors shouldn't make every other country look empty.
   const max = Math.max(1, ...values.values());
   const step = useMemo(
     () => (v: number) =>

@@ -1,44 +1,6 @@
 import { expect, test } from 'bun:test';
 import { CONE_MIN_DAYS, cone, coneDays, middle, sameDayLastWeek, scoreOf, weekdayShares } from './forecast';
-
-function rng(seed: number) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function poisson(r: () => number, mean: number): number {
-  if (mean > 50) return Math.max(0, Math.round(mean + Math.sqrt(mean) * normal(r)));
-  const l = Math.exp(-mean);
-  let k = 0;
-  let p = 1;
-  do {
-    k++;
-    p *= r();
-  } while (p > l);
-  return k - 1;
-}
-function normal(r: () => number): number {
-  return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
-}
-
-function site(r: () => number, days = 182): number[] {
-  const base = Math.exp(Math.log(5) + r() * Math.log(400));
-  const week = Array.from({ length: 7 }, () => 0.6 + r() * 0.8);
-  let level = Math.log(base);
-  const out: number[] = [];
-  for (let t = 0; t < days; t++) {
-    level += 0.03 * normal(r);
-    const spike = r() < 0.015 ? 2 + r() * 3 : 1;
-    const mean = Math.exp(level + 0.15 * normal(r)) * week[t % 7]! * spike;
-    out.push(poisson(r, mean));
-  }
-  return out;
-}
+import { madeUpDays, normal, rng } from './forecast.sim';
 
 test('the backtest: on 150 made-up sites the 80% and 95% bands hold within 3 points of their promise, and beat "same day last week"', () => {
   const r = rng(7);
@@ -48,7 +10,7 @@ test('the backtest: on 150 made-up sites the 80% and 95% bands hold within 3 poi
   let miss = 0;
   let plain = 0;
   for (let i = 0; i < 150; i++) {
-    const s = scoreOf(site(r), 14)!;
+    const s = scoreOf(madeUpDays(r), 14)!;
     checked += s.checked;
     in80 += s.in80 * s.checked;
     in95 += s.in95 * s.checked;
@@ -100,6 +62,9 @@ test('too few days: no cone, rather than a guess', () => {
 });
 
 test('one launch day does not blow the cone up: a site that had a day four times its usual still gets a readable band', () => {
+  // The demo site's 89 days: a calm climb from 150 to 350 a day, then one day of 1,179 and its tail. Before,
+  // each miss was divided by how jumpy the weeks before it were, so that one day counted as 20 ordinary
+  // misses and the 95% band reached 60 times the middle line.
   const launch = [
     150, 150, 168, 197, 207, 183, 243, 234, 147, 160, 239, 211, 195, 208, 228, 184, 191, 235, 220, 268, 223, 237, 200,
     169, 274, 235, 214, 261, 233, 187, 211, 229, 244, 260, 268, 280, 194, 222, 229, 294, 313, 283, 300, 192, 223, 291,

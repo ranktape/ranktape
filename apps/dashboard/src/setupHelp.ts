@@ -3,6 +3,7 @@ import { builderAsk, guideFor, stepsText, tagFor, type InstallGuide } from '@ran
 export type Helper = 'chatgpt' | 'claude' | 'lovable' | 'bolt' | 'cursor' | 'code' | 'other' | 'self';
 type HelperKind = 'chat' | 'builder' | 'terminal' | 'any' | 'self';
 
+/** [id, the name people know, its logo (null: a plain tile), what it can do] */
 export const HELPERS: Array<{ id: Helper; name: string; logo: string | null; kind: HelperKind }> = [
   { id: 'chatgpt', name: 'ChatGPT', logo: 'ChatGPT', kind: 'chat' },
   { id: 'claude', name: 'Claude', logo: 'Claude', kind: 'chat' },
@@ -38,13 +39,18 @@ export function helperGuess(f: {
 
 export interface AskContext {
   domain: string;
+  /** the site's tag, from the server */
   tag: string;
+  /** the setup line for an AI with a terminal */
   line: string;
+  /** the status line that waits for the first visit */
   statusLine: string;
   platform?: string | null;
+  /** this RankTape's address, for downloads */
   app: string;
 }
 
+/** The chat-AI steps: a known platform's own steps, or a question first when we couldn't tell. */
 function guideSteps(g: InstallGuide, c: AskContext): string {
   if (g.id === 'html' && c.platform !== 'html') {
     return 'First ask me what I built my site with (for example Lovable, Bolt, WordPress, Wix, Squarespace, Framer, Webflow, Shopify, or my own code) and where it is hosted. Then tell me exactly where that tool lets me paste code inside <head> on every page, and how I publish the change.';
@@ -61,6 +67,7 @@ function whatToPaste(g: InstallGuide, c: AskContext): string {
 const TEST =
   'When my site is published, I go back to RankTape and press "Send a test visit". It turns green when my visit arrives, or says what is wrong; if it says something, I will paste it here.';
 
+/** For ChatGPT, Claude in a browser, Gemini: an AI that can't touch the site, so it guides the owner. */
 export function chatAsk(c: AskContext): string {
   const g = guideFor(c.platform);
   return [
@@ -71,6 +78,10 @@ export function chatAsk(c: AskContext): string {
   ].join('\n\n');
 }
 
+/**
+ * For an AI with a terminal on the owner's computer: it does everything, the owner approves once and says yes
+ * to deploy.
+ */
 export function terminalAsk(c: AskContext): string {
   return [
     `Set up RankTape analytics on ${c.domain}. Do each step yourself, and only stop for me where it says so.`,
@@ -80,6 +91,7 @@ export function terminalAsk(c: AskContext): string {
   ].join('\n\n');
 }
 
+/** For an AI we don't know: it does it itself if it can run commands, and guides the owner if it can't. */
 export function anyAsk(c: AskContext): string {
   const g = guideFor(c.platform);
   return [
@@ -91,6 +103,7 @@ export function anyAsk(c: AskContext): string {
   ].join('\n\n');
 }
 
+/** The words to hand this helper. */
 export function askFor(h: Helper, c: AskContext): string {
   const kind = helperInfo(h).kind;
   if (kind === 'chat') return chatAsk(c);
@@ -102,6 +115,8 @@ export function askFor(h: Helper, c: AskContext): string {
 export const localAddress = (domain: string): boolean =>
   /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$|\.(local|localhost|test)$/.test(domain);
 
+// what is happening, in one sentence
+
 export type TestState = 'idle' | 'waiting' | 'failed';
 
 export interface NowFacts {
@@ -112,14 +127,17 @@ export interface NowFacts {
   blocked: boolean;
   onSite: boolean;
   local: boolean;
+  /** the AI asking to connect, or connected and working ("Claude Code") */
   agent?: string | null;
   asking?: boolean;
+  /** a step is still to deploy */
   deploy?: boolean;
   helper: Helper | null;
   test: TestState;
   platform?: string | null;
 }
 
+/** What the screen says under its title: what is happening, and what is next. Never a wait without its reason. */
 export function nowLine(f: NowFacts): string {
   const site = f.domain;
   if (!f.loaded) return `Looking at ${site}…`;
@@ -152,6 +170,8 @@ export function nowLine(f: NowFacts): string {
   }
 }
 
+// why a test visit didn't arrive
+
 export interface TestVisitResult {
   at: number;
   outcome: 'counted' | 'other_address' | 'excluded' | 'unwatched' | 'robot' | 'private' | 'wrong_site';
@@ -162,12 +182,16 @@ export interface TestVisitResult {
 
 export interface WhyFacts {
   domain: string;
+  /** the live page as the server last read it; null when it couldn't be read (or the site is local) */
   page: { online: boolean; has_tag: boolean; platform: string | null; blocked: boolean } | null;
+  /** where the tag loads from, for the security header fix */
   origin: string;
   local: boolean;
+  /** the last test visit the server saw, if it came after the press */
   last: TestVisitResult | null;
 }
 
+/** How to put a change live, in the platform's own words. */
 function publishWords(platform?: string | null): string {
   if (platform === 'lovable') return 'Press Publish in Lovable';
   if (platform === 'bolt') return 'In Bolt, open Publish and press Update';
@@ -176,6 +200,11 @@ function publishWords(platform?: string | null): string {
   return 'Publish or deploy your site';
 }
 
+/**
+ * Every reason the owner's test visit may not have counted, most likely first, each with its one fix. What
+ * the server saw happen to the visit wins; otherwise what it read on the live page; otherwise what only the
+ * browser knows.
+ */
 export function whyNoVisit(f: WhyFacts): string[] {
   const d = f.domain;
   const v = f.last;
@@ -217,4 +246,5 @@ export function whyNoVisit(f: WhyFacts): string[] {
   ];
 }
 
+/** How long the screen waits for a test visit before it says why not. */
 export const TEST_WAIT_MS = 12_000;

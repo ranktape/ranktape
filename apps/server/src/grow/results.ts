@@ -7,10 +7,26 @@ import { googleUpdates, updatesBetween, type GoogleUpdate } from '../google/upda
 import { listDeploys, type Deploy } from './deploys';
 import { BEFORE, LAST_LOOK, QUIET_SPAN, TOO_SMALL, proofEngine, type Control, type Proof } from './proof';
 
+/**
+ * What each change did: for every version that went live, a verdict at 7, 14 and 28 full days after it.
+ *
+ * The verdict comes from the proof engine (proof.ts): the change in visits against the 4 weeks before, robust
+ * to one-day spikes, set against how far this site's visits wander on quiet days with no release. It looks
+ * every day from day 7, and the first look past the line is the answer from then on.
+ *
+ * Verdicts: helped, hurt, no_change ("no clear change"), too_early (the days haven't passed) or too_few ("too
+ * small to tell": this site's traffic couldn't have shown a change of a sensible size; `smallest` says what
+ * could). A result is what happened *with* a change, never proof of what caused it. A second change inside
+ * the days is named, and so is a Google ranking update rolling out in them, because then they can't be told
+ * apart.
+ */
+
 export type Verdict = 'helped' | 'hurt' | 'no_change' | 'too_early' | 'too_few';
 const CHECKPOINTS = [7, 14, 28] as const;
 const DAY = 86_400_000;
+/** Visits each window needs before a verdict means anything. */
 const MIN_VISITS = 20;
+/** Changes looked at: the newest, from the last 90 days. */
 const CHANGES = 12;
 const LOOK_BACK_DAYS = 90;
 
@@ -24,27 +40,46 @@ export interface Totals {
 export interface Checkpoint {
   days: (typeof CHECKPOINTS)[number];
   verdict: Verdict;
+  /** the date the result is ready (YYYY-MM-DD in the site's time zone) */
   ready_on: string;
   before: Totals | null;
   after: Totals | null;
+  /**
+   * visits after vs the same number of days before, as a share (0.18 = 18% more): what happened, plainly
+   * summed
+   */
   change: number | null;
+  /** the change the verdict rests on: against the 4 weeks before, robust to one-day spikes */
   estimate: number | null;
+  /** the smallest rise this site's visits could have shown by then (0.3 = only a change above about 30% shows) */
   smallest: number | null;
+  /** what it was compared with: the pages it didn't touch, or the site's own past */
   control: Control | null;
+  /** with helped or hurt: the day after the release it became clear */
   clear_on_day: number | null;
+  /**
+   * how far quiet days wander: expected is 0 (drift is part of the wobble), band is `smallest`, pairs the
+   * quiet windows
+   */
   normal: { expected: number; band: number; pairs: number } | null;
+  /** other changes that went live inside the days after */
   overlaps: number;
+  /** Google ranking updates rolling out in the days compared (the 4 weeks before through the last day judged) */
   google: GoogleUpdate[];
+  /** the verdict in one plain sentence */
   said: string;
 }
 
 export interface ChangeResult {
   day: string;
   at: number;
+  /** what went live that day */
   what: string[];
   ids: string[];
+  /** the pages the release said it changed (empty: the whole site) */
   pages: string[];
   checkpoints: Checkpoint[];
+  /** the newest daily look (from day 7 to 28), for "so far" between the checkpoints */
   so_far: { day: number; verdict: Exclude<Verdict, 'too_early'>; estimate: number; smallest: number } | null;
 }
 
@@ -53,6 +88,7 @@ const addDays = (key: string, n: number) =>
 const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
 
+/** Sums of each day's totals over [from, from + n). A day with no visits adds nothing. */
 function sum(daily: Map<string, Totals>, from: string, n: number): Totals {
   const t: Totals = { visits: 0, google: 0, ai: 0, money: 0 };
   for (let i = 0; i < n; i++) {
@@ -71,8 +107,13 @@ const share = (after: number, before: number) => (after - before) / Math.max(bef
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 const pct = (x: number) => `${Math.round(Math.abs(x) * 100)}%`;
 
+/** Visits a day on the pages a release touched and on every other page. */
 export type PageDaily = Map<string, { touched: number; rest: number }>;
 
+/**
+ * One series of days, oldest first, from the first tracked day to the last whole one (yesterday), ready for
+ * the engine. With `pages`, the touched pages against the rest; else every visit.
+ */
 function timeline(daily: Map<string, Totals>, today: string, pages?: PageDaily) {
   const keys = [...(pages ?? daily).keys()].sort();
   const origin = keys[0] ?? addDays(today, -1);
@@ -91,12 +132,14 @@ function timeline(daily: Map<string, Totals>, today: string, pages?: PageDaily) 
 }
 type Timeline = ReturnType<typeof timeline>;
 
+/** "Google's X" or "Google's X and Y". */
 function googleWords(list: GoogleUpdate[]): string {
   const names = list.slice(0, 3).map((u) => u.name);
   const joined = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!;
   return `Google's ${joined} ${names.length > 1 ? 'were' : 'was'} rolling out in these days`;
 }
 
+/** The verdict in one plain sentence. */
 export function sentence(c: Omit<Checkpoint, 'said'>): string {
   const pages = c.control === 'pages';
   let s: string;
@@ -126,6 +169,10 @@ export function sentence(c: Omit<Checkpoint, 'said'>): string {
   return s;
 }
 
+/**
+ * Every checkpoint of one change, from daily totals. `today` is the site's own date; `otherDays` are the days
+ * other changes went live; `pages`, when the release named its pages, holds visits on them and on the rest.
+ */
 export function judgeChange(
   daily: Map<string, Totals>,
   day: string,
@@ -135,7 +182,9 @@ export function judgeChange(
   pages?: PageDaily,
   site?: Timeline,
 ): { checkpoints: Checkpoint[]; so_far: ChangeResult['so_far']; control: Control } {
+  // The day it went live is mixed (part before, part after), so it is left out of both sides.
   const afterStart = addDays(day, 1);
+  // The touched pages are compared with the rest only when both had visits enough in the 4 weeks before.
   let line: Timeline | undefined;
   if (pages) {
     let t = 0;
@@ -195,6 +244,7 @@ export function judgeChange(
     return { ...c, said: sentence(c) };
   });
   const newest = proof.looks.at(-1);
+  // The same guard as the checkpoints: with under 20 visits a side, nothing is called.
   const few = newest
     ? sum(daily, addDays(day, -newest.day), newest.day).visits < MIN_VISITS ||
       sum(daily, afterStart, newest.day).visits < MIN_VISITS
@@ -218,6 +268,7 @@ export function judgeChange(
   return { checkpoints, so_far, control: proof.control };
 }
 
+/** The verdict for one change and one checkpoint, from daily totals. `today` is the site's own date. */
 export function judge(
   daily: Map<string, Totals>,
   day: string,
@@ -230,6 +281,10 @@ export function judge(
   return judgeChange(daily, day, today, otherDays, updates, pages).checkpoints.find((c) => c.days === days)!;
 }
 
+/**
+ * Changes that went live the same day are one change: their windows are the same. They name pages only when
+ * every one of them did; one that didn't may have changed anything.
+ */
 export function groupByDay(
   deploys: Deploy[],
   tz: string,
@@ -260,6 +315,10 @@ export function groupByDay(
     .sort((a, b) => b.at - a.at);
 }
 
+/**
+ * The paths a release named, for SQL: exact paths (with and without a trailing slash) and "/blog/*" prefixes.
+ * Null when they cover the whole site, or name nothing we can read.
+ */
 export function pathMatch(pages: string[]): { exact: string[]; prefixes: string[] } | null {
   const exact = new Set<string>();
   const prefixes = new Set<string>();
@@ -285,6 +344,7 @@ export function pathMatch(pages: string[]): { exact: string[]; prefixes: string[
   return { exact: [...exact], prefixes: [...prefixes] };
 }
 
+/** Visits a day that opened one of the release's pages, and visits that opened none of them. */
 async function pageDaily(
   site: Site,
   tz: string,
@@ -309,6 +369,10 @@ async function pageDaily(
 const kept = new Map<string, { at: number; value: ChangeResult[] }>();
 const FRESH_MS = 10 * 60_000;
 
+/**
+ * Every change of the last 90 days with its 7, 14 and 28-day results. One read of daily totals per site (a
+ * year of quiet days before the oldest change), plus one per change that named its pages.
+ */
 export async function changeResults(site: Site, now = Date.now()): Promise<ChangeResult[]> {
   const hit = kept.get(site.id);
   if (hit && now - hit.at < FRESH_MS) return hit.value;
@@ -318,6 +382,7 @@ export async function changeResults(site: Site, now = Date.now()): Promise<Chang
   const changes = groupByDay(deploys, tz).slice(0, CHANGES);
   if (!changes.length) return [];
   const earliest = changes[changes.length - 1]!.day;
+  // A year of quiet days before the oldest change, and the 4 weeks each of them is compared with.
   const from = Date.parse(`${addDays(earliest, -(QUIET_SPAN + BEFORE + 2))}T00:00:00Z`);
   const [rows, updates] = await Promise.all([
     query<{ d: string; visits: number; google: number; ai: number; money: number }>(
@@ -340,10 +405,12 @@ export async function changeResults(site: Site, now = Date.now()): Promise<Chang
     ]),
   );
   const days = changes.map((c) => c.day);
+  // The whole site's days are shared by every change that didn't name its pages, quiet-day shifts and all.
   const whole = timeline(daily, today);
   const value: ChangeResult[] = [];
   for (const c of changes) {
     const match = c.pages.length ? pathMatch(c.pages) : null;
+    // Its own year of quiet days, through the last day a look can use.
     const pages = match
       ? await pageDaily(
           site,

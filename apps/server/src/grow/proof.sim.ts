@@ -1,3 +1,10 @@
+/**
+ * Simulated sites for testing release verdicts (proof.test.ts). Seeded, so every run gives the same numbers.
+ *
+ * Optional: one Google-style jump (a lasting move of N(0, 0.15)) landing from 30 days before the release to
+ * 28 after.
+ */
+
 export function seeded(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -14,6 +21,7 @@ function gauss(rand: () => number): number {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
 }
 
+/** Marsaglia–Tsang, for shape ≥ 1. */
 function gamma(rand: () => number, shape: number): number {
   const d = shape - 1 / 3;
   const c = 1 / Math.sqrt(9 * d);
@@ -47,20 +55,31 @@ const negbin = (rand: () => number, mean: number) => poisson(rand, (gamma(rand, 
 
 export interface SimOptions {
   seed: number;
+  /** usual visits a day */
   level: number;
+  /** days before the release */
   history?: number;
+  /** days after it */
   after?: number;
+  /** the real change from the day after the release (0.2 = 20% more), on the touched pages or the whole site */
   lift?: number;
+  /** the touched pages' share of visits; with it, the series is split into touched and untouched pages */
   share?: number;
+  /** a Google-style jump somewhere near the release */
   shock?: boolean;
+  /** drift of the log mean, per day */
   drift?: number;
 }
 
 interface SimSite {
+  /** every visit, per day */
   total: number[];
+  /** visits on the touched pages, and on the rest (only with `share`) */
   touched: number[];
   rest: number[];
+  /** the release day's place in the arrays */
   release: number;
+  /** where the Google-style jump landed, if any */
   shockDay: number | null;
 }
 
@@ -79,6 +98,7 @@ export function simulate(o: SimOptions): SimSite {
   const touched: number[] = [];
   const rest: number[] = [];
   let walk = 0;
+  // The two sets of pages also drift apart a little by themselves.
   let apart = 0;
   for (let d = 0; d < days; d++) {
     walk += drift * gauss(rand);
@@ -93,6 +113,7 @@ export function simulate(o: SimOptions): SimSite {
       total.push(n);
       continue;
     }
+    // A link lands on one page: on the touched ones as often as their share of visits.
     const onTouched = rand() < share;
     const t = negbin(rand, base * share * Math.exp(apart / 2) * up * (onTouched ? spike : 1));
     const u = negbin(rand, base * (1 - share) * Math.exp(-apart / 2) * (onTouched ? 1 : spike));

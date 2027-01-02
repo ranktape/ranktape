@@ -2,6 +2,15 @@ import { config } from '../config';
 import { CODE_MINUTES } from '../auth/code';
 import type { Email } from '../lib/email';
 
+/**
+ * The letters about getting in. Each says one thing, and says it to someone who is busy, or worried:
+ *
+ *  - a code is read from a phone's lock screen, so the numbers come first in the subject;
+ *  - someone who didn't ask must see at once that nothing happened and nothing is needed, so it says who asked and
+ *    from where, and never frightens;
+ *  - when something did change, the way to undo it is the button.
+ */
+
 export interface From {
   device: string;
   city?: string;
@@ -16,6 +25,7 @@ const countryName = (code: string | undefined): string => {
     return '';
   }
 };
+/** "Surat, India", or what is known of it. */
 export const placeWords = (city: string | null | undefined, country: string | null | undefined): string =>
   [city, countryName(country ?? undefined)].filter(Boolean).join(', ');
 
@@ -105,6 +115,7 @@ export const passkeyLetter = (o: { to: string; from: From; token: string; name: 
   preview: `${o.name} opens your account from now on.`,
 });
 
+/** After "It wasn't me": what was done, so nobody has to wonder. */
 export const safeLetter = (o: { to: string }): Email => ({
   to: o.to,
   subject: 'Your account is locked to you again',
@@ -114,12 +125,13 @@ export const safeLetter = (o: { to: string }): Email => ({
   note: 'Something still looks wrong? Reply to this email. A person reads it.',
 });
 
+/** To someone without an account, where only invited people may join: what to do about it. */
 export const notYetLetter = (o: { to: string }): Email => ({
   to: o.to,
-  subject: 'No RankTape account for this address yet',
-  title: "We aren't open yet",
-  text: 'There is no account behind this address, so we have no code to send. RankTape opens soon. Save your place and your first month is free.',
-  action: { label: 'Save my free month', url: 'https://ranktape.com/waitlist/' },
+  subject: 'No account for this address here',
+  title: 'You need an invitation',
+  text: 'There is no account behind this address on this RankTape server, so there is no code to send. Whoever runs it can invite you from Settings, Team.',
+  action: { label: 'Open RankTape', url: `${config.appUrl}/` },
   note: 'Have an account under another address? Sign in with that one.',
-  why: 'You get this because this address was typed on RankTape. Not you? Ignore it.',
+  why: 'You get this because this address was typed there. Not you? Ignore it.',
 });

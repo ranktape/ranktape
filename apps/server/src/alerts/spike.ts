@@ -2,18 +2,34 @@ import { EVENTS, query } from '../db/clickhouse';
 import { OPENED_PAGE } from '../analytics/counted';
 
 export const STEP_MS = 5 * 60_000;
+/** The quiet time after an alarm, and the length of a block. */
 export const QUIET_MS = 3 * 3_600_000;
 export const BLOCKS_PER_DAY = 86_400_000 / QUIET_MS;
 export const HISTORY_DAYS = 90;
 export const HISTORY_BLOCKS = HISTORY_DAYS * BLOCKS_PER_DAY;
+/** A week of blocks: how busy the site has been lately. */
 export const LEVEL_BLOCKS = 7 * BLOCKS_PER_DAY;
+/** False alarms a site may get in a month (30 days), at most. */
 export const BUDGET = 1;
 const BLOCKS_PER_MONTH = 30 * BLOCKS_PER_DAY;
+/** Fewer visits than this in 15 minutes is never a spike: not worth a buzz on someone's phone. */
 export const MIN_SPIKE = 5;
+/**
+ * The rule before this one. Still the rule until a site has 30 days, and for an owner who typed their own
+ * numbers.
+ */
 export const OLD_RULE = { factor: 3, minVisitors: 20 } as const;
 
+/**
+ * Which rank of n past blocks is the line: the most that keeps the expected false alarms within BUDGET a
+ * month.
+ */
 export const rankFor = (n: number): number => Math.floor(((n + 1) * BUDGET) / BLOCKS_PER_MONTH);
 
+/**
+ * For each block, the average of the busiest 15 minutes of the (up to) week of blocks before it; 0 for the
+ * first.
+ */
 export function levels(tops: readonly number[]): number[] {
   const out: number[] = [];
   let sum = 0;
@@ -25,11 +41,21 @@ export function levels(tops: readonly number[]): number[] {
   return out;
 }
 
+/** How busy 15 minutes were, for how busy the week before was. */
 export const scoreFor = (visits: number, level: number): number => (visits + 1) / (level + 1);
 
+/**
+ * The old fixed rule: 15 minutes at least `factor` times the same 15 minutes' 7-day average, and at least
+ * `min`.
+ */
 export const oldRule = (cur: number, base: number, factor: number, min: number): boolean =>
   cur >= min && cur >= factor * Math.max(base, 1);
 
+/**
+ * The owner's own numbers, exactly as typed. null: the automatic line. The old form always saved 3× and 20
+ * with the alert, typed or not, so that pair without `own: true` means "never changed" and moves to the
+ * automatic line.
+ */
 export function ownLine(c: Record<string, unknown>): { factor: number; minVisitors: number } | null {
   const has = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   if (c.own === false || (c.own !== true && !has(c.factor) && !has(c.minVisitors))) return null;
@@ -39,17 +65,28 @@ export function ownLine(c: Record<string, unknown>): { factor: number; minVisito
   return { factor, minVisitors };
 }
 
+// the site's blocks, kept with the alert
+
+/**
+ * What the alert keeps: each block's busiest 15 minutes (visits), from block `from` up to (not including)
+ * `to`.
+ */
 export interface History {
   from: number;
   to: number;
+  /** the first block with a visit: the week after it sets the level, and blocks before that don't count */
   since: number | null;
   tops: number[];
 }
 
+/** What the history says now. */
 export interface Learned {
+  /** how busy the last week was (the average block's busiest 15 minutes) */
   level: number;
+  /** the blocks that count, in order: their score, and their busiest 15 minutes in visits */
   scores: number[];
   visits: number[];
+  /** the line, as a score; null under 30 days */
   bar: number | null;
   rank: number;
 }
@@ -71,18 +108,22 @@ export function learn(h: History): Learned {
   return { level, scores, visits, bar, rank };
 }
 
+/** Whether 15 minutes with this many visits go over the learned line. */
 export const overLine = (l: Learned, cur: number): boolean =>
   l.bar !== null && cur >= MIN_SPIKE && scoreFor(cur, l.level) > l.bar;
 
+/** The fewest visits in 15 minutes that would go over the line now. */
 export const needs = (l: Learned): number | null =>
   l.bar === null ? null : Math.max(MIN_SPIKE, Math.floor(l.bar * (l.level + 1) - 1 + 1e-9) + 1);
 
+/** How many blocks that count had 15 minutes at least as busy as this, for their week. */
 export const timesSeen = (l: Learned, cur: number): number => {
   const s = scoreFor(cur, l.level);
   return l.scores.reduce((n, x) => n + (x >= s ? 1 : 0), 0);
 };
 
 const TIMES = ['never', 'once', 'twice'];
+/** "A 15 minutes like this happened twice in the last 90 days." */
 export function howUnusual(l: Learned, cur: number): string {
   const days = Math.max(1, Math.round(l.scores.length / BLOCKS_PER_DAY));
   const span =
@@ -95,6 +136,11 @@ export function howUnusual(l: Learned, cur: number): string {
 
 const blockOf = (ms: number): number => Math.floor(ms / QUIET_MS);
 
+/**
+ * Each 3-hour block's busiest 15 minutes, for blocks [fromBlock, toBlock): the visits with a page opened in
+ * the 15 minutes before each 5-minute step, as the check counts them. Each page view is in the three
+ * 15-minute windows that end on the next three 5-minute steps. Blocks with no visit are left out.
+ */
 async function blockTops(siteId: string, fromBlock: number, toBlock: number): Promise<Map<number, number>> {
   if (toBlock <= fromBlock) return new Map();
   const from = (fromBlock * QUIET_MS) / 1000;
@@ -116,6 +162,10 @@ async function blockTops(siteId: string, fromBlock: number, toBlock: number): Pr
   return new Map(rows.map((r) => [Number(r.b), Number(r.top)]));
 }
 
+/**
+ * The history brought up to the last whole block before `now`, reading only the blocks it doesn't have yet
+ * (97 days the first time, then a few hours at most). Blocks older than that are let go.
+ */
 export async function freshHistory(siteId: string, had: History | undefined, now: number): Promise<History> {
   const to = blockOf(now);
   const from = to - HISTORY_BLOCKS - LEVEL_BLOCKS;

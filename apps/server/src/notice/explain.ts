@@ -1,3 +1,12 @@
+/**
+ * Explain: the finding in plain words (Step 5). Templates only, no AI: every word comes from the facts, and
+ * the confidence words come from the evidence level (doubt.ts), never from a choice. "Because" appears only
+ * at the 'cause' level. A first-person hedge ("I'm not sure yet") is used on purpose: in a pre-registered
+ * study of 404 people it cut over-reliance on wrong answers.
+ *
+ * The order follows the research note's card: what changed (one number), compared with what, where, why (only
+ * if earned), how rare, and one next step.
+ */
 import type { Insight } from '../api/insights';
 import type { Metric } from './detect';
 import { dateText, weekdayName, type Check, type Level } from './doubt';
@@ -9,6 +18,7 @@ export const NAMES: Record<Metric, { name: string; unit: [string, string]; view:
   sales: { name: 'Sales', unit: ['sale', 'sales'], view: 'revenue' },
 };
 
+/** The one phrase per level; the verifier holds the words to it. */
 export const CONFIDENCE: Record<Level, string> = {
   cause: 'I’m sure this is real.',
   sure: 'I’m sure this is real.',
@@ -16,6 +26,7 @@ export const CONFIDENCE: Record<Level, string> = {
   unsure: 'I’m not sure yet:',
 };
 
+/** The facts a change finding stands on. Every number and name a sentence may use is here, and nothing else. */
 export interface ChangeFacts {
   kind: 'change';
   metric: Metric;
@@ -25,18 +36,24 @@ export interface ChangeFacts {
   expected: number;
   low: number;
   high: number;
+  /** |change| as a whole percent of normal */
   pct: number;
+  /** value ÷ normal, one decimal, used for rises of 2× or more */
   times: number;
   rare: { count: number; of: number };
   top: { dim: string; value: string; label: string; delta: number; change: number; normalWithout: boolean } | null;
+  /** no part explains half: said as "spread across the site" */
   spread: boolean;
   release: { day: string; sha: string; page: string; earned: boolean } | null;
   update: { name: string } | null;
+  /** the open doubt, in words, when the level is 'unsure' */
   doubt: string | null;
   level: Level;
+  /** every segment name the split saw: a sentence may only name the top one */
   labels: string[];
 }
 
+/** The facts of a data incident: the day's numbers can't be judged, and this is why. */
 export interface IncidentFacts {
   kind: 'tracking' | 'bots';
   metric: Metric;
@@ -54,6 +71,7 @@ const n = (x: number) => Math.round(x).toLocaleString('en-US');
 const plural = (count: number, [one, many]: [string, string]) => (Math.round(count) === 1 ? one : many);
 const hh = (h: number) => `${String(h % 24).padStart(2, '0')}:00`;
 
+/** Prepositions: "from Google", "on /pricing". */
 const where = (dim: string) => (dim === 'page' || dim === 'device' || dim === 'browser' ? 'on' : 'from');
 
 export interface Words {
@@ -170,6 +188,7 @@ const SUBJECT: Record<string, { dim: string; filter: string }> = {
   engine: { dim: 'source', filter: 'ai_engine' },
 };
 
+/** The dashboard's finding ("what we noticed"), from verified words. */
 export function toInsight(
   id: string,
   f: Facts,

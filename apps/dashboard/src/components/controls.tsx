@@ -20,6 +20,7 @@ export const PERIOD_LABELS: Record<Period, string> = {
   lastmonth: 'Last month',
   custom: 'Custom range',
 };
+/** The same dates in fewer words, for the phone row. */
 const SHORT_LABELS: Partial<Record<Period, string>> = {
   '24h': '24 hours',
   '7d': '7 days',
@@ -33,11 +34,13 @@ function isoDay(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** What the dates on screen are called. */
 function datesLabel(route: Route, tz: string, short = false): string {
   if (route.period === 'custom' && route.from) return rangeLabel(route.from, route.to ?? todayIn(tz), tz);
   return (short && SHORT_LABELS[route.period]) || PERIOD_LABELS[route.period];
 }
 
+/** Every choice of dates, and two of their own. */
 function DatesList({ close }: { close: () => void }) {
   const { route } = useApp();
   const [from, setFrom] = useState(route.from ?? isoDay(new Date(Date.now() - 13 * 86_400_000)));
@@ -66,7 +69,7 @@ function DatesList({ close }: { close: () => void }) {
             value={from}
             max={to}
             onChange={(e) => setFrom(e.target.value)}
-            className="omh-field h-9 min-w-0 !px-2 text-[15px]"
+            className="rt-field h-9 min-w-0 !px-2 text-[15px]"
             aria-label="From"
           />
           <input
@@ -75,7 +78,7 @@ function DatesList({ close }: { close: () => void }) {
             min={from}
             max={isoDay(new Date())}
             onChange={(e) => setTo(e.target.value)}
-            className="omh-field h-9 min-w-0 !px-2 text-[15px]"
+            className="rt-field h-9 min-w-0 !px-2 text-[15px]"
             aria-label="To"
           />
         </div>
@@ -95,6 +98,10 @@ function DatesList({ close }: { close: () => void }) {
   );
 }
 
+/**
+ * The dates. They stand at the right edge, so their list opens to the left. `compact` (the phone row): no
+ * step arrows.
+ */
 export function PeriodPicker({ compact = false }: { compact?: boolean }) {
   const { route, site } = useApp();
   const prev = stepPeriod(route, site.timezone, -1);
@@ -154,6 +161,10 @@ const KEYS: ReadonlyArray<[Period, string]> = [
   ['12m', 'Y'],
 ];
 
+/**
+ * The dashboard's dates: a day, a week, a month or a year at one press, and every other choice behind the
+ * calendar.
+ */
 export function DateKeys() {
   const { route, site } = useApp();
   const own = KEYS.some(([p]) => p === route.period);
@@ -197,6 +208,7 @@ export function DateKeys() {
   );
 }
 
+/** Text shown for a filter value. */
 function filterValueLabel(dim: string, v: string, linkLabel?: (id: string) => string | undefined): string {
   if (dim === 'channel') return channelLabel(v);
   if (dim === 'country') return countryName(v);
@@ -228,13 +240,23 @@ interface Segment {
   filters: Record<string, string>;
 }
 
+/**
+ * Adding a filter as one small key: at the top of the dashboard, and on a phone beside the dates of any
+ * screen.
+ */
 export function FilterKey() {
   const { route } = useApp();
   return <AddFilter small onAdd={(d, v) => navigate({ filters: { ...route.filters, [d]: v } })} />;
 }
 
+/**
+ * Active filters as chips. On the dashboard that's all there is: you narrow it down by pressing a row (a
+ * source, a country, a page), never through a menu of menus. Other screens also get "add filter" and saved
+ * segments.
+ */
 export function FilterBar({ simple = false }: { simple?: boolean }) {
   const { route, base, canEdit, isShare } = useApp();
+  // Phones add filters from the small button in the top row (share pages have no such row).
   const tools = isShare ? '' : 'max-lg:hidden';
   const filters = route.filters;
   const goals = useData<{ goals: Array<{ id: string; name: string }> }>(`${base}/goals?period=30d`);

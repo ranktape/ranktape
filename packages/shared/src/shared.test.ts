@@ -42,6 +42,7 @@ describe('classifyTraffic', () => {
       channel: 'ai_search',
       aiEngine: 'ChatGPT',
     });
+    // Any AI tool that tags a link with its own address.
     expect(t(null, 'https://mysite.com/?utm_source=genspark.ai')).toMatchObject({
       channel: 'ai_search',
       aiEngine: 'Genspark',
@@ -64,6 +65,7 @@ describe('classifyTraffic', () => {
     expect(t('android-app://com.microsoft.copilot/')).toMatchObject({ aiEngine: 'Copilot' });
     expect(t('android-app://com.deepseek.chat/')).toMatchObject({ aiEngine: 'DeepSeek' });
     expect(t('android-app://ai.x.grok/')).toMatchObject({ aiEngine: 'Grok' });
+    // An app we don't know stays what it was.
     expect(t('android-app://com.example.notes/')).toMatchObject({ channel: 'referral' });
   });
   test('newer AI places', () => {
@@ -103,6 +105,7 @@ describe('classifyTraffic', () => {
       via: 'app',
     });
     expect(g(null, undefined, UA.google)).toMatchObject({ channel: 'ai_search', aiEngine: 'Google AI', via: 'in_app' });
+    // Without the words it is a plain Google search, and other sites that point at words are not Google.
     expect(g('https://www.google.com/', undefined, '', '')).toMatchObject({
       channel: 'organic_search',
       source: 'Google',
@@ -110,10 +113,12 @@ describe('classifyTraffic', () => {
     expect(g('https://www.bing.com/')).toMatchObject({ channel: 'organic_search', source: 'Bing' });
     expect(g('https://someblog.dev/post')).toMatchObject({ channel: 'referral' });
     expect(g('https://images.google.com/')).toMatchObject({ channel: 'organic_search' });
+    // An ad or the owner's own tag still wins.
     expect(g('https://www.google.com/', 'https://mysite.com/?gclid=abc')).toMatchObject({ channel: 'paid_search' });
     expect(g('https://www.google.com/', 'https://mysite.com/?utm_source=newsletter&utm_medium=email')).toMatchObject({
       channel: 'email',
     });
+    // Other AI tools keep their own names.
     expect(g('https://chatgpt.com/')).toMatchObject({ channel: 'ai_search', aiEngine: 'ChatGPT' });
   });
   test('search engines', () => {
@@ -166,6 +171,7 @@ describe('classifyTraffic', () => {
       source: 'Google app',
       via: 'app',
     });
+    // Unknown apps are still shown, not lost.
     expect(t('android-app://com.example.reader/')).toMatchObject({
       channel: 'referral',
       source: 'com.example.reader',
@@ -175,6 +181,7 @@ describe('classifyTraffic', () => {
   test('who sent a visitor, the way a person says it', () => {
     expect(senderName('com.linkedin.android')).toEqual({ name: 'LinkedIn app', brand: 'LinkedIn' });
     expect(senderName('com.google.android.googlequicksearchbox')).toEqual({ name: 'Google app', brand: 'Google app' });
+    // The addresses platforms put in front of every link.
     expect(
       [
         't.co',
@@ -187,6 +194,7 @@ describe('classifyTraffic', () => {
         'out.reddit.com',
       ].map((h) => senderName(h).name),
     ).toEqual(['X (Twitter)', 'LinkedIn', 'Facebook', 'Facebook', 'Instagram', 'Threads', 'Messenger', 'Reddit']);
+    // A website is its own name, and an app we don't know is shown as it came.
     expect(senderName('someblog.dev')).toEqual({ name: 'someblog.dev', brand: null });
     expect(senderName('reddit.com')).toEqual({ name: 'reddit.com', brand: null });
     expect(senderName('com.example.reader')).toEqual({ name: 'com.example.reader', brand: null });
@@ -273,11 +281,16 @@ describe('classifyTraffic', () => {
       channel: 'organic_social',
       source: 'Zalo',
     });
+    // The QQ messenger on Android runs on the QQ browser's engine and says both names: it is still the
+    // messenger.
     expect(
       from(`${android} MQQBrowser/6.2 TBS/045130 V1_AND_SQ_8.2.8_1346_YYB_D QQ/8.2.8.4440 NetType/WIFI`),
     ).toMatchObject({ source: 'QQ', via: 'in_app' });
   });
   test('a browser is not an app: these stay with no trail', () => {
+    // The QQ and Yandex browsers are browsers. Someone typing an address into one came by themselves. So are
+    // the search apps people browse with all day (Yandex, Naver, Baidu, Bing): being inside one is not a
+    // search.
     const android =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/141.0 Mobile Safari/537.36';
     const stays = [
@@ -293,6 +306,8 @@ describe('classifyTraffic', () => {
     for (const ua of stays)
       expect(t(null, undefined, ua)).toMatchObject({ channel: 'direct', source: 'Direct', via: '' });
   });
+  // Google's own words: "The parameter is only added to organic links in Search generative AI features; it
+  // isn't added to links from Google Ads."
   test("Google's own mark for a click from its AI answers (people in the UK) names it, unless another website sent them", () => {
     const at = (url: string, referrer: string | null, ua?: string) => {
       const u = new URL(url);
@@ -310,26 +325,33 @@ describe('classifyTraffic', () => {
       aiEngine: 'Google AI',
       via: 'app',
     });
+    // A private window hides where the click was; the mark still says it.
     expect(at(page, null)).toMatchObject({ channel: 'ai_search', aiEngine: 'Google AI', via: 'click_id' });
+    // A shop's own mark for free listings doesn't take it back, and neither does the site's tag on its Google
+    // profile.
     expect(at('https://mysite.com/?srsltid=AfmBOoq&googsrc=ai-uk', 'https://www.google.com/').aiEngine).toBe(
       'Google AI',
     );
     expect(
       at('https://mysite.com/?utm_source=gbp&utm_medium=organic&googsrc=ai-uk', 'https://www.google.com/').aiEngine,
     ).toBe('Google AI');
+    // The address copied out of the bar and posted somewhere: those people came from there.
     expect(at(page, 'https://t.co/abc')).toMatchObject({ channel: 'organic_social', source: 'X (Twitter)' });
     expect(at('https://mysite.com/?googsrc=ai-uk&utm_source=newsletter&utm_medium=email', null).channel).toBe('email');
+    // An ad is an ad, and a value that isn't about AI says nothing.
     expect(at('https://mysite.com/?gclid=x1&googsrc=ai-uk', 'https://www.google.com/').channel).toBe('paid_search');
     expect(at('https://mysite.com/?googsrc=web', 'https://www.google.com/')).toMatchObject({
       channel: 'organic_search',
       source: 'Google',
     });
+    // The flight recorder keeps the mark, so a visit read again later says the same.
     const kept = new URL('https://mysite.com/');
     for (const [k, v] of campaignQuery(new URL(page))) kept.searchParams.append(k, v);
     expect(at(kept.href, null).aiEngine).toBe('Google AI');
   });
 
   test('the ids search engines and email tools put on a link', () => {
+    // Google and Yandex mark some unpaid results. With no other sign, the id says where the click was.
     expect(t(null, 'https://mysite.com/shoes?srsltid=AfmBOoq')).toMatchObject({
       channel: 'organic_search',
       source: 'Google',
@@ -340,6 +362,7 @@ describe('classifyTraffic', () => {
       source: 'Yandex',
       via: 'click_id',
     });
+    // When the browser does say, that wins.
     expect(t('https://www.bing.com/', 'https://mysite.com/?srsltid=AfmBOoq')).toMatchObject({
       channel: 'organic_search',
       source: 'Bing',
@@ -353,6 +376,7 @@ describe('classifyTraffic', () => {
       channel: 'organic_social',
       source: 'WhatsApp',
     });
+    // It is not an ad, and it does not turn a Google answer into something else.
     expect(t('https://www.google.com/', 'https://mysite.com/?srsltid=AfmBOoq')).toMatchObject({
       channel: 'organic_search',
       source: 'Google',
@@ -405,6 +429,7 @@ describe('classifyTraffic', () => {
     expect(
       readCampaign(new URL('https://mysite.com/?mtm_campaign=spring&mtm_kwd=boots&mtm_content=top')).utm,
     ).toMatchObject({ campaign: 'spring', term: 'boots', content: 'top' });
+    // a UTM tag still wins when both are there
     expect(readCampaign(new URL('https://mysite.com/?utm_source=x&mtm_source=y')).utm.source).toBe('x');
   });
   test('a tab left open is told apart from someone arriving', () => {
@@ -415,6 +440,7 @@ describe('classifyTraffic', () => {
       via: 'reopen',
     });
     expect(classifyTraffic({ ...base })).toMatchObject({ channel: 'direct', via: '' });
+    // Only when nothing else is known: a reloaded page that still says where it came from keeps saying it.
     expect(classifyTraffic({ ...base, referrer: 'https://www.google.com/', reopened: true })).toMatchObject({
       channel: 'organic_search',
       source: 'Google',
@@ -428,7 +454,9 @@ describe('classifyTraffic', () => {
   test('a link that hides its name is told apart from somebody typing the address', () => {
     const base = { pageHost: 'mysite.com', utm: {}, ua: UA.chrome, sent: true };
     expect(classifyTraffic(base)).toMatchObject({ channel: 'direct', source: 'Direct', via: 'sent' });
+    // A tab reloaded keeps the browser's old word, but nobody arrived.
     expect(classifyTraffic({ ...base, reopened: true })).toMatchObject({ channel: 'direct', via: 'reopen' });
+    // Anything that names the place wins.
     expect(classifyTraffic({ ...base, utm: { source: 'chatgpt.com' } })).toMatchObject({
       channel: 'ai_search',
       source: 'ChatGPT',
@@ -446,6 +474,7 @@ describe('classifyTraffic', () => {
       channel: 'affiliate',
       source: 'Affiliate · Impact',
     });
+    // ?via=twitter is a platform, not a partner.
     expect(t(null, 'https://mysite.com/?via=twitter')).toMatchObject({
       channel: 'organic_social',
       source: 'X (Twitter)',
@@ -483,6 +512,7 @@ describe('classifyTraffic', () => {
     expect(t('https://www.paypal.com/checkoutnow')).toMatchObject({ channel: 'internal' });
     expect(t('https://accounts.google.com/o/oauth2')).toMatchObject({ channel: 'internal' });
     expect(t('https://github.com/login/oauth/authorize')).toMatchObject({ channel: 'internal' });
+    // The company's public site is a normal referrer, and a tag always wins.
     expect(t('https://stripe.com/customers')).toMatchObject({ channel: 'referral', source: 'stripe.com' });
     expect(t('https://checkout.stripe.com/', 'https://mysite.com/?utm_source=stripe-page')).toMatchObject({
       channel: 'referral',
@@ -520,6 +550,7 @@ describe('readerApp', () => {
     expect(app('meta-externalfetcher/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)')).toBe(
       'Meta AI',
     );
+    // Anything without an app of its own is named after its company.
     expect(readerApp('Some-New-Reader', 'Acme')).toBe('Acme');
   });
 });
@@ -590,6 +621,7 @@ describe('detectBot', () => {
       ).isBot,
     ).toBe(false);
   });
+  // Google's own fetchers write "Google-" and a capital ("Google-Read-Aloud", "Google-Extended").
   test('only "Google-" with a capital is a Google fetcher', () => {
     const chrome =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -611,6 +643,7 @@ describe('detectBot', () => {
       'Mozilla/5.0 (Linux; Android 10; BQ-5046L Build/QP1A.190711.020; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/81.0.4044.138 Mobile Safari/537.36 YandexSearch/21.71',
     ])
       expect([ua, detectBot(ua).isBot]).toEqual([ua, false]);
+    // A robot that dresses as a phone still names itself after the brackets.
     expect(
       detectBot(
         'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',

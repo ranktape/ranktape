@@ -4,10 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CliError, dim, note } from './ui';
 
+/**
+ * The AI that does the tasting is one you already have: Claude Code, Codex, Gemini CLI, Ollama or a key. Each
+ * question is a new one with no memory, no tools and no files, from an empty folder, because what it reads
+ * was written by strangers.
+ */
 export interface Taster {
   id: string;
+  /** for a sentence: "Claude picked" */
   name: string;
   ask(system: string, prompt: string): Promise<string>;
+  /** its own web search, when it has one: the addresses people get for a question */
   search?(question: string): Promise<string[]>;
 }
 
@@ -20,6 +27,10 @@ export type Runner = (
 
 const LONGEST = 120_000;
 
+/**
+ * Runs a program with its question on standard input, never through a shell: a page's words can't become a
+ * command.
+ */
 export const runIt: Runner = (cmd, args, input, cwd) =>
   new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -54,6 +65,7 @@ const firstLine = (s: string): string =>
     ?.trim()
     .slice(0, 200) ?? '';
 
+/** The JSON in a program's output, which may talk before it. */
 function jsonIn<T>(text: string): T | null {
   const from = text.search(/^\s*\{/m);
   if (from < 0) return null;
@@ -64,6 +76,7 @@ function jsonIn<T>(text: string): T | null {
   }
 }
 
+/** Addresses in an answer, each once, in the order they came. */
 export const linksIn = (text: string): string[] => [
   ...new Set((text.match(/https?:\/\/[^\s"'<>)\]\\,]+/g) ?? []).map((u) => u.replace(/[.;:]+$/, ''))),
 ];
@@ -116,6 +129,9 @@ export function codex(run: Runner = runIt, model?: string): Taster {
   const call = (system: string, prompt: string, search: 'disabled' | 'live') =>
     inEmptyFolder(async (dir) => {
       const file = join(dir, 'answer.txt');
+      // Without the person's own settings: those bring their connected tools, and a stranger's words must not
+      // sit next to them. The search is a setting and not the newer --web-search, which an older Codex would
+      // refuse to start with.
       const args = [
         'exec',
         '--ignore-user-config',
@@ -155,6 +171,7 @@ export function gemini(run: Runner = runIt, model?: string): Taster {
           `${system}\n\n${prompt}`,
           dir,
         );
+        // The answer comes on one channel, a refusal on the other.
         for (const text of [r.out, r.err]) {
           const said = jsonIn<{ response?: string; error?: { message?: string } }>(text);
           if (said?.response) return said.response;
@@ -200,6 +217,7 @@ export function ollama(model: string, base = 'http://127.0.0.1:11434', post: Sen
         },
         {},
       )) as { message?: { content?: string } };
+      // A model that thinks out loud first: only what comes after counts.
       return (r.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
     },
   };
@@ -220,6 +238,7 @@ export function anthropic(key: string, model = 'claude-haiku-5-5', post: Send = 
   };
 }
 
+/** OpenAI, or anything that speaks like it (OPENAI_BASE_URL). */
 export function openai(key: string, model: string, base = 'https://api.openai.com/v1', post: Send = send): Taster {
   return {
     id: 'openai',
@@ -243,6 +262,10 @@ export function openai(key: string, model: string, base = 'https://api.openai.co
 
 export const TASTERS = ['claude', 'codex', 'gemini', 'ollama', 'anthropic', 'openai'] as const;
 
+/**
+ * The first model Ollama has here, or why there is none: most people don't have it, and those who do forget
+ * to start it.
+ */
 export async function ollamaModel(base = 'http://127.0.0.1:11434'): Promise<{ model: string } | { why: string }> {
   try {
     const r = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(800) });
@@ -255,6 +278,11 @@ export async function ollamaModel(base = 'http://127.0.0.1:11434'): Promise<{ mo
   }
 }
 
+/**
+ * The one that writes. Tasting is a small job done many times, so a small model does it; a page is written
+ * once or twice and read by people, so it gets the bigger model of the same AI. Yours, when you named one
+ * with --model or --writer.
+ */
 export async function writerFor(
   taster: Taster,
   named?: string,
@@ -283,6 +311,7 @@ export async function writerFor(
   };
 }
 
+/** The AI asked for, or the first one that is here. */
 export async function findTaster(
   want?: string,
   model?: string,

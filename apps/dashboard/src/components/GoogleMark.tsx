@@ -1,3 +1,4 @@
+/** Google's "G", in Google's own colours (its sign-in branding asks for the mark unchanged). */
 export function GoogleMark({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden>

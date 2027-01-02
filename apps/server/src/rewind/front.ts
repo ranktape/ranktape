@@ -2,22 +2,45 @@ import { asMeant, hasInside, NOT_SAID, onePass } from '@ranktape/engine';
 import { A_SAYING, elsewhere, headed, madeBy, named, priceIn, said, sells } from './asks';
 import { kindOf, pageOf, type Kind, type Page } from './kinds';
 
+/**
+ * The home page as it was that day: what it called itself, its big words, and what it led to.
+ *
+ * The old copies hold every kind of page there ever was, broken ones and traps among them, and this server
+ * does one thing at a time. So a page is read once, from its first letter to its last (the engine's
+ * onepass.ts), and others get a turn in between.
+ */
 export interface Front {
   title: string;
+  /** the big words on it */
   big: string;
   links: Page[];
+  /**
+   * What it says itself, each with its words: a price in the middle of a text ("$9 a month"), a part with a
+   * heading ("Simple pricing"), a button ("Pricing"), or a door at somebody else's address (its Discord).
+   */
   says: Array<[Kind, string]>;
 }
 
+/**
+ * One more when a first page is read in another way, by this file, asks.ts or kinds.ts. What was read before,
+ * in old copies and on today's pages, is then read again.
+ */
 export const READER = 4;
 
 const MOST_LINKS = 200;
+/** Addresses looked at to find those: a page may repeat one link a hundred thousand times. */
 const MOST_TRIED = 5_000;
+/** This many letters in a row, each in a tag of its own, are a word spelled out. */
 const SPELLED = 4;
+/** Letters of a headline worth keeping. One that is never closed would go on to the end of the page. */
 const LONG_LINE = 4_000;
+/** Pieces read before the others get a turn. */
 const A_BREATH = 4_000;
+/** Text is looked through this many letters at a time. */
 const A_LOOK = 6_000;
+/** The words on a link or a button that are looked at. A longer one is a card, not a name. */
 const A_NAME = 80;
+/** This many questions with a heading each are a list of questions, whatever stands above them. */
 const A_LIST = 3;
 
 const attribute = (name: string) =>
@@ -64,6 +87,7 @@ const letters = (text: string): string =>
         )
       : (ENTITIES[e.toLowerCase()] ?? m),
   );
+/** Without the marks nobody sees, and with one space where there were many. */
 const tidied = (text: string): string =>
   text
     .replace(/[\u200b\u2060\ufeff\u00ad]/g, '')
@@ -71,12 +95,18 @@ const tidied = (text: string): string =>
     .trim();
 const plain = (text: string): string => tidied(letters(text));
 
+/**
+ * The words of a headline, from the pieces it is written in. A word often stands in a tag of its own, so
+ * pieces are kept apart; but where each letter does ("w", "o", "r", "d", to move them one by one), they are a
+ * word again.
+ */
 function sentence(pieces: string[]): string {
   const out: string[] = [];
   let run: string[] = [];
   const end = () => {
     const spelled = run.filter((p) => p.trim()).length;
     const gaps = run.length - spelled;
+    // A gap after every letter is only how the page was typed; a gap now and then is between two words.
     if (spelled >= SPELLED) out.push(run.map((p) => (p.trim() ? p : gaps >= spelled - 1 ? '' : ' ')).join(''));
     else out.push(...run);
     run = [];
@@ -93,33 +123,44 @@ function sentence(pieces: string[]): string {
   return tidied(out.join(' ')).replace(/ (?=[.,!?;:…](?: |$))/g, '');
 }
 
+/** A heading while it is being read. */
 interface Line {
   tag: string;
+  /** its name for people who listen to the page */
   told: string;
   heard: string[];
   all: string[];
   long: number;
+  /** inside something the page hides from listeners: which tag, and how many of them deep */
   hides: string;
   deep: number;
+  /** a link, or with a link in it: the title of an article, more often than not */
   linked: boolean;
 }
 
 const HEADING = /^h[1-6]$/;
+/** What else can hold a question of a list of questions. */
 const ENTRY = new Set(['summary', 'dt']);
 
+/** A link, a button, or one entry of a list while its words are being read. */
 interface Door {
   tag: string;
+  /** its name for people who listen to the page */
   told: string;
   words: string;
+  /** where a link leads, as it is written there */
   to: string;
+  /** "made by" stands right before it */
   maker: boolean;
 }
+/** "For freelancers" is who it is for. "For free", "For Android" and "For example" are not. */
 const FOR_WHOM =
   /^for (?!(more|example|free|sale|rent|the|your|a|an|every|all|any|only|just|now|each|us|you|me|ios|iphone|ipad|android|mac|macos|windows|linux|desktop|mobile|web|chrome|firefox|safari|slack|figma)\b)[\p{L}\p{N}]/iu;
 
 export function* readFront(html: string, site: string): Generator<undefined, Front, undefined> {
   const links = new Map<string, Page>();
   const says = new Map<Kind, string>();
+  /** questions that stand as a heading, and parts called "For freelancers" */
   const questions = new Set<string>();
   const forWhom = new Set<string>();
   let title: string | null = null;
@@ -145,6 +186,10 @@ export function* readFront(html: string, site: string): Generator<undefined, Fro
     price ??= priceIn(now);
     text = text.slice(-A_SAYING);
   };
+  /**
+   * One line that stands by itself: a heading, or an entry of a list. The title of an article is a link, and
+   * asks nobody.
+   */
   const stands = (words: string, inLink: boolean) => {
     found(inLink ? named(words, site) : headed(words, site), words);
     if (inLink || words.length > 120) return;
@@ -159,6 +204,7 @@ export function* readFront(html: string, site: string): Generator<undefined, Fro
     else {
       found(named(words, site, door.to), words);
       buy ||= sells(words);
+      // An entry that opens when it is pressed is a button.
       if (door.tag === 'button' && /\?$/.test(words)) stands(words, false);
     }
     door = null;
@@ -172,6 +218,7 @@ export function* readFront(html: string, site: string): Generator<undefined, Fro
         continue;
       }
       for (let from = p.from; from < p.to; from += A_LOOK) {
+        // Two pieces are two words. One long piece, cut to be looked through, is not.
         text += `${from === p.from ? ' ' : ''}${html.slice(from, Math.min(p.to, from + A_LOOK))}`;
         if (text.length < A_LOOK) continue;
         lookThrough();
@@ -189,6 +236,7 @@ export function* readFront(html: string, site: string): Generator<undefined, Fro
     }
     titled = p.tag === 'title' && p.is === 'open';
     const heading = HEADING.test(p.tag);
+    // A heading that was never closed ends where the next one starts, as it does in a browser.
     if (line && (p.is === 'close' ? p.tag === line.tag : heading)) {
       const words = asMeant(line.told, sentence(line.heard), sentence(line.all));
       if (line.tag === 'h1') big ||= words;
@@ -209,6 +257,7 @@ export function* readFront(html: string, site: string): Generator<undefined, Fro
       href = valueOf(inside, HREF);
       linked = true;
       if (line) line.linked = true;
+      // Looked at only where it can be: "by" right before the link.
       maker = !says.has('about') && /\b(by|of)(\s|&nbsp;|&#160;)*$/i.test(last) && madeBy(plain(text.slice(-240)));
       if (links.size < MOST_LINKS && tried++ < MOST_TRIED) {
         const to = linkOf(href, site);
@@ -247,6 +296,10 @@ export function* readFront(html: string, site: string): Generator<undefined, Fro
   return { title: (title ?? '').slice(0, 160), big: big.slice(0, 160), links: [...links.values()], says: [...says] };
 }
 
+/**
+ * Where a link leads: a page of the site, a part of this one that says what it is ("#pricing"), or its
+ * Discord.
+ */
 function linkOf(href: string, site: string): Page | Kind | null {
   if (!href) return null;
   let to: URL;
@@ -262,6 +315,7 @@ function linkOf(href: string, site: string): Page | Kind | null {
   return to.hash.length > 1 && kindOf(part, site) ? part : null;
 }
 
+/** "discord.gg/abc" in "https://discord.gg/abc?x=1". */
 const hostIn = (href: string): string =>
   plain(href)
     .replace(/^https?:\/\/(www\.)?/i, '')

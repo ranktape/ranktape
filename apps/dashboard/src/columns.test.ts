@@ -10,6 +10,7 @@ const point = (bucket: string, visitors: number, revenue = 0) => ({
   pageviews: visitors * 2,
   revenue,
 });
+/** `n` days ending on `last`, and as many `back` days earlier. */
 const days = (last: string, n: number, back: number, now = (_: number) => 10, then = (_: number) => 10) => ({
   points: Array.from({ length: n }, (_, i) => point(day(last, i - n + 1), now(i), now(i) * 5)),
   previous: Array.from({ length: n }, (_, i) => point(day(last, i - n + 1 - back), then(i), then(i) * 5)),
@@ -38,6 +39,7 @@ describe('the columns of a period', () => {
     ]);
   });
   test('a weekday is never drawn against another one', () => {
+    // 30 days before 1 January is a Wednesday, and that is a Friday.
     const { points, previous } = days('2027-01-01', 30, 30);
     expect(columnsOf(points, previous, 'day', 'visitors').columns.every((c) => c.before === null)).toBe(true);
     const fair = days('2027-01-01', 30, 28);
@@ -46,6 +48,7 @@ describe('the columns of a period', () => {
   test('the days before anybody was counted are not zeros', () => {
     const { points, previous } = days('2027-01-01', 7, 7);
     const { columns } = columnsOf(points, previous, 'day', 'visitors', { since: '2026-12-21' });
+    // The first day itself was only counted from the first visit on.
     expect(columns.map((c) => c.before)).toEqual([null, null, null, 10, 10, 10, 10]);
   });
   test('30 days: each its own column, named once a week, the newest always', () => {
@@ -74,6 +77,7 @@ describe('the columns of a period', () => {
     expect(people.columns.at(-1)).toMatchObject({ key: '2026-12-26', last: '2027-01-01', now: 14, before: 7 });
     const money = columnsOf(points, previous, 'day', 'revenue').columns;
     expect(money.at(-1)).toMatchObject({ now: 7 * 70, before: 7 * 35 });
+    // The first has the six days that are left.
     expect(money[0]!.now).toBe(6 * 70);
     expect(people.columns.map((c) => c.label).filter(Boolean)).toEqual(['Oct', 'Nov', 'Dec']);
   });
@@ -121,6 +125,7 @@ describe('the columns of a period', () => {
     expect(each).toBe('hour');
     expect(columns.filter((c) => c.label).map((c) => c.label)).toEqual(['00:00', '06:00', '12:00', '18:00']);
     expect(columns[5]).toMatchObject({ now: 5, before: 10 });
+    // Where the clocks changed an hour stands beside another: then it is held against nothing.
     expect(columnsOf(points, previous.slice(1), 'hour', 'visitors').columns.every((c) => c.before === null)).toBe(true);
   });
   test('nothing to compare with', () => {

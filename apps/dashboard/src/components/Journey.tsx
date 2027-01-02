@@ -7,6 +7,7 @@ import { GO, stageFill, type StageId } from '../journeyGo';
 import { Icon } from './icons';
 import { ErrorNote, Tip } from './ui';
 
+/** What GET /:site/journey answers (apps/server/src/journey/journey.ts). */
 interface Milestone {
   id: string;
   stage: StageId;
@@ -16,6 +17,7 @@ interface Milestone {
 }
 interface JourneyData {
   startedAt: number;
+  /** whole days since the start: 0 on the first day (the card says "Day 1") */
   day: number;
   stage: StageId;
   stages: Array<{ id: StageId; label: string; fromDay: number; done: number; of: number; current: boolean }>;
@@ -24,6 +26,12 @@ interface JourneyData {
   sentence: string;
 }
 
+/**
+ * The growth journey: five stretches of time from the first day to the first year, each with the milestones a
+ * site usually meets there. A dot fills only when the thing really happened (its date is in the tip). One
+ * line below says the next step and where it is done. Nothing moves after the first look: the track grows
+ * once, the dots arrive once.
+ */
 export function JourneyCard() {
   const { base } = useApp();
   const near = useOnscreen<HTMLElement>('journey');
@@ -145,6 +153,7 @@ export function JourneyCard() {
   );
 }
 
+/** Before the answer comes: the bare track, so the card keeps its shape and only fills in. */
 const SKELETON: Array<{ id: StageId; label: string; fromDay: number; current: boolean }> = [
   { id: 'day', label: 'Day 1', fromDay: 0, current: false },
   { id: 'week', label: 'Week 1', fromDay: 7, current: false },

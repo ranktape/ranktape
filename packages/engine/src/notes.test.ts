@@ -119,6 +119,7 @@ describe('what a finding says', () => {
       tone: 'fact',
       says: '10 of 11 search and AI readers got in. The rest got no clear answer.',
     });
+    // A reader that only trains is the owner's own choice: keeping it out is no gap.
     expect(doorsNote(probe().map((b) => (b.bot.purpose === 'training' ? { ...b, allowed: false } : b)))).toMatchObject({
       tone: 'good',
     });
@@ -200,6 +201,7 @@ describe('what a finding says', () => {
   });
 });
 
+/** A small pretend internet: one site, and search boxes that take their time. */
 function internet(o: { boxMs?: number; robots?: string } = {}): { fetcher: Fetcher; asked: string[] } {
   const asked: string[] = [];
   const html = (body: string, status = 200) => ({ status, body, type: 'text/html' });
@@ -266,9 +268,12 @@ describe('findings arrive while the test runs', () => {
     const total = performance.now() - t0;
     const at = (id: Note['id']) => came.find((c) => c.note.id === id)!.at;
     expect(came.map((c) => c.note.id).slice(0, 2)).toEqual(['home', 'words']);
+    // The searches take many questions, one after another. Everything about the site itself is out long
+    // before.
     for (const id of ['home', 'words', 'pages', 'doors', 'name', 'kind'] as const)
       expect(at(id)).toBeLessThan(at('searches'));
     expect(at('doors')).toBeLessThan(total / 2);
+    // And the report keeps them, in the order they came.
     expect(report.notes).toEqual(came.map((c) => c.note));
   });
 
@@ -309,6 +314,7 @@ describe('findings arrive while the test runs', () => {
     const check = (id: string) => report.checks.find((c) => c.id === id)!;
     expect(note('home').seen).toEqual(['Invoices that get paid']);
     expect(check('no-js').title).toContain(`${note('words').says.match(/\d+/)![0]} words`);
+    // "/gone" is a dead link; "/account" asks for a sign-in, and that is not one.
     expect(note('pages')).toMatchObject({ tone: 'gap', says: '1 link on your site leads nowhere.', seen: ['/gone'] });
     expect(check('broken-links').title).toBe('1 link on your site is broken');
     const [fits, have] = note('searches').says.match(/\d+/g)!;
@@ -320,6 +326,7 @@ describe('findings arrive while the test runs', () => {
     const report = await runTest({ url: 'https://acme.test', fetcher, pauseMs: 0, noSearch: true });
     expect(report.notes!.find((n) => n.id === 'doors')).toMatchObject({ tone: 'gap', seen: ['ChatGPT search'] });
     expect(report.checks.find((c) => c.id === 'ai-robots')!.title).toContain('ChatGPT search');
+    // Nothing was asked of search boxes, so nothing is claimed about them.
     expect(report.notes!.some((n) => n.id === 'name' || n.id === 'searches')).toBe(false);
   });
 
@@ -349,6 +356,7 @@ describe('findings arrive while the test runs', () => {
       return fetcher(url, opts);
     };
     let kind = 0;
+    // One page is read, so its three links are only checked.
     await runTest({
       url: 'https://acme.test',
       fetcher: slowLinks,
@@ -377,6 +385,7 @@ describe('findings arrive while the test runs', () => {
     };
     const suggest = makeSuggester(web, { delayMs: 0 });
     for (const q of ['a', 'b', 'c', 'd']) expect(await suggest(q, 'bing')).toBeNull();
+    // Two silences cost two waits, not four.
     expect(asked.length).toBe(2);
     expect(await suggest('a', 'google')).toEqual(['q one']);
   });

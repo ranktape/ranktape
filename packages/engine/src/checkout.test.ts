@@ -165,6 +165,8 @@ describe('what real sites do', () => {
   });
 
   test('an app that draws itself is not said to sell nothing: its buttons are not in what we were given', async () => {
+    // The words are its host's plain copy (plaincopy.ts). A button that is no link is left out of such a
+    // copy.
     const filled = putBack(
       '<html><body><div id="root"></div><script src="/a.js"></script></body></html>',
       `# Boots\n\n${words}\n\nAdd to cart`,
@@ -291,6 +293,7 @@ describe('what real sites do', () => {
       cart: 'unknown:turned_away',
       checkout: 'unknown',
     });
+    // A page that is simply missing is a different thing.
     const gone = await checkCheckout(
       ORIGIN,
       site({
@@ -318,7 +321,9 @@ describe('what real sites do', () => {
         redirected: false,
       };
     };
+    // Only AI shoppers are turned away: that's a fact about the site.
     expect(state(await checkCheckout(ORIGIN, fetcher)).door).toBe('fail:bot_check');
+    // A browser is turned away as well: it says nothing about AI shoppers.
     const first = fetcher;
     let homeAsked = 0;
     const later: Fetcher = async (url, o) => {

@@ -11,9 +11,14 @@ interface NoticeAnswer {
   facts: { recordings: boolean; privatePages: boolean; payments: boolean };
 }
 
+/**
+ * A ready-made notice for visitors, for India's data rules (apps/server/src/legal/notice.ts): written from
+ * what RankTape really keeps on this site, with this site's own switches, and a "Stop counting my visits"
+ * button under it. The owner types their name and an email; nothing is saved but in this browser.
+ */
 export function NoticeTab() {
   const { base, site } = useApp();
-  const key = `omh_notice_${site.id}`;
+  const key = `rt_notice_${site.id}`;
   const [form, setForm] = useState<{ owner: string; contact: string }>(() => {
     try {
       return { owner: site.name, contact: '', ...JSON.parse(localStorage.getItem(key) ?? '{}') };
@@ -21,6 +26,7 @@ export function NoticeTab() {
       return { owner: site.name, contact: '' };
     }
   });
+  // Asked a moment after typing stops, so each key press isn't a question.
   const [asked, setAsked] = useState(form);
   useEffect(() => {
     const t = setTimeout(() => {

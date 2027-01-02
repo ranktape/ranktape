@@ -14,13 +14,20 @@ import type { SavedGaps } from './gaps';
 import { library, namedByAi } from './traffic';
 import { orElse, tell } from '../lib/fellback';
 
+/**
+ * Can a shopping AI buy from this site? Walked for real, kept, and walked again every week, so a change shows
+ * up by itself.
+ */
 export interface CheckoutCheck extends CheckoutRoad {
   at: number;
+  /** how many steps passed each time, oldest first */
   history: Array<{ at: number; passed: number }>;
 }
 
+/** What a rival's public pages show, walked up to the price. Never their cart. */
 interface RivalLooks {
   at: number;
+  /** priceSeen: the price the test read on their pages, for when their road found none */
   rows: Array<{ name: string; url: string; priceSeen?: string; road: CheckoutRoad | null }>;
 }
 
@@ -28,6 +35,7 @@ const WEEK = 7 * 86_400_000;
 const running = new Set<string>();
 const looking = new Set<string>();
 const MOST_RIVALS = 6;
+/** A site mapped into areas has rivals in each: enough to look at the main ones of every area. */
 const MOST_RIVALS_MAPPED = 12;
 
 export async function checkoutStatus(siteId: string): Promise<CheckoutCheck | null> {
@@ -59,6 +67,8 @@ export async function runCheckout(
       { at: now, passed: road.steps.filter((s) => s.state === 'pass').length },
     ].slice(-30),
   };
+  // The first page never answered: the site is down, its checkout isn't lost. What we knew stays, with no dip
+  // in its line.
   const down = (c: { steps: CheckoutCheck['steps'] }) =>
     c.steps.some((s) => s.id === 'door' && s.reason === 'unreachable');
   if (before && down(road) && !down(before)) return check;
@@ -85,12 +95,18 @@ export async function rivalLooks(siteId: string): Promise<RivalLooks | null> {
   }
 }
 
+/** The rivals somebody named on the Rivals page, by their websites (racing.ts keeps them). */
 const namedRivals = async (siteId: string): Promise<Array<{ name: string; url: string }>> =>
   ((await library.read<SavedGaps | null>(siteId, 'gaps', null))?.given ?? []).map((g) => ({
     name: g.name,
     url: `https://${g.host}/`,
   }));
 
+/**
+ * The rivals to look at, one at a time, so it stays a light touch on their sites: the ones the owner named,
+ * then those the owner's AI mapped, area by area (each area's main rival first), else the ones the latest
+ * test reached.
+ */
 export async function lookAtRivals(
   site: Site,
   fetcher: Fetcher = engineFetcher,
@@ -139,6 +155,7 @@ export async function lookAtRivals(
 }
 
 export const rivalsWeb: { fetcher: Fetcher } = { fetcher: engineFetcher };
+/** Whether the rivals of this site are being looked at right now. */
 export const lookingAtRivals = (siteId: string): boolean => looking.has(siteId);
 
 export function startLooking(site: Site): void {
@@ -152,10 +169,15 @@ export function startLooking(site: Site): void {
     });
 }
 
+// A new map of the product names new rivals: look at them at once, so the screen fills in by itself.
 onProfileSaved((site) => {
   if (limits.growSitemap.take(`rivals:${site.id}`)) startLooking(site);
 });
 
+/**
+ * Runs out of sight, and tells the screen when it's done. It reads several pages, so it can take a little
+ * while.
+ */
 function startCheckout(site: Site): void {
   if (running.has(site.id)) return;
   running.add(site.id);
@@ -201,10 +223,12 @@ checkoutRoutes.post('/:site/grow/rivals', async (c) => {
   if (!looking.has(site.id) && !limits.growSitemap.take(`rivals:${site.id}`))
     throw new HttpError(429, 'You ran this many times just now. Try again in a few minutes.');
   startLooking(site);
+  // The comparison needs your own road too.
   if (!(await checkoutStatus(site.id))) startCheckout(site);
   return c.json({ running: true }, 202);
 });
 
+/** Once a week, for every site that has been walked at least once. */
 export async function recheckDue(now = Date.now(), fetcher: Fetcher = engineFetcher): Promise<number> {
   const rows = await db.all<{ site_id: string; doc: string; at: number }>(
     "SELECT site_id, doc, at FROM grow_library WHERE doc IN ('checkout', 'rival_looks')",

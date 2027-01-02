@@ -1,11 +1,20 @@
 import { findName, type Said } from '../mentions/match';
 import { decodeEntities, linksTo, stripTags, type SocialPost } from './posts';
 
+/**
+ * Turns what each platform's free public search returns into posts. Only posts that really link to (or name)
+ * the site are kept: search engines also return look-alikes. Small hand-written parsing, no libraries: every
+ * value is bounded and nothing in a response is ever run.
+ */
+
 export interface ParseCtx {
+  /** the site's domain, e.g. clipfen.com */
   domain: string;
+  /** a name search: also keep posts that say one of these names, with the sentence that says it */
   names?: string[];
 }
 
+/** In a name search, where the text says the name; nothing otherwise, so link searches work as before. */
 function said(text: string, ctx: ParseCtx): Said | null {
   return ctx.names?.length ? findName(decodeEntities(stripTags(text)), ctx.names, ctx.domain) : null;
 }
@@ -34,6 +43,9 @@ function oneLine(s: string, max = 160): string {
   return t.length > max ? t.slice(0, max - 1).trimEnd() + '…' : t;
 }
 
+// Reddit: Atom feeds (search.rss and domain/<domain>/new.rss)
+
+/** The text inside the first <name …>…</name> (CDATA allowed). */
 function tag(s: string, name: string): string {
   const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(s);
   if (!m) return '';
@@ -42,6 +54,7 @@ function tag(s: string, name: string): string {
   return cdata ? cdata[1]! : decodeEntities(v);
 }
 
+/** An attribute of the first <name …> tag. */
 function attr(s: string, name: string, a: string): string {
   const m = new RegExp(`<${name}\\s[^>]*?\\b${a}="([^"]*)"`).exec(s);
   return m ? decodeEntities(m[1]!) : '';
@@ -57,6 +70,7 @@ export function parseRedditAtom(xml: string, ctx: ParseCtx): SocialPost[] {
     const id = tag(e, 'id').trim();
     if (!/^t[13]_[a-z0-9]{2,16}$/.test(id)) continue;
     const title = tag(e, 'title');
+    // The content is HTML (escaped once more inside the XML): the post's text and the links in it.
     const content = tag(e, 'content');
     const targets = linksTo(`${title} ${content}`, ctx.domain);
     const named = said(`${title}. ${content}`, ctx);
@@ -75,6 +89,7 @@ export function parseRedditAtom(xml: string, ctx: ParseCtx): SocialPost[] {
       url: /^https:\/\/(www\.|old\.)?reddit\.com\//.test(link)
         ? link
         : `https://www.reddit.com/comments/${id.slice(3)}/`,
+      // Reddit escapes titles once more on its side, so "&" can arrive as "&amp;" even after reading the XML.
       title: oneLine(decodeEntities(id.startsWith('t1_') ? stripTags(content) || title : title)),
       author: author ? `u/${author.slice(0, 40)}` : '',
       community: /^r\/[A-Za-z0-9_]{2,40}$/.test(label) ? label : '',
@@ -87,6 +102,8 @@ export function parseRedditAtom(xml: string, ctx: ParseCtx): SocialPost[] {
   }
   return out;
 }
+
+// Hacker News: Algolia search
 
 export function parseHackerNews(text: string, ctx: ParseCtx): SocialPost[] {
   const d = json(text) as { hits?: Array<Record<string, unknown>> } | null;
@@ -120,6 +137,8 @@ export function parseHackerNews(text: string, ctx: ParseCtx): SocialPost[] {
   }
   return out;
 }
+
+// Bluesky: the public search on the app view
 
 export function parseBluesky(text: string, ctx: ParseCtx): SocialPost[] {
   const d = json(text) as { posts?: Array<Record<string, unknown>> } | null;
@@ -166,6 +185,8 @@ export function parseBluesky(text: string, ctx: ParseCtx): SocialPost[] {
   return out;
 }
 
+// Lobsters: stories by domain
+
 export function parseLobsters(text: string, ctx: ParseCtx): SocialPost[] {
   const d = json(text);
   const out: SocialPost[] = [];
@@ -200,7 +221,10 @@ export function parseLobsters(text: string, ctx: ParseCtx): SocialPost[] {
   return out;
 }
 
+// Stack Overflow: Stack Exchange search
+
 interface StackMeta {
+  /** seconds the API asked us to wait before the next call */
   backoff: number;
   quotaRemaining: number | null;
 }
@@ -242,6 +266,9 @@ export function parseStackOverflow(text: string, ctx: ParseCtx): SocialPost[] {
   return out;
 }
 
+// GitHub: issue and repository search (name searches only)
+
+/** Issues, pull requests and repositories that say the name. GitHub's search is loose, so each is checked. */
 export function parseGitHub(text: string, ctx: ParseCtx): SocialPost[] {
   const d = json(text) as { items?: Array<Record<string, unknown>> } | null;
   const out: SocialPost[] = [];
@@ -277,6 +304,7 @@ export function parseGitHub(text: string, ctx: ParseCtx): SocialPost[] {
   return out;
 }
 
+/** How many results the whole search has (Hacker News says it): an everyday word has thousands. */
 export function hackerNewsTotal(text: string): number | null {
   const d = json(text) as { nbHits?: unknown } | null;
   return num(d?.nbHits);

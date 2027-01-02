@@ -1,6 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { printPay, type PayResult } from './commands/site-setup';
 
+/**
+ * An AI reads these lines to decide whether it worked, so a stray ✗ after a success sends it hunting for a
+ * problem that isn't there.
+ */
 function lines(r: Partial<PayResult>): string {
   const out: string[] = [];
   const write = (s: unknown) => {
@@ -44,6 +48,8 @@ describe('what the pay command says', () => {
   });
 
   test('by hand, it points the owner to the dashboard, where the secret is shown to them, never into this output', () => {
+    // An AI reads this output and repeats it in a chat: the secret of a webhook added by hand stays in the
+    // dashboard.
     const said = lines({
       provider: 'razorpay',
       name: 'Razorpay',

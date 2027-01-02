@@ -5,29 +5,46 @@ import { safeFetch } from '../growth/safe-fetch';
 import { OUR_TAG, type InstallPlatform } from '@ranktape/shared/src/install-guides';
 import { tell } from '../lib/fellback';
 
+/**
+ * The domain checker behind "What's your website?": reads what someone typed, finds the real site and learns
+ * enough from its home page to fill in the rest of setup for them (platform, payments, currency). Everything
+ * here is public information about the site. Pages are fetched through safeFetch, so this can never be used
+ * to reach private addresses.
+ */
+
 export type { InstallPlatform };
 
 export interface PageFacts {
   reachable: boolean;
   status?: number;
   error?: string;
+  /** the address the home page really lives at, after redirects */
   finalHost?: string;
   title?: string;
   description?: string;
+  /** the site's own share picture (https only) */
   image?: string;
   platform?: InstallPlatform;
+  /** what it's built with, in words: "Next.js", "Astro" */
   platformName?: string;
+  /** where it's served from, in words: "Vercel", "Netlify" (from the answer's own headers) */
   hosting?: string;
+  /** payment companies the page loads or links to */
   payments: string[];
   currency?: string;
+  /** our tag is already on the page */
   hasTag: boolean;
+  /** the address of ours that tag is loaded from: a site that added it before we moved still uses the old one */
   tagFrom?: string;
+  /** the policy that decides which scripts the browser may run here */
   csp?: string;
 }
 
 interface DomainParse {
   domain: string;
+  /** why it can't be used, in plain words */
   problem?: string;
+  /** an obvious typo we can fix: "clipfen.con" → "clipfen.com" */
   suggestion?: string;
 }
 
@@ -53,8 +70,14 @@ const TLD_TYPOS: Record<string, string> = {
 };
 const NOT_PUBLIC = /\.(local|localhost|internal|test|example|invalid|lan|home|corp|intranet)$/;
 
+/** Local development can add its demo sites. Real accounts only add public websites. */
 const allowPrivate = () => process.env.ALLOW_PRIVATE_FETCH === '1';
 
+/**
+ * Accepts whatever people paste: a full link, a link with a path, "www.", an email address, capitals, spaces,
+ * or a domain in any script (bücher.de becomes its xn-- form, so look-alike letters can't pass for a real
+ * name).
+ */
 export function parseDomain(input: string): DomainParse {
   let raw = (input || '').trim().toLowerCase();
   const at = raw.lastIndexOf('@');
@@ -99,6 +122,10 @@ export function parseDomain(input: string): DomainParse {
   return { domain, suggestion: fix ? `${labels.slice(0, -1).join('.')}.${fix}` : undefined };
 }
 
+/**
+ * Names nobody signs up with for themselves, and shared hosting addresses where the bare name belongs to the
+ * host. Anyone can still add them, after proving it with a DNS record.
+ */
 const NEEDS_PROOF = new Set(
   (
     'google.com youtube.com gmail.com facebook.com instagram.com whatsapp.com x.com twitter.com linkedin.com tiktok.com reddit.com amazon.com apple.com microsoft.com ' +
@@ -107,6 +134,8 @@ const NEEDS_PROOF = new Set(
   ).split(' '),
 );
 export const needsProof = (domain: string): boolean => NEEDS_PROOF.has(domain);
+
+// what's on the page
 
 function unescapeHtml(s: string): string {
   return s
@@ -131,6 +160,8 @@ function metaContent(html: string, names: string[]): string | undefined {
 }
 
 const PLATFORMS: Array<[RegExp, InstallPlatform, string]> = [
+  // Lovable's own marks on a site it publishes: its badge and its author line. Not the word alone: any page
+  // may mention Lovable.
   [/#lovable-badge|id="lovable-badge"|<meta[^>]*name="author"[^>]*content="[^"]*\bLovable\b/i, 'lovable', 'Lovable'],
   [/__NEXT_DATA__|\/_next\/static|self\.__next_f/, 'nextjs', 'Next.js'],
   [/wp-content\/|wp-includes\/|content="WordPress/i, 'wordpress', 'WordPress'],
@@ -148,6 +179,10 @@ const PLATFORMS: Array<[RegExp, InstallPlatform, string]> = [
   [/content="Hugo/, 'html', 'Hugo'],
 ];
 
+/**
+ * Where a site is served from, told by the headers every host adds to its answers. A host in front
+ * (Cloudflare) comes last.
+ */
 const HOSTS: Array<[(h: Headers, server: string) => boolean, string]> = [
   [(h, s) => /vercel/.test(s) || h.has('x-vercel-id') || h.has('x-vercel-cache'), 'Vercel'],
   [(h, s) => /netlify/.test(s) || h.has('x-nf-request-id'), 'Netlify'],
@@ -214,6 +249,7 @@ const CURRENCY_BY_TLD: Record<string, string> = {
   za: 'ZAR',
 };
 
+/** Prices on the page beat the address: a .com site showing ₹ sells in rupees. */
 function guessCurrency(domain: string, text: string): string | undefined {
   const count = (re: RegExp) => (text.match(re) ?? []).length;
   const seen: Array<[number, string]> = [
@@ -227,6 +263,7 @@ function guessCurrency(domain: string, text: string): string | undefined {
   return CURRENCY_BY_TLD[domain.split('.').pop() ?? ''];
 }
 
+/** Only what we can read straight from the HTML and headers, so this also works in tests. */
 export function readPage(
   html: string,
   headers: Headers,
@@ -265,18 +302,21 @@ export function readPage(
     hosting: hostingOf(headers),
     payments,
     currency: guessCurrency(domain, text),
+    // Our tag, or the same tag through the site's own tracking domain (…/s.js with data-api).
     hasTag: (OUR_TAG.test(html) || (/\/s\.js\b/.test(html) && /data-api/.test(html))) && html.includes(domain),
-    tagFrom: /["'](https?:\/\/[^"'/\s]+)\/(?:tape|js\/omh)\.js/.exec(html)?.[1],
+    tagFrom: /["'](https?:\/\/[^"'/\s]+)\/(?:tape|js\/rt)\.js/.exec(html)?.[1],
     csp: headers.get('content-security-policy') ?? metaContent(html, ['content-security-policy']) ?? undefined,
   };
 }
 
+/** What a page we have already read was built with, or null. */
 export const builtWith = (html: string, domain: string): InstallPlatform | null =>
   (BUILT_ON.find(([re]) => re.test(domain)) ?? PLATFORMS.find(([re]) => re.test(html)))?.[1] ?? null;
 
 const pageCache = new Map<string, { at: number; facts: PageFacts }>();
 const PAGE_TTL = 60_000;
 
+/** Reads a site's home page. People type and re-check, so one look stays good for a minute. */
 export async function inspectPage(domain: string, opts: { fresh?: boolean } = {}): Promise<PageFacts> {
   const now = Date.now();
   const hit = pageCache.get(domain);
@@ -301,9 +341,17 @@ export async function inspectPage(domain: string, opts: { fresh?: boolean } = {}
   return facts;
 }
 
+/**
+ * DNS saying there is no such name, or no address for it. Anything else (a slow or failing DNS server) says
+ * nothing about the name.
+ */
 const NO_SUCH_NAME = new Set(['ENOTFOUND', 'ENODATA']);
 const findAddresses = (host: string) => lookup(host, { all: true });
 
+/**
+ * false only when DNS says the name doesn't exist. When DNS itself fails, the person isn't told to check a
+ * spelling that is right: the name is taken as there, and the page check that follows says what it can.
+ */
 export async function domainExists(
   domain: string,
   find: (host: string) => Promise<unknown[]> = findAddresses,
@@ -319,6 +367,8 @@ export async function domainExists(
   }
 }
 
+// security headers
+
 function sourceAllows(src: string, origin: URL): boolean {
   const s = src.replace(/\/+$/, '').toLowerCase();
   if (s === '*') return true;
@@ -331,6 +381,10 @@ function sourceAllows(src: string, origin: URL): boolean {
   return wild ? origin.hostname.endsWith(`.${host}`) : origin.hostname === host;
 }
 
+/**
+ * Would this site's security policy stop our tag from loading, or from sending visits? This is the quiet
+ * failure that leaves people staring at zero visitors, so we check for it and say so.
+ */
 export function cspBlocks(policy: string | undefined, origin: string): { script: boolean; connect: boolean } {
   if (!policy) return { script: false, connect: false };
   const dirs = new Map<string, string[]>();
@@ -346,6 +400,9 @@ export function cspBlocks(policy: string | undefined, origin: string): { script:
   };
 }
 
+// proving a domain is yours
+
+/** The DNS record that proves a workspace controls a domain. Derived, so there's nothing to store or expire. */
 export function proofRecord(teamId: string, domain: string): { type: 'TXT'; name: string; value: string } {
   const value = createHmac('sha256', config.appSecret)
     .update(`domain-proof:${teamId}:${domain}`)
@@ -362,6 +419,7 @@ export async function hasProof(teamId: string, domain: string, txt: TxtLookup = 
     try {
       if ((await txt(name)).some((r) => r.join('').trim() === value)) return true;
     } catch (e) {
+      // No record yet is the usual answer; the person is told to wait a few minutes either way.
       if (!NO_SUCH_NAME.has((e as NodeJS.ErrnoException).code ?? '')) tell('[setup] reading the proof record', name, e);
     }
   }

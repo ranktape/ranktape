@@ -11,6 +11,11 @@ export const gates = {
 };
 for (const [name, by] of Object.entries(gates)) by.name = name;
 
+/**
+ * What the first gate lets by: these come from a few networks for all customers together (payment companies,
+ * hosts, AI apps, and people behind one phone company's address), so they are counted by what they are about,
+ * right where they are read.
+ */
 export const COUNTED_THERE: ReadonlyArray<[path: RegExp, by: string]> = [
   [/^\/api\/(event|rec|bot|bot\.gif)$/, 'limits.ingestIp and ingestSite, recIp and recSite, ingest/bots.ts'],
   [/^\/api\/human\/hit\//, 'limits.human'],
@@ -23,6 +28,7 @@ export const COUNTED_THERE: ReadonlyArray<[path: RegExp, by: string]> = [
   [/^\/(tape\.js|js\/|assets\/)/, 'files that a browser and the door before us keep'],
 ];
 
+/** A whole website in one answer. */
 const WHOLE = /^\/api\/sites\/[^/]+\/(export\.csv|along)$|^\/api\/move\//;
 const weight = (c: Context): number =>
   WHOLE.test(c.req.path) ? 60 : c.req.method === 'GET' || c.req.method === 'HEAD' ? 1 : 3;
@@ -41,10 +47,12 @@ export async function networkGate(c: Context<AppEnv>, next: Next): Promise<Respo
   return gates.network.take(ip) ? next() : wait(c, gates.network, ip, 1);
 }
 
+/** After we know who is asking. */
 export async function callerGate(c: Context<AppEnv>, next: Next): Promise<Response | void> {
   const ip = clientIp(c);
   if (c.req.method === 'OPTIONS' || !known(ip) || COUNTED_THERE.some(([path]) => path.test(c.req.path))) return next();
   const p = c.get('principal');
+  // Everybody on the public demo is the same account: there it is each network for itself.
   const who =
     !p || (p.kind === 'user' && p.user.email === DEMO_EMAIL)
       ? null

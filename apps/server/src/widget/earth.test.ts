@@ -124,6 +124,7 @@ describe('RankTape Earth on a website', () => {
   test('the owner picks how far back: 30 minutes up to 60 days', async () => {
     expect(cleanWidgetSettings({ earth: { range: '60d' } }).earth).toEqual({ range: '60d' });
     expect(cleanWidgetSettings({ earth: { range: '90d' as never } }).earth).toEqual({});
+    // A day is 24 bars of an hour, 60 days are 30 bars of two days.
     expect(SPANS['1d']).toEqual({ span: 86_400_000, bars: 24 });
     expect(SPANS['60d']).toEqual({ span: 60 * 86_400_000, bars: 30 });
     await set({ enabled: true, range: '1d' });
@@ -135,16 +136,20 @@ describe('RankTape Earth on a website', () => {
       minutes: number[];
     };
     expect(d.chosen).toBe('1d');
+    // Whoever is on the site now is counted, and cards a browser still has from before keep their half hour.
     expect(d.total).toBeGreaterThanOrEqual(d.online);
     expect(d.bars.at(-1)).toBeGreaterThanOrEqual(d.online);
     expect(d.minutes).toHaveLength(30);
     await set({ enabled: true, range: '60d' });
     expect(await earthData(site)).toMatchObject({ chosen: '60d' });
+    // The preview can show a choice before it's saved; a website can't pick its own.
     expect(await earthData(site, { preview: true, range: '3d' })).toMatchObject({ chosen: '3d' });
     expect(await earthData(site, { range: '3d' })).toMatchObject({ chosen: '60d' });
   });
 
   test("a days-back count that couldn't be read is never shown as a smaller one", async () => {
+    // The visits database is down in these tests. The card used to say "1 person in the last 30 days" from
+    // the last half hour alone, and kept saying it for 5 minutes because the failed read was kept.
     await set({ enabled: true, range: '30d' });
     const d = (await earthData(site)) as {
       range: string;
@@ -156,6 +161,7 @@ describe('RankTape Earth on a website', () => {
     expect(d).toMatchObject({ chosen: '30d', range: '30m', bucket: 60_000 });
     expect(d.total).toBe(d.last30);
     expect(d.bars).toEqual(d.minutes);
+    // Not kept: the next look asks the database again.
     expect(daysBackKept(site.id, '30d')).toBe(false);
   });
 
@@ -211,7 +217,7 @@ describe('RankTape Earth on a website', () => {
 
   test('one tag to paste anywhere, and it can fix itself to a globe or a card', () => {
     const s = earthSnippets(site);
-    expect(s.tag).toContain('<div data-omh-earth></div>');
+    expect(s.tag).toContain('<div data-rt-earth></div>');
     expect(s.tag).toContain(`data-key="${site.public_key}"`);
     expect(s.globe).toContain('data-style="globe"');
     expect(s.card).toContain('data-style="card"');

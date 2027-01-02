@@ -5,6 +5,7 @@ type N = { clicks: number; views: number; visits: number; ai: number; sales: num
 const n = (views: number, clicks = 0, visits = 0, sales = 0, ai = 0): N => ({ views, clicks, visits, ai, sales });
 const seen = { google: 'Search Console', visits: true };
 
+/** clipfen.com in October: 22 free tools brought two thirds of Google's views. */
 function clipfen(): Map<string, N> {
   const m = new Map<string, N>();
   for (let i = 0; i < 22; i++) m.set(`/tools/tool-${i}`, n(100, 4, 3));

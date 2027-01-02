@@ -2,6 +2,9 @@ import { db } from '../db/app';
 import type { SocialPost } from './posts';
 import { tell } from '../lib/fellback';
 
+/** Found posts (social_posts) and when each platform was last searched for a site (social_lookups). */
+
+/** Newest posts kept per site and platform. */
 const KEEP = 400;
 
 interface PostRow {
@@ -26,11 +29,13 @@ function parse(r: PostRow): SocialPost & { first_seen: number; last_seen: number
   try {
     targets = JSON.parse(r.targets) as string[];
   } catch (e) {
+    // We wrote it ourselves, so unreadable means something broke: an empty list stands in.
     tell("[posts] reading a post's links", `${r.platform} ${r.external_id}`, e);
   }
   return { ...r, targets };
 }
 
+/** Save what a search found. New posts are added, known ones refreshed. */
 export async function savePosts(siteId: string, posts: SocialPost[], now = Date.now()): Promise<number> {
   const seen = new Map<string, SocialPost>();
   for (const p of posts) seen.set(`${p.platform}|${p.external_id}`, p);
@@ -90,6 +95,7 @@ export async function savePosts(siteId: string, posts: SocialPost[], now = Date.
   return seen.size;
 }
 
+/** Posts known for a site on these platforms, newest first. */
 export async function postsFor(
   siteId: string,
   platforms: string[],
@@ -109,6 +115,7 @@ export interface Lookup {
   provider: string;
   checked_at: number;
   next_at: number;
+  /** ok · error · blocked */
   status: string;
   found: number;
   fails: number;

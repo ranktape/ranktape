@@ -9,12 +9,15 @@ import {
 } from 'node:crypto';
 import { config } from '../config';
 
+/** URL-safe random token (for sessions, API keys, links in emails). */
 export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('base64url');
 }
 
 const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+/** Random id from letters and digits (no symbols), e.g. for database ids. */
 export function randomId(len = 12, alphabet = ALNUM): string {
+  // Rejection sampling keeps every character equally likely.
   const max = 256 - (256 % alphabet.length);
   let out = '';
   while (out.length < len) {
@@ -34,6 +37,7 @@ export function hmac(key: string | Uint8Array, data: string | Uint8Array, encodi
   return createHmac('sha256', key).update(data).digest(encoding);
 }
 
+/** Constant-time string comparison (prevents timing attacks on signatures and tokens). */
 export function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -41,8 +45,10 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(x, y);
 }
 
+// secrets at rest (payment webhook secrets, OAuth refresh tokens)
 const ENC_KEY = Buffer.from(hkdfSync('sha256', config.appSecret, 'ranktape', 'secrets-v1', 32));
 
+/** AES-256-GCM. Output: v1.<iv>.<ciphertext>.<tag> (base64url). */
 export function encryptSecret(plain: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv('aes-256-gcm', ENC_KEY, iv);
@@ -58,6 +64,7 @@ export function decryptSecret(enc: string): string {
   return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]).toString('utf8');
 }
 
+/** Short stable public id for a visitor (never expose raw visitor ids in public places). */
 export function publicVisitorId(visitorId: string): string {
   return sha256Hex('pv|' + visitorId).slice(0, 10);
 }

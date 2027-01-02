@@ -5,18 +5,36 @@ import { cachedReport, scope } from '../api/stats';
 import type { Period } from '../api/period';
 import { OPENED_PAGE } from './counted';
 
+/**
+ * Pages AI thinks a site has. When someone asks an AI something, it opens an address it believes in; some of
+ * those were never there, or moved. The person gets an answer without you in it, or lands on "not found".
+ * Every row here was opened by an AI app for someone who was asking, and the page's own server said there is
+ * nothing at that address.
+ *
+ * Whether it was ever a page is said only as far as we know: `once` when we have seen it answer before.
+ */
 export interface Ghost {
   path: string;
+  /** times an AI app opened it for someone asking, in the dates */
   asked: number;
+  /** all reads of it by AI and search companies, those included */
   reads: number;
+  /** visitors an AI answer sent to it */
   people: number;
+  /** the AI apps that opened it for someone, the most first */
   apps: string[];
   last: number;
+  /** we have seen this address work before: it moved. Otherwise we never did */
   once: boolean;
+  /**
+   * the real page it was probably meant to be, or the part of the site it belongs to; null when nothing here
+   * is like it
+   */
   to: { path: string; how: 'page' | 'section' } | null;
 }
 export interface Ghosts {
   rows: Ghost[];
+  /** addresses that were missing in the dates and answer now, and how often AI has opened them since */
   caught: Array<{ path: string; since: number }>;
 }
 
@@ -38,6 +56,8 @@ export const ghosts = (site: Site, p: Period): Promise<Ghosts> =>
 
 async function ghostsNow(site: Site, p: Period): Promise<Ghosts> {
   const { where, params } = await scope(site, p.from, p.to);
+  // Newest answer first: an address that was missing and answers now has been put right. An unknown answer
+  // (0) is neither.
   const rows = await query<Row>(
     `SELECT path AS p, groupUniqArrayIf(12)((bot, org), purpose = 'user_fetch' AND ${MISSING}) AS app_bots,
             countIf(purpose = 'user_fetch' AND ${MISSING}) AS asked, countIf(${MISSING}) AS n, toUnixTimestamp64Milli(max(ts)) AS newest,
@@ -59,6 +79,9 @@ async function ghostsNow(site: Site, p: Period): Promise<Ghosts> {
       `SELECT entry_path AS p, uniqIf(visitor_id, ${OPENED_PAGE}) AS n FROM ${EVENTS} WHERE ${where} AND channel = 'ai_search' AND entry_path IN {missing:Array(String)} GROUP BY entry_path`,
       { ...params, missing },
     ),
+    // Real pages: people opened them, and no server ever told us they are missing. A "not found" page counts
+    // its own visits, so without the second half a missing address could be offered as the answer to another
+    // one.
     query<{ p: string }>(
       `SELECT path AS p FROM ${EVENTS} WHERE site_id = {site:String} AND type = 'pageview' AND ts > now() - INTERVAL 90 DAY
          AND path NOT IN (SELECT path FROM ${BOT_HITS} WHERE site_id = {site:String} AND ts > now() - INTERVAL 90 DAY GROUP BY path HAVING argMaxIf(status, ts, status > 0) >= 400)

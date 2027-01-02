@@ -5,6 +5,10 @@ import { Icon } from './icons';
 import { PlatformMark, StepText } from './setup';
 import { CodeBlock, CopyField } from './ui';
 
+/**
+ * The AI apps, as logos to press. A tick sits on the ones already connected. "Other" opens a second, quieter
+ * row.
+ */
 export function AppPicker({
   value,
   onChange,
@@ -70,10 +74,15 @@ export function AppPicker({
 const BUTTON =
   'btn-ink inline-flex h-11 max-w-full items-center justify-center gap-2 rounded-xl px-5 text-[16px] font-medium';
 
+/**
+ * One press for the chosen app, and one line saying what happens next. What the press copies stays in sight,
+ * so it can still be copied by hand in a browser that keeps its clipboard closed.
+ */
 export function HowToConnect({ app, url }: { app: AiApp; url: string }) {
   const w = wayIn(app, url);
   const [hand, setHand] = useState(false);
   const press = () => {
+    // Not waited for: the new tab must open in the same breath as the press, or the browser blocks it.
     if (w.copy)
       void navigator.clipboard?.writeText(w.copy).then(
         () => toast(w.page ? 'Address copied' : 'Copied'),

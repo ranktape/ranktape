@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { skyTurn } from './sky';
 
+/** The files the sky is drawn from, read the way sky.ts reads them. */
 const FILES = `${import.meta.dir}/../../../../apps/dashboard/public/assets/earth/v1/`;
 const data = await Bun.file(`${FILES}stars.bin`).arrayBuffer();
 const n = new Uint32Array(data, 0, 1)[0]!;
@@ -32,6 +33,8 @@ test('every star is in the file once, brightest first', () => {
 });
 
 test('famous stars are where they really are, as bright and as blue or red as they really are', () => {
+  // Longitude and latitude along the Milky Way, brightness and B−V colour, as the Yale catalogue itself
+  // prints them (the file is worked out from right ascension and declination, so this is a second opinion).
   const known: Array<[string, number, number, number, number]> = [
     ['Sirius', 227.22, -8.88, -1.46, 0.0],
     ['Vega', 67.44, 19.24, 0.03, 0.0],
@@ -59,6 +62,7 @@ test('the sky is turned, never mirrored: looking at the heart of the Milky Way, 
       m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
     expect(det).toBeCloseTo(1, 10);
   }
+  // The screen's directions of two stars either side of the place we look at.
   const m = skyTurn(0, 0);
   const on = (l: number, b: number) => {
     const [x, y, z] = [

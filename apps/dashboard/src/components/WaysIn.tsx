@@ -6,6 +6,7 @@ import { PasswordSquares } from './SixNumbers';
 import { Icon } from './icons';
 import { Button, Field, Input, Modal, Short } from './ui';
 
+/** The same as the server's PASSWORD_LEAST (auth/accounts.ts), which is the one that decides. */
 export const PASSWORD_LEAST = 12;
 
 interface Doors {
@@ -36,6 +37,7 @@ const Line = ({
   </li>
 );
 
+/** How this account is opened, and where it is open right now. Anything that isn't theirs goes with one press. */
 export function WaysIn({ hasPassword, onChanged }: { hasPassword: boolean; onChanged: () => void }) {
   const [doors, setDoors] = useState<Doors | null>(null);
   const [failed, setFailed] = useState('');
@@ -56,6 +58,7 @@ export function WaysIn({ hasPassword, onChanged }: { hasPassword: boolean; onCha
   const act = async (name: string, fn: () => Promise<unknown>, done: string) => {
     setBusy(name);
     try {
+      // A question that was closed is an answer: nothing is said.
       if ((await fn()) !== false) toast(done);
       await load();
     } catch (e) {

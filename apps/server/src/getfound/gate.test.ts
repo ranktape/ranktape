@@ -3,6 +3,7 @@ import { byChance, factsOf, gateOf, gatePrompt, gateView, linkFrom, measure, typ
 import { linksIn } from './pages';
 import { stopwatch } from '../../../../packages/engine/src/broken.testing';
 
+/** The same numbers every run. */
 function dice(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -13,6 +14,7 @@ function dice(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+/** `n` words nobody said before. */
 const talk = (u: () => number, n: number): string =>
   Array.from({ length: n }, () => `w${Math.floor(u() * 1e6).toString(36)}`).join(' ');
 const MENU = 'home pricing blog about us contact sign in start free trial today ';
@@ -53,6 +55,7 @@ describe('what is measured on a page', () => {
       page('/empty', ''),
     ]);
     expect(m.get('/empty')).toMatchObject({ own: null, twin: null });
+    // Under the lowest line that is ever drawn (50 words): it counts as a page that says nothing.
     expect(m.get('/empty')!.words).toBeLessThan(30);
   });
 
@@ -86,6 +89,7 @@ describe('what is measured on a page', () => {
     }));
     const took = stopwatch();
     const m = measure(shop);
+    // It was 5.6 seconds, with every website on this server waiting.
     expect(took()).toBeLessThan(1500);
     expect(m.get('/p/7')).toMatchObject({ own: 33, links: 1, twin: { path: '/p/1', share: 67 } });
   });
@@ -106,6 +110,10 @@ describe('the line between the kept and the rest', () => {
     expect(byChance(0, 4, 4, 8)).toBeCloseTo(1, 10);
   });
 
+  /**
+   * A site whose truth is known: pages at random, kept when one thing is past a line, wrong one time in
+   * `wrong`.
+   */
   const site = (seed: number, n: number, rule: ((m: Judged) => boolean) | null, wrong = 0.08): Judged[] => {
     const u = dice(seed);
     return Array.from({ length: n }, (_, k) => {
@@ -173,6 +181,7 @@ describe('what to do about it', () => {
   const good = new Set(['/', '/invoice-template', '/pricing', '/late-fees', '/gst-invoice']);
 
   test('pages about the same thing are asked to link, not those that already do, nor those Google has not kept', () => {
+    // /late-fees is about GST too, but links there already.
     expect(linkFrom('/gst-rates', facts, good)).toEqual(['/gst-invoice']);
     expect(linkFrom('/gst-invoice', facts, new Set(['/pricing']))).toEqual([]);
     expect(linkFrom('/nowhere', facts, good)).toEqual([]);

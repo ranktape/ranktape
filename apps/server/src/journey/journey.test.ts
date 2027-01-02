@@ -38,6 +38,7 @@ describe('milestones come only from data', () => {
   });
 
   test('next is what is missing in this stage or an earlier one, before anything later', () => {
+    // Day 40: the first-day ones done but Google never connected, and a sale already made.
     const found = { visit: START, test: START + DAY, 'visits-100': START + 5 * DAY, sale: START + 20 * DAY };
     const j = buildJourney(found, START, START + 40 * DAY);
     expect(j.stage).toBe('month');

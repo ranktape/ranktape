@@ -1,6 +1,10 @@
 import { AI_TELLS, EMPTY_WORDS } from './text';
 import { normalizeColor, type Theme } from './theme';
 
+/**
+ * The gate a new page must pass before you see it. It catches the marks of machine-made pages, and design
+ * that isn't yours. It's a code check, so an AI agent can't talk its way past it.
+ */
 export interface GuardIssue {
   kind: 'color' | 'font' | 'look' | 'words' | 'fake' | 'placeholder';
   severity: 'fail' | 'warn';
@@ -76,6 +80,7 @@ const FAKE: Array<{ re: RegExp; found: string; why: string }> = [
 
 const PLACEHOLDER =
   /(?:via\.placeholder\.com|placehold\.co|placekitten|picsum\.photos|source\.unsplash\.com|images\.unsplash\.com|pravatar\.cc|randomuser\.me|\[your [a-z ]+\])/i;
+/** In capitals only: a todo app has every right to its name. */
 const UNFINISHED = /\b(?:TODO|FIXME)\b(?!`?\s+(?:comments?|lists?|apps?|items?)\b)/;
 
 export function guardText(file: string, text: string, theme: Theme | null): GuardIssue[] {

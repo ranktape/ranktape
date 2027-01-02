@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { fingerprint, openShare, personalKey, shareCode, SHARE_RE } from './passkey';
 import { codeBytes, keysFromCode, lockBox, newCode, toB64 } from './seal';
 
+/** A passkey's secret, as WebAuthn's PRF extension hands it over: 32 bytes. Here, made up. */
 const secret = (fill: number) => new Uint8Array(32).fill(fill);
 
 describe('a person’s key from their passkey', () => {
@@ -28,6 +29,7 @@ describe('shares: a site’s code locked to one person', () => {
     const priya = await personalKey(secret(7));
     const share = await shareCode(code, 'site-1', lock, priya.publicKey);
     expect(share).toMatch(SHARE_RE);
+    // Another device with the same synced passkey makes the same key from the same secret.
     const opened = await openShare(await personalKey(secret(7)), share, 'site-1', lock);
     expect(opened.code).toBe(code);
     expect(opened.key.publicKey).toBe(lock);
@@ -47,6 +49,8 @@ describe('shares: a site’s code locked to one person', () => {
   });
 
   test('a box planted by someone who knows only the person’s public half, holding another code, is refused', async () => {
+    // Our server knows every public half, so it could lock a code of its own choosing under the site's label. The
+    // person's browser checks what it opened against the site's key before keeping anything.
     const lock = (await keysFromCode(newCode()))!.publicKey;
     const priya = await personalKey(secret(7));
     const planted = toB64(
@@ -68,6 +72,7 @@ describe('shares: a site’s code locked to one person', () => {
 });
 
 test('a fingerprint is SHA-256 of the key, its first 5 bytes in the code’s letters (worked out in Python)', async () => {
+  // bytes 0..64, base64url; sha256 starts 4b fd 2c 8b 6f: 01001 01111 11110 10010 11001 00010 11011 01111 = 9 F Y J S 2 V F.
   expect(
     await fingerprint('AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A'),
   ).toBe('9FYJ-S2VF');

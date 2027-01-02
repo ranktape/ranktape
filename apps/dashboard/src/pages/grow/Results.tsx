@@ -9,11 +9,19 @@ import { InfoTip } from '../../components/ui';
 import { Predicted, SeenGlance, SeenPages } from './Seen';
 import type { ChangeResult, Deploy, Release, ResultCheckpoint, ResultTotals, Verdict } from './types';
 
+/**
+ * What each change did: one row per day something went live, with a 28-day track. Its dots at 7, 14 and 28
+ * days fill in as each result comes in, coloured by what it showed, and the words beside it say the same
+ * thing. The server looks every day (grow/proof.ts); when a change clears the line between the dots, a short
+ * mark on the track shows the day it became clear, and that answer stands from then on.
+ */
+
 const DAY = 86_400_000;
 const LONGEST = 28;
 const dayMs = (key: string) => Date.parse(`${key}T00:00:00Z`);
 const shortDay = (key: string) =>
   new Date(dayMs(key)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+/** Today in the site's own time zone, as YYYY-MM-DD (the server judges by the same date). */
 const todayIn = (tz: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(
     new Date(),
@@ -28,13 +36,16 @@ const DOT: Record<Verdict, { fill: string; ring: string; label: string }> = {
   too_early: { fill: 'transparent', ring: 'var(--border-strong)', label: 'Waiting' },
 };
 
+/** The newest result that is in, if any. */
 const latest = (c: ChangeResult) => [...c.checkpoints].reverse().find((p) => p.verdict !== 'too_early');
+/** Helped or hurt, as soon as a daily look crossed the line, even between the dots. */
 const decided = (c: ChangeResult) =>
   c.so_far && (c.so_far.verdict === 'helped' || c.so_far.verdict === 'hurt') ? c.so_far : null;
 
 const dotTitle = (p: ResultCheckpoint) => `${p.days} days: ${p.said}`;
 
 function Track({ c, today, row }: { c: ChangeResult; today: string; row: number }) {
+  // The day it went live counts on neither side, so day 1 is the day after.
   const passed = Math.max(0, Math.min(LONGEST, Math.round((dayMs(today) - dayMs(c.day)) / DAY) - 1));
   return (
     <span className="relative block h-3 px-[6px]" aria-hidden>
@@ -46,6 +57,7 @@ function Track({ c, today, row }: { c: ChangeResult; today: string; row: number 
         />
       )}
       {(() => {
+        // The day it became clear: a short upright mark in the verdict's colour.
         const clear = decided(c);
         if (!clear) return null;
         return (
@@ -84,6 +96,7 @@ function Track({ c, today, row }: { c: ChangeResult; today: string; row: number 
   );
 }
 
+/** The word beside the track: the newest result, or when the first one comes. */
 function Said({ c, today }: { c: ChangeResult; today: string }) {
   const clear = decided(c);
   const p = latest(c);
@@ -151,6 +164,8 @@ function Details({ c, release, now }: { c: ChangeResult; release?: Release; now:
     { label: 'From AI answers', pick: 'ai' },
     { label: 'Money', pick: 'money', isMoney: true },
   ];
+  // The newest result that is in says it best: what it rests on, what could have shown, and whether Google
+  // moved too.
   const p = latest(c);
   const pages = c.pages ?? [];
   return (
@@ -211,6 +226,10 @@ function Details({ c, release, now }: { c: ChangeResult; release?: Release; now:
 
 const sourceIcon = (d?: Deploy) => (d?.source === 'tracker' ? 'eye' : d?.source === 'agent' ? 'ai' : 'code');
 
+/**
+ * The plain list of what went live, for when results can't be shown (a shared dashboard, or nothing in 90
+ * days).
+ */
 function WentLive({ deploys }: { deploys: Deploy[] }) {
   return (
     <section className="card rise p-4 sm:p-6" aria-label="Went live">
@@ -234,7 +253,10 @@ function WentLive({ deploys }: { deploys: Deploy[] }) {
 export function ChangeResults({ deploys }: { deploys: Deploy[] }) {
   const { base, site, route } = useApp();
   const q = useData<{ changes: ChangeResult[] }>(deploys.length ? `${base}/grow/results` : null);
+  // Which AIs have read each release's pages since, and its locked prediction: beside the results, never in
+  // their way.
   const rel = useData<{ releases: Release[] }>(deploys.length ? `${base}/grow/releases` : null);
+  // From the dashboard's chart: the release looked at there is the one already open here.
   const [open, setOpen] = useState<string | null>(route.params.day ?? null);
   if (!deploys.length) return null;
   const changes = q.data?.changes ?? [];

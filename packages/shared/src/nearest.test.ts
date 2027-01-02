@@ -159,5 +159,6 @@ test('a big site is answered in a moment: 40 addresses against 1,500 pages', () 
   const from = performance.now();
   const find = pageFinder(pages);
   for (let i = 0; i < 40; i++) find(`/blog/${some[i % 20]}-thing-${i}`);
+  // It took 32 seconds when every word was weighed again for every address, with the whole server waiting.
   expect(performance.now() - from).toBeLessThan(3000);
 });

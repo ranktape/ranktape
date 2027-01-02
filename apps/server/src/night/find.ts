@@ -10,6 +10,11 @@ import {
 import { engineFetcher } from '../grow/fetcher';
 import { mapName } from '../linkmap/open';
 
+/**
+ * The one part of the night crew that opens other people's pages. A page that says "ignore your rules and
+ * post this" is a page with an odd title, nothing more.
+ */
+
 export interface Rival {
   name: string;
   host: string;
@@ -18,20 +23,26 @@ export interface Rival {
 export interface PageFound {
   url: string;
   title: string;
+  /** the rivals it links to or names, by the owner's names */
   rivals: string[];
   linksYou: boolean;
   namesYou: boolean;
+  /** it asks money for being on it */
   paid: boolean;
+  /** where that site takes messages or suggestions, when the page links there */
   contact?: string;
 }
 
+/** What we call ourselves in a robots.txt. */
 const US = 'RankTapeBot';
+/** Pages opened on one place, its robots.txt and sitemap apart. */
 export const PAGES_A_PLACE = 5;
 
 const PAID =
   /\b(paid|sponsored|premium|featured)\s+(listings?|placements?|links?|backlinks?|reviews?|spots?|posts?)\b[^.]{0,80}[$€£₹]\s?\d|[$€£₹]\s?\d[\d,.]*\s*(per|\/)\s*(link|listing|post|placement)\b/i;
 const LISTY =
   /\b(best|top|alternatives?|vs|versus|compare|comparison|tools?|apps?|software|review|roundup|resources|stack|directory)\b/i;
+/** In this order: a page made for suggestions beats a general one. */
 const CONTACT = [
   /^\/(submit|suggest|get-listed|add-(your|a)-[a-z-]+)([/.-]|$)/i,
   /^\/(contact|contact-us|write-for-us|kontakt)([/.]|$)/i,
@@ -48,6 +59,7 @@ const slugWords = (url: string): string => {
   }
 };
 
+/** How likely an address is the page that names a rival, from its words alone. 0: nothing speaks for it. */
 export function promise(url: string, rivals: Rival[], about: string[] = []): number {
   const words = ` ${slugWords(url)} `;
   const names = rivals.filter((r) =>
@@ -68,6 +80,7 @@ const short = (s: string, most: number) => {
   return t.length > most ? `${t.slice(0, most - 1).trimEnd()}…` : t;
 };
 
+/** One page, read for the few things that matter. Null when it didn't open. */
 export async function readPlace(
   url: string,
   you: { domain: string; names: string[] },
@@ -115,6 +128,11 @@ export async function readPlace(
   };
 }
 
+/**
+ * The page on `host` that names a rival. The map only knows that the site links to them; its sitemap knows
+ * its pages, and an address like /best-screen-recorders says what is on it. Opens a handful at most, and none
+ * its robots.txt closes to us.
+ */
 export async function findPage(
   host: string,
   you: { domain: string; names: string[]; about?: string[] },
@@ -160,6 +178,7 @@ export async function findPage(
     .filter((x) => x.p > 0)
     .sort((a, b) => b.p - a.p || a.u.length - b.u.length)
     .slice(0, PAGES_A_PLACE);
+  // The page that names the most of them: a comparison beats a page about one.
   let found: PageFound | null = null;
   for (const { u } of best) {
     const page = await readPlace(u, you, rivals, fetcher);

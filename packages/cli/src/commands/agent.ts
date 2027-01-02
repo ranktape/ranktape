@@ -6,6 +6,10 @@ import { call, needLink, trackUrl } from '../api';
 import { connectLine, currentLink, ensureState, fromEnv, stateDir } from '../project';
 import { bold, CliError, dim, flag, has, note, onOneLine, pagePath, pageWord, plainPath, say, type Args } from '../ui';
 
+/**
+ * Your agent reports what it's doing, and your dashboard shows it live. Not being connected must never stop
+ * an agent's work, so these say so and carry on unless --strict is set.
+ */
 const runFile = () => join(stateDir(), 'run.json');
 
 function readRun(): string | null {
@@ -42,6 +46,7 @@ export async function agentCommand(a: Args): Promise<void> {
       });
       ensureState();
       writeFileSync(runFile(), JSON.stringify({ id: r.id }));
+      // Your agent should show this link in the chat, so you can follow along.
       say(`Follow along live: ${trackUrl(link, `&run=${r.id}`)}`);
       return;
     }
@@ -95,11 +100,13 @@ function git(args: string[]): string {
   try {
     return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch (e) {
+    // Not a git folder is a normal answer: nothing to add to the release note.
     tell(`[agent] git ${args[0] ?? ''}`, process.cwd(), e);
     return '';
   }
 }
 
+/** Tell RankTape you've just gone live. Your dashboard also notices by itself, from the visitors' browsers. */
 export async function deployCommand(a: Args): Promise<void> {
   const link = softLink(a);
   if (!link) return;
@@ -114,6 +121,7 @@ export async function deployCommand(a: Args): Promise<void> {
     run: readRun() ?? undefined,
   });
   say(`Marked as live${sha ? ` (${sha})` : ''}. ${trackUrl(link)}`);
+  // The pages a writing brief was made for were just read again: say what each rests on now.
   for (const w of r?.writing ?? []) {
     const bar = w.top_pages_naming_a_source
       ? ` (${w.top_pages_naming_a_source} top pages for "${w.search}" name one)`
@@ -142,12 +150,14 @@ export async function leaveCommand(a: Args): Promise<void> {
       views?: number;
     };
   };
+  // "pricing" and the whole link mean the page "/pricing" here too.
   const at = pagePath(pageWord(flag(a, 'path') ?? a._[0] ?? '/'));
   const ask = (path: string) => {
     const params = new URLSearchParams({ path, period: flag(a, 'period') ?? '30d' });
     for (const k of ['country', 'device']) if (flag(a, k)) params.set(k, flag(a, k)!);
     return call<Why>(link, 'GET', `/watch/page?${params}`);
   };
+  // Our script keeps a page the way people read its address ("/café", "/a b").
   const plain = plainPath(at);
   let res = await ask(plain);
   if (!res.why.views && plain !== at) {
@@ -156,6 +166,8 @@ export async function leaveCommand(a: Args): Promise<void> {
   }
   if (has(a, 'json')) return void say(JSON.stringify(res.why));
   const w = res.why;
+  // The address is said the way it was asked for. Read back, one made up by a stranger could hold whole
+  // sentences.
   say(`${bold(onOneLine(at))}  ${w.views ?? 0} views, ${w.exitRate ?? 0}% leave here`);
   say();
   for (const r of w.reasons ?? []) {
@@ -181,6 +193,7 @@ const DOOR: Record<PrivateCheck['door'], string> = {
 };
 const MARK = { good: 'ok ', bad: 'FIX', unknown: ' ? ' } as const;
 
+/** The lines for one address tried from outside. Shared by the list and by `check`. */
 export function privateLines(c: PrivateCheck): string[] {
   const out = [`${bold(c.path)}  ${DOOR[c.door]}`];
   for (const f of c.findings) {
@@ -190,6 +203,11 @@ export function privateLines(c: PrivateCheck): string[] {
   return out;
 }
 
+/**
+ * Private pages (an admin area, a back office): which addresses the owner watches and who opened them, or one
+ * address tried from outside the way a stranger would. Only the owner adds or removes an address, in
+ * RankTape.
+ */
 export async function privateCommand(a: Args): Promise<void> {
   const link = needLink(flag(a, 'site'));
   const ownerLink = (path?: string) =>

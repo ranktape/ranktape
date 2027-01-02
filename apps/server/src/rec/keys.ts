@@ -9,7 +9,23 @@ import { randomId } from '../lib/crypto';
 import { HttpError, readJson } from '../lib/http';
 import { PUBLIC_KEY_RE } from '@ranktape/shared/src/seal';
 
+/**
+ * Recording keys kept with passkeys (packages/shared/src/passkey.ts has the lock itself).
+ *
+ * Two kinds of row, and neither opens anything on its own:
+ *  - passkey_keys: a person's public half, made in their browser from their passkey's secret, with the input
+ *    (salt) the passkey was asked for and which passkey (credential id, and the site name it belongs to);
+ *  - key_shares: a site's recording code locked to one of those public halves. Only that person's passkey opens it.
+ *
+ * Only a signed-in person reaches these routes: not a guest on a public dashboard, not an API key or a
+ * connected AI. Anyone in the workspace can keep the site's key with their own passkey; giving it to someone
+ * else needs an admin. Removing someone from the workspace deletes their shares (accounts.ts removeMember);
+ * deleting a site or an account deletes its rows too.
+ */
+
+/** A person may keep this many passkeys for their keys (one per phone, laptop or security key is plenty). */
 export const MOST_PASSKEYS = 10;
+/** A site's shares, all people and keys together. */
 const MOST_SHARES = 300;
 
 const CREDENTIAL_RE = /^[A-Za-z0-9_-]{16,1400}$/;
@@ -37,6 +53,7 @@ const shown = (k: PasskeyRow) => ({
   created_at: Number(k.created_at),
 });
 
+/** The names a passkey may belong to: the dashboard's own address (and, while developing, the local ones). */
 function ourSiteName(rp: string): boolean {
   const hosts = [config.appOrigin, ...config.devOrigins].map((o) => (URL.canParse(o) ? new URL(o).hostname : ''));
   return hosts.includes(rp);
@@ -67,6 +84,8 @@ keyRoutes.post('/', async (c) => {
   const have = await db.all<PasskeyRow>('SELECT * FROM passkey_keys WHERE user_id = ?', user.id);
   const same = have.find((k) => k.credential_id === credential);
   if (same) {
+    // The same passkey asked again: its key is the one already kept (the browser made it from the same
+    // secret).
     if (same.public_key !== publicKey || same.salt !== salt)
       throw new HttpError(409, 'This passkey already keeps a different key. Remove it first.');
     return c.json({ key: shown(same) });
@@ -111,6 +130,8 @@ keyRoutes.delete('/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// one site's shares
+
 export const siteKeyRoutes = new Hono<AppEnv>();
 
 interface ShareRow {
@@ -134,6 +155,8 @@ siteKeyRoutes.get('/:site/keys', async (c) => {
     user.id,
   );
   if (ROLE_RANK[role] < ROLE_RANK.admin || !site.team_id) return c.json({ lock, mine, team: [] });
+  // For an admin: who in the workspace has a passkey key, and whether it already holds the site's current
+  // key.
   const members = await listMembers(site.team_id);
   const keys = members.length
     ? await db.all<PasskeyRow>(
@@ -180,6 +203,7 @@ siteKeyRoutes.post('/:site/keys/shares', async (c) => {
   const key = ID_RE.test(keyId)
     ? await db.get<PasskeyRow>('SELECT * FROM passkey_keys WHERE id = ?', keyId)
     : undefined;
+  // The same answer for a passkey that doesn't exist and one of someone outside the workspace: no probing.
   if (!key || !site.team_id || !(await roleIn(site.team_id, key.user_id)))
     throw new HttpError(404, 'Passkey not found');
   if (key.user_id !== user.id && ROLE_RANK[role] < ROLE_RANK.admin)

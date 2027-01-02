@@ -3,6 +3,7 @@ import { channelLabel, countryName, deviceLabel } from '../format';
 
 export function rowLabel(dim: string, v: string, links?: Map<string, string>): ReactNode {
   if (dim === 'country') return countryName(v);
+  // Money from a payment we couldn't tie to a visit: no source to name.
   if ((dim === 'source' && v === 'Unattributed') || (dim === 'channel' && v === 'unattributed'))
     return 'Not tied to a visit';
   if (dim === 'channel') return channelLabel(v);

@@ -8,9 +8,25 @@ import { addDays, FINAL_READ } from './fresh';
 import { AI_SINCE, daysOnGoogle, normalizePage, searchWindow } from './gsc';
 import { receipt, type PartId, type Receipt, type WhyLine } from './why';
 
+/**
+ * Where the clicks went (why.ts), read from the site's own Search Console numbers, with what we can prove
+ * beside each line: the release before a slip, Google's own update in those days, how often Google's AI
+ * answer showed the page, and the same weeks last year. Those are said as what happened at the same time,
+ * never as the cause.
+ */
+
+/** Fewer days than a week compares a Sunday with a Thursday. */
 const MIN_DAYS = 7;
+/**
+ * Under this many clicks in the two periods together, every reason would be a guess about a handful of
+ * people.
+ */
 const MIN_CLICKS = 20;
 
+/**
+ * Each search in both periods, for pages Google neither dropped nor took in. A search with no click changed
+ * nothing.
+ */
 export const PAIRS_SQL = `
 SELECT query AS w_query, argMax(page, clicks) AS w_page,
   sumIf(clicks, date < {from:Date}) AS c0, sumIf(clicks, date >= {from:Date}) AS c1,
@@ -22,6 +38,7 @@ WHERE site_id = {site:String} AND query != '' AND date >= {prevFrom:Date} AND da
   AND ({page:String} = '' OR page = {page:String}) AND NOT has({moved:Array(String)}, page) AND ${FINAL_READ}
 GROUP BY w_query HAVING sum(clicks) > 0 ORDER BY sum(clicks) DESC LIMIT 20000`;
 
+/** All of a day's clicks: Google's own total for the site, the sum of the searches it names for one page. */
 export const DAYS_SQL = `
 SELECT toString(date) AS w_day, sum(clicks) AS w_clicks FROM ${GSC} FINAL
 WHERE site_id = {site:String} AND date >= {prevFrom:Date} AND date <= {to:Date} AND ${FINAL_READ}
@@ -42,7 +59,9 @@ SELECT sumIf(impressions, date < {from:Date}) AS a0, sumIf(impressions, date >= 
 WHERE site_id = {site:String} AND date >= {prevFrom:Date} AND date <= {to:Date} AND has({pages:Array(String)}, page)`;
 
 export interface WhyLineSaid extends WhyLine {
+  /** the reason, in a few words: "Fewer people searched" */
   says: string;
+  /** what else we know about it, one sentence each */
   notes: string[];
 }
 
@@ -55,8 +74,10 @@ export type Why =
       prevFrom: string;
       prevTo: string;
       title: string;
+      /** what to do about it, or that there is nothing to do */
       then: string;
       lines: WhyLineSaid[];
+      /** the job for the owner's AI; null when there is nothing to fix */
       prompt: string | null;
     });
 
@@ -79,6 +100,10 @@ const BECAUSE: Record<PartId, [fell: string, rose: string]> = {
   small: ['small searches come and go', 'small searches come and go'],
 };
 
+/**
+ * The heading: how many, and the reason when one did at least half of it. `where` follows the number, off the
+ * Search page.
+ */
 export function titleOf(r: Receipt, where = ''): string {
   if (!r.real) return r.change === 0 ? 'As many clicks as before' : 'Your usual ups and downs';
   const n =
@@ -87,10 +112,15 @@ export function titleOf(r: Receipt, where = ''): string {
 }
 
 export interface Around {
+  /** clicks that came or went only because these days hold other weekdays */
   calendar: number;
+  /** Google's updates rolling out in these days */
   updates: GoogleUpdate[];
+  /** releases in these days, newest first */
   releases: Array<{ says: string; day: string; pages: string[] }>;
+  /** times Google's AI answer showed the pages that are pressed less */
   ai: { was: number; now: number } | null;
+  /** the same two periods a year before: clicks */
   lastYear: { before: number; now: number } | null;
 }
 
@@ -98,8 +128,11 @@ const pathOf = (page: string) => page.slice(page.indexOf('/') < 0 ? page.length 
 const dayWords = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
+/** What was going on beside each line. Facts with their dates; which one did it is for a person to judge. */
 export function notesFor(l: Pick<WhyLine, 'id' | 'clicks' | 'searches'>, a: Around): string[] {
   const out: string[] = [];
+  // Fewer people because there were fewer working days (or more): said first, it is the whole reason more
+  // often than not.
   if (
     l.id === 'demand' &&
     Math.sign(a.calendar) === Math.sign(l.clicks) &&
@@ -133,6 +166,7 @@ export function notesFor(l: Pick<WhyLine, 'id' | 'clicks' | 'searches'>, a: Arou
   return out;
 }
 
+/** One sentence on what to do. When people searched less and the places held, that is: nothing. */
 export function thenOf(r: Receipt): string {
   if (!r.real)
     return r.change === 0
@@ -149,6 +183,7 @@ export function thenOf(r: Receipt): string {
   return 'Start with the biggest loss below.';
 }
 
+/** The job for the owner's AI: the searches and pages that lost the most, and what may not be touched. */
 export function promptFor(domain: string, r: Receipt, lines: WhyLineSaid[]): string | null {
   if (!r.real || r.change >= 0) return null;
   const fix = lines
@@ -184,9 +219,11 @@ export function promptFor(domain: string, r: Receipt, lines: WhyLineSaid[]): str
   ].join('\n\n');
 }
 
+/** The same two periods a year ago, from Google itself (it keeps 16 months; we read the last 90 days). */
 async function yearBefore(site: Site, w: { prevFrom: string; from: string; to: string }): Promise<Around['lastYear']> {
   const i = await integrationFor(site.id, 'gsc');
   if (!i?.has_secret || i.config.demo || !i.config.property) return null;
+  // 52 whole weeks, so a Monday is held against a Monday.
   const back = (d: string) => addDays(d, -364);
   const days = await daysOnGoogle(i, back(w.prevFrom), back(w.to));
   if (days.length < 14) return null;
@@ -205,6 +242,8 @@ export async function whyClicks(site: Site, p: Period, opts: { page?: string } =
     ? normalizePage(opts.page.startsWith('http') ? opts.page : `https://${site.domain}${opts.page}`)
     : '';
 
+  // Pages Google dropped or took in between the two periods, by its own word (getfound/map.ts). Their last
+  // move decides.
   const since = Date.parse(`${w.prevFrom}T00:00:00Z`);
   const moves = await db.all<{ path: string; was: string; stage: string; at: number }>(
     "SELECT path, was, stage, at FROM page_moves WHERE site_id = ? AND at >= ? AND was <> 'new' AND (was = 'kept' OR stage = 'kept') ORDER BY at DESC, id DESC LIMIT 2000",
@@ -226,6 +265,7 @@ export async function whyClicks(site: Site, p: Period, opts: { page?: string } =
     query<{ w_place: number; w_clicks: number; w_shown: number }>(PLACES_SQL, params),
     to.size ? query<{ w_page: string; c0: number; c1: number }>(MOVED_SQL, params) : Promise.resolve([]),
   ]);
+  // The first import holds 90 days. A period it only half covers would look like a rise.
   if (!days.length || days[0]!.w_day > addDays(w.prevFrom, 3)) return { available: false, why: 'short' };
   if (days.reduce((a, d) => a + Number(d.w_clicks), 0) < MIN_CLICKS) return { available: false, why: 'few' };
 

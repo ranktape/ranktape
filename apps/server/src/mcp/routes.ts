@@ -14,12 +14,25 @@ import { cameTo } from '../lib/address';
 import { limits } from '../lib/ratelimit';
 import { buildServer, callerKey, type Shown } from './server';
 
+/**
+ * POST /mcp — the Streamable HTTP endpoint for AI apps. Stateless: each request builds a small server bound
+ * to the caller's permissions, so it scales like any other API call. Auth: a RankTape API key (rt_…) or an
+ * OAuth access token (rtat_…). Without one we answer 401 with a pointer to our OAuth metadata, which is how
+ * Claude/ChatGPT start the sign-in flow.
+ */
 const MAX_BODY = 1_000_000;
 
+/**
+ * Calls being answered right now, per caller. Each call builds a whole server with every tool, so a flood
+ * from one key used to fill the memory before its calls were even counted: 1,500 at once took the server from
+ * 417 MB to 1,433 MB, more than the live machine has. An AI needs a few at once; the rest are told to wait,
+ * before anything is built.
+ */
 const AT_ONCE = 16;
 const answering = new Map<string, number>();
 const TOO_MANY = 'Too many calls at once. Wait a second, then retry.';
 
+/** The answer for a call that must wait: a tool result the AI reads, or a plain error for anything else. */
 async function tooMany(req: Request): Promise<Response> {
   const msg = (await req.json().catch(() => null)) as { id?: unknown; method?: string } | null;
   const id = msg && typeof msg === 'object' && 'id' in msg ? msg.id : null;
@@ -49,11 +62,11 @@ async function bearerPrincipal(
   const m = header?.match(/^bearer\s+(\S+)$/i);
   if (!m) return { p: null, error: 'missing' };
   const raw = m[1]!;
-  if (raw.startsWith('omh_')) {
+  if (raw.startsWith('rt_')) {
     const key = await authApiKey(raw);
     return key ? { p: { kind: 'key', key }, error: null } : { p: null, error: 'invalid' };
   }
-  if (raw.startsWith('omhat_')) {
+  if (raw.startsWith('rtat_')) {
     const grant = await authOAuthToken(raw);
     return grant && (await roleIn(grant.teamId, grant.userId))
       ? { p: { kind: 'oauth', grant }, error: null }
@@ -70,9 +83,22 @@ function withCors(res: Response): Response {
 
 const shownBefore = new Map<string, Shown>();
 
+/**
+ * An app that comes back to the owner's own computer (localhost, or an address only an app there opens) runs
+ * on it.
+ */
 const onThisComputer = (uri: string) =>
   !/^https:/i.test(uri) || /^https:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i.test(uri);
 
+/**
+ * What each AI app is shown.
+ *  - Claude (claude.ai and the Claude apps, known by the return address they registered): every tool by its own name.
+ *    Its connector directory turns away catch-all tools, which is what the doors are; and it picks among many itself.
+ *  - ChatGPT: the everyday tools by name, no doors (CHAT in server.ts).
+ *  - An app that asks (/mcp?tools=all): every tool.
+ *  - Everyone else: the short list and the doors (some apps show an AI only its first 40 or so tools).
+ * An app that runs on its maker's computers is never offered a place to put a secret, whatever it is shown.
+ */
 export async function shownTo(p: Principal, asked: string | undefined): Promise<Shown> {
   const every: Shown = asked === 'all' ? { all: true } : {};
   if (p.kind !== 'oauth') return every;
@@ -83,6 +109,7 @@ export async function shownTo(p: Principal, asked: string | undefined): Promise<
       console.error('[mcp] which app is this:', (e as Error).message);
       return null;
     });
+    // Not known this time: careful, and asked again at the next call.
     if (!client) return { ...every, cloud: true };
     const app = aiOfApp(client.name, JSON.stringify(client.redirect_uris));
     shown = {
@@ -108,6 +135,7 @@ const door = createMcpHandler(
   },
 );
 
+/** Older apps get one plain JSON answer, as they always have here. The toolkit's own way for them is a stream. */
 async function olderApp(req: Request, p: Principal, shown: Shown): Promise<Response> {
   const server = buildServer(p, shown);
   const transport = new WebStandardStreamableHTTPServerTransport({
@@ -147,6 +175,7 @@ mcpRoutes.all('/', async (c) => {
     );
   }
   if (c.req.method !== 'POST') {
+    // Stateless server: no server-initiated stream and no sessions to delete.
     return c.json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed' }, id: null }, 405, {
       ...cors,
       Allow: 'POST, OPTIONS',

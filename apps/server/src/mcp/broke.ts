@@ -4,6 +4,16 @@ import { TooBusy } from '../db/line';
 import { HttpError } from '../lib/http';
 import { newRef, noteError } from '../ops/endpoints';
 
+/**
+ * What an AI app is told when a tool breaks. The answer goes to somebody else's program, so it holds only
+ * what we wrote for people. Everything the machine says itself (a file, the database, the network, a mistake
+ * in our code) stays in this server's log, under the short code the person is given, as the dashboard does
+ * (app.ts, onError).
+ *
+ * How the two are told apart: ours are plain `Error`s, or a class of ours that adds nothing. Whatever the
+ * machine throws has a code (files, network, ClickHouse, Postgres) or a name of its own (TypeError,
+ * SyntaxError, ZodError).
+ */
 const HOME = resolve(import.meta.dir, '../../../..');
 const ours = (e: unknown): e is Error =>
   e instanceof Error &&

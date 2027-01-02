@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-private-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-private-'));
 
 const { createSite, db, getSite, updateSite } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -45,7 +45,7 @@ async function owner(tag: string) {
   const team = await createTeam(`Private ${tag}`, user.id);
   const site = await createSite({ domain: `private-${tag}-${n}.example`, teamId: team.id });
   const token = await createSession(user.id);
-  const headers = { 'content-type': 'application/json', cookie: `omh_s=${token}`, origin: config.appOrigin };
+  const headers = { 'content-type': 'application/json', cookie: `rt_s=${token}`, origin: config.appOrigin };
   return { user, team, site, token, headers };
 }
 const watching = async (siteId: string, paths: string[]) =>
@@ -96,6 +96,7 @@ describe('which addresses can be private', () => {
     expect(privateArea(s, '/admin-tips')).toBeNull();
     expect(privateArea(s, '/staff')).toBeNull();
     expect(privateArea(s, '/')).toBeNull();
+    // The list changing is seen at once.
     const later = await watching(site.id, ['/staff']);
     expect(privateArea(later, '/admin')).toBeNull();
     expect(privateArea(later, '/staff/rota')).toBe('/staff');
@@ -116,16 +117,19 @@ describe('a visit inside a private area', () => {
     if (opened.ok || opened.reason !== 'private') throw new Error('expected a private visit');
     expect(opened.visit).toMatchObject({ area: '/admin', path: '/admin/users', status: 0 });
     expect(opened.visit!.ua).toMatchObject({ browser: 'Chrome', device: 'desktop' });
+    // What the tag sends after the page view (time on page, clicks, events) is dropped whole.
     for (const t of ['engagement', 'event', 'ping', 'clicks', 'identify'] as const) {
       const r = await processHit({ s: site.domain, t, n: 'Saved', u: `https://${site.domain}/admin/users` }, ctx);
       expect(r).toMatchObject({ ok: false, reason: 'private' });
       expect((r as { visit?: unknown }).visit).toBeUndefined();
     }
+    // The page says it answered "not found": the person was turned away.
     const refused = await processHit(
       { s: site.domain, t: 'pageview', u: `https://${site.domain}/Admin`, st: 404 },
       ctx,
     );
     expect((refused as { visit?: { status: number } }).visit!.status).toBe(404);
+    // The rest of the website is counted as before, and a search engine reading the area is still a read.
     expect(
       (await processHit({ s: site.domain, t: 'pageview', u: `https://${site.domain}/administrators` }, ctx)).ok,
     ).toBe(true);
@@ -153,7 +157,9 @@ describe('a visit inside a private area', () => {
     };
     await visit('203.0.113.20', MAC, geo('IN', 'Pune', 'Maharashtra'), t0);
     await visit('203.0.113.20', MAC, geo('IN', 'Pune', 'Maharashtra'), t0 + 60_000, 0, '/admin/users');
+    // The same kind of device in the same place on another network: another person, but not "someone new".
     await visit('203.0.113.99', MAC, geo('IN', 'Mumbai', 'Maharashtra'), t0 + 120_000);
+    // A phone, then another country: each is new.
     await visit('203.0.113.20', IPHONE, geo('IN', 'Pune', 'Maharashtra'), t0 + 180_000);
     await visit('198.51.100.5', MAC, geo('RU', 'Moscow', 'Moscow'), t0 + 240_000, 404);
 
@@ -170,6 +176,7 @@ describe('a visit inside a private area', () => {
     for (const ip of ['203.0.113.20', '203.0.113.99', '198.51.100.5']) expect(kept).not.toContain(ip);
     expect(describePerson(people[0]!)).toBe('Chrome on macOS, a computer in Moscow, Russia');
 
+    // After a restart nothing is forgotten: the same place and device is still not new.
     forgetPrivate();
     await visit('203.0.113.77', MAC, geo('IN', 'Nashik', 'Maharashtra'), t0 + 400_000);
     expect((await privatePeople(s.id, t0 + 500_000))[0]).toMatchObject({ city: 'Nashik', fresh: 0 });
@@ -191,8 +198,10 @@ describe('a visit inside a private area', () => {
     expect(first.map((m) => m.title)).toEqual(['Someone was turned away from /backoffice']);
     expect(first[0]!.text).toContain('Firefox on Windows, a computer in Recife, Brazil');
     expect(await privateNews(s)).toEqual([]);
+    // Turned away again: nothing new to say.
     await notePrivateVisit({ ...base, ip: '198.51.100.9', geo: geo('BR', 'Recife'), status: 403, now: t0 + 1000 });
     expect(await privateNews(s)).toEqual([]);
+    // Now the page opens for them.
     await notePrivateVisit({ ...base, ip: '198.51.100.9', geo: geo('BR', 'Recife'), status: 0, now: t0 + 2000 });
     const second = await privateNews(s);
     expect(second.map((m) => m.title)).toEqual(['Someone new opened /backoffice']);
@@ -202,6 +211,7 @@ describe('a visit inside a private area', () => {
 });
 
 describe('what a stranger gets', () => {
+  /** A made-up website: each address answers what the test says. Anything else is "not found". */
   const web = (pages: Record<string, { status?: number; text?: string; headers?: Record<string, string> }>) => {
     const asked: Array<{ url: string; ua: string }> = [];
     const fetcher: Fetcher = async (url, o = {}) => {
@@ -229,6 +239,7 @@ describe('what a stranger gets', () => {
     expect(line(a, 'door')).toMatchObject({ state: 'good', line: 'A stranger is told there is nothing here.' });
     expect(hidden.asked[0]).toMatchObject({ url: `https://${site.domain}/admin` });
     expect(hidden.asked[0]!.ua).toContain('Chrome/');
+    // A page that can't open can't be listed in search: nothing is said about that.
     expect(line(a, 'search')).toBeUndefined();
 
     expect((await checkPrivate(site, '/admin', web({ '/admin': { status: 403 } }).fetcher)).door).toBe('locked');
@@ -309,6 +320,7 @@ describe('what a stranger gets', () => {
     const c = await checkPrivate(site, '/admin', leaky.fetcher);
     expect(line(c, 'robots')).toMatchObject({ state: 'bad' });
     expect(line(c, 'sitemap')).toMatchObject({ state: 'bad', line: 'Your sitemap lists it.' });
+    // Only the website's own files are opened, whatever its robots.txt points to.
     expect(leaky.asked.some((x) => x.url.includes('elsewhere.example'))).toBe(false);
 
     const clean = web({
@@ -356,16 +368,19 @@ describe('the list of private areas', () => {
     });
     expect(added.status).toBe(200);
     expect(getSite(o.site.id)!.settings.privatePaths).toEqual(['/admin/users']);
+    // Already inside: said so. A wider area takes the narrower one's place.
     expect(
       (await call(base, { method: 'POST', headers: o.headers, body: JSON.stringify({ path: '/admin/users/7' }) }))
         .status,
     ).toBe(400);
     await call(base, { method: 'POST', headers: o.headers, body: JSON.stringify({ path: '/admin' }) });
     expect(getSite(o.site.id)!.settings.privatePaths).toEqual(['/admin']);
+    // The alert that tells the owner is set up with the first area, once, to the person who added it.
     const alerts = (await listAlerts(o.site.id)).filter((a) => a.kind === 'private_page');
     expect(alerts.length).toBe(1);
     expect(alerts[0]!.channels).toEqual([{ type: 'email', to: [o.user.email] }]);
 
+    // The ordinary settings route can't touch the list.
     await call(`/api/sites/${o.site.domain}`, {
       method: 'PATCH',
       headers: asKey,
@@ -404,6 +419,7 @@ describe('the list of private areas', () => {
     expect(gone.status).toBe(200);
     expect(getSite(o.site.id)!.settings.privatePaths).toEqual([]);
     expect(await privatePeople(o.site.id)).toEqual([]);
+    // Someone outside the workspace sees nothing at all.
     const other = await owner('outsider');
     expect((await call(base, { headers: other.headers })).status).toBe(404);
   });
@@ -412,6 +428,7 @@ describe('the list of private areas', () => {
     const o = await owner('alert');
     const base = `/api/sites/${o.site.domain}/private`;
     await call(base, { method: 'POST', headers: o.headers, body: JSON.stringify({ path: '/admin' }) });
+    // The owner's phone has notifications on.
     const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
     const sub = {
       endpoint: `https://fcm.googleapis.com/fcm/send/private-${Date.now()}`,
@@ -440,6 +457,7 @@ describe('the list of private areas', () => {
     });
     expect(await runAlerts(Date.now(), (a) => a.site_id === o.site.id && a.kind === 'private_page')).toBe(1);
     expect(sent.map((x) => x.url)).toEqual([sub.endpoint]);
+    // Told at once, not held back for a quiet moment.
     expect(sent[0]!.headers.Urgency).toBe('high');
     const event = await db.get<{ title: string; body: string; delivered: string }>(
       'SELECT title, body, delivered FROM alert_events WHERE site_id = ? ORDER BY at DESC LIMIT 1',
@@ -448,6 +466,7 @@ describe('the list of private areas', () => {
     expect(event!.title).toBe('Someone new opened /admin');
     expect(event!.body).toContain('Chrome on Windows, a computer in Lagos, Nigeria');
     expect(JSON.parse(event!.delivered)).toContain('device');
+    // Said once.
     expect(await runAlerts(Date.now(), (a) => a.site_id === o.site.id && a.kind === 'private_page')).toBe(0);
   });
 });

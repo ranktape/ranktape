@@ -22,6 +22,10 @@ const row = (name: string, visitors: number, customers: number, revenue = custom
   conversion_rate: Math.round((customers / visitors) * 1000) / 10,
 });
 
+/**
+ * A month: 1,000 visitors, 30 bought at $100 each. AI chats sent 200 (20 bought), social posts 300 (1
+ * bought), and the checkout has rage clicks, an error and people who looked ready but didn't pay.
+ */
 const data = {
   ov: {
     current: { visitors: 1000, converted: 30, conversion_rate: 3, revenue: 3000, avg_order_value: 100 },
@@ -55,6 +59,8 @@ describe('money on a finding is only ever the measured gap', () => {
   const byId = (prefix: string) => found.find((i) => i.id.startsWith(prefix));
 
   test("a group that buys less: its extra buyers at everyone else's rate, times the average order, nothing guessed", () => {
+    // Direct is the biggest leak: 500 visitors at 1.8% against 4.2% for everyone else (21 of 500), × $100 a
+    // month.
     const weak = byId('weak-channel-')!;
     expect(weak.id).toBe('weak-channel-direct');
     expect(weak.impact).toBe(1200);
@@ -62,6 +68,8 @@ describe('money on a finding is only ever the measured gap', () => {
 
   test('where people get stuck is told in visits and in plain words, the same count as on Behavior', () => {
     const stuck = byId('friction-')!;
+    // 10 angry clicks in 8 visits. Behavior lists the 8, so 10 on Home read as another number for the same
+    // thing.
     expect(stuck.stat).toEqual({ value: '8', label: 'visits kept pressing "Pay"' });
     expect(stuck.detail).toBe(
       '10 angry clicks, 5 clicks that did nothing, 2 errors in 100 page views. Most of it is on "Pay" (8 visits).',
@@ -111,6 +119,7 @@ describe('visits AI sent that no tool can name', () => {
     expect(it.detail).toContain('Likely 158 to 324');
     expect(it.detail).toContain('this is an estimate');
     expect(it.subject).toEqual({ dim: 'source', value: 'ChatGPT' });
+    // 0.77 on /pricing beats 0.5 + 0.2 on /blog: chances are weighed, not visits counted.
     expect(it.fix).toContain('/pricing');
     expect(it.impact).toBeUndefined();
   });

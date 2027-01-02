@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLAIMS, claimOf, counts } from '@ranktape/engine/rulebook';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-audit-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-audit-'));
 
 const { ISSUES, inTodaysWords } = await import('./audit');
 
@@ -33,6 +33,7 @@ const MYTHS: Record<string, RegExp> = {
 
 describe('Site check tips', () => {
   test('never repeat what our own rulebook calls false', () => {
+    // A new false claim needs its own line above, or this check would not know it.
     expect(Object.keys(MYTHS).sort()).toEqual(
       CLAIMS.filter((c) => c.grade === 'D')
         .map((c) => c.id)
@@ -44,7 +45,9 @@ describe('Site check tips', () => {
         .map(([id]) => `${type}: ${id}`),
     );
     expect(caught).toEqual([]);
+    // Small sites need not think about crawl budget (g-crawl-budget-small), so no tip is sold on it.
     expect(Object.values(ISSUES).filter((i) => /crawl budget/i.test(i.fix))).toEqual([]);
+    // Google: no limit on the length of a title or a description, so no tip gives one as a rule.
     expect(Object.values(ISSUES).filter((i) => /\d+\s*-\s*\d+ characters|under about \d+/i.test(i.fix))).toEqual([]);
   });
 

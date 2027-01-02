@@ -9,6 +9,7 @@ import { parseArgs } from './ui';
 const RIVAL =
   '<html><head><title>CRM guide</title></head><body><main><h1>CRM guide</h1><p>A CRM helps you manage customer relationships. It stores contacts and tracks deals. Most CRMs offer a free trial so you can test them first.</p></main></body></html>';
 
+/** Pages answer from this list; anything else is a 404. Every address asked is written down. */
 function stand(pages: Record<string, string>): { fetcher: Fetcher; asked: string[] } {
   const asked: string[] = [];
   const fetcher: Fetcher = async (url) => {
@@ -42,7 +43,7 @@ async function run(argv: string[], fetcher: Fetcher): Promise<{ out: string; cod
 }
 
 const draft = (text: string) => {
-  const file = join(mkdtempSync(join(tmpdir(), 'omh-write-')), 'draft.md');
+  const file = join(mkdtempSync(join(tmpdir(), 'rt-write-')), 'draft.md');
   writeFileSync(file, text);
   return file;
 };

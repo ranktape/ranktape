@@ -2,6 +2,7 @@ import type { Check } from '../types';
 import { leftoverWords, type LeftoverKind } from '../leftovers';
 import { make, plural, some, type Ctx } from './ctx';
 
+/** Would a stranger believe you in five seconds? */
 export function trustedChecks(c: Ctx): Check[] {
   const { crawl, human, places, brand, category } = c;
   const out: Check[] = [];
@@ -16,6 +17,7 @@ export function trustedChecks(c: Ctx): Check[] {
   const home = crawl.home;
   if (!home) return out;
 
+  // Five seconds.
   const told: Check['status'] = c.context.category ? 'warn' : 'info';
   if (human.whatItIs.clear) {
     add(
@@ -48,6 +50,7 @@ export function trustedChecks(c: Ctx): Check[] {
       },
     );
   } else if ((!category || /\balternatives?$/.test(category)) && human.headline) {
+    // We didn't work out what it is. That can be us, so nobody is told their page is unclear.
     add(
       'five-seconds',
       5,
@@ -85,6 +88,7 @@ export function trustedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Empty words
   if (human.emptyWords.length) {
     add(
       'empty-words',
@@ -108,6 +112,7 @@ export function trustedChecks(c: Ctx): Check[] {
     add('empty-words', 3, 'pass', 'Your first lines say something real', 'No "seamless", "cutting-edge" or "empower".');
   }
 
+  // Reading
   if (home.lang === '' || /^en/i.test(home.lang)) {
     if (human.headline && human.readingEase < 35) {
       add(
@@ -138,6 +143,7 @@ export function trustedChecks(c: Ctx): Check[] {
     }
   }
 
+  // The button
   if (!home.heroCtas.length) {
     add(
       'one-button',
@@ -178,6 +184,7 @@ export function trustedChecks(c: Ctx): Check[] {
     add('one-button', 4, 'pass', `Your first button says "${human.mainButton}"`, 'People know what to do next.');
   }
 
+  // Proof
   if (!human.proof.length) {
     add(
       'proof',
@@ -208,6 +215,7 @@ export function trustedChecks(c: Ctx): Check[] {
     );
   }
 
+  // People
   if (!human.people) {
     add(
       'people',
@@ -230,6 +238,7 @@ export function trustedChecks(c: Ctx): Check[] {
     add('people', 3, 'pass', 'People can see who is behind this', "You're not hiding behind a logo.");
   }
 
+  // Contact
   if (!human.contact) {
     add(
       'contact',
@@ -252,6 +261,7 @@ export function trustedChecks(c: Ctx): Check[] {
     add('contact', 3, 'pass', 'People can reach you', "There's a contact route on the site.");
   }
 
+  // Legal
   if (!human.legal) {
     add(
       'legal',
@@ -274,6 +284,7 @@ export function trustedChecks(c: Ctx): Check[] {
     add('legal', 2, 'pass', 'Your legal pages are there', 'Privacy and terms are linked.');
   }
 
+  // What a form lets slip. Said only when it is there: most sites have no such form, and that is no praise.
   const open = crawl.pages
     .filter((p) => p.status < 300 && p.openForms.length)
     .sort((a, b) => Number(b.openForms[0]!.what === 'password') - Number(a.openForms[0]!.what === 'password'));
@@ -302,6 +313,7 @@ export function trustedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Freshness
   const year = new Date().getFullYear();
   const footerYear = /©\s*(?:\d{4}\s*[-–]\s*)?(\d{4})/.exec(home.text)?.[1];
   if (footerYear && Number(footerYear) < year - 1) {
@@ -325,6 +337,7 @@ export function trustedChecks(c: Ctx): Check[] {
   } else if (human.lastUpdated) {
     add('fresh', 2, 'pass', 'Your site looks current', `Latest date we found: ${human.lastUpdated}.`);
   }
+  // Said only when there is one: most sites have no year in a title, and that is no praise.
   const old = c.aged.pages.filter((p) => p.why === 'year');
   if (old.length) {
     const said = { title: 'Title', heading: 'Heading', address: 'Address', text: 'In the text', date: 'Date' } as const;
@@ -350,6 +363,7 @@ export function trustedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Sharing, and what the tool that made the site left on it
   const left = crawl.leftovers;
   const leftIs = (what: LeftoverKind) => left.some((l) => l.what === what);
   const noOg = !home.ogImage;
@@ -416,6 +430,8 @@ export function trustedChecks(c: Ctx): Check[] {
     add('share', 2, 'pass', 'Your link looks good when shared', 'Share image, title and icon are all set.');
   }
 
+  // Dead-end page A page that draws itself in the browser shows us nothing: then we don't know what a person
+  // sees there.
   if (crawl.notFound.ok && !crawl.notFound.hasLinks && crawl.notFound.words >= 5 && !crawl.notFound.drawsItself) {
     add(
       '404-page',

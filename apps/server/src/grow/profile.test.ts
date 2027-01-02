@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-profile-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-profile-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -16,6 +16,12 @@ const t = await import('./traffic');
 const r = await import('./run');
 const { rivalsWeb, lookingAtRivals, rivalLooks } = await import('./checkout');
 
+/**
+ * The map of what a site offers, area by area. The owner's AI writes it after reading every page; every part
+ * of Grow then works per area. It is the same for every site: one product is one area.
+ */
+
+/** There is no visits database beside the tests, and no real web: a rival's site answers that it has nothing. */
 const real = { ...t.ours, fetcher: rivalsWeb.fetcher };
 t.ours.signals = async () => [];
 t.ours.reads = async () => [];
@@ -98,6 +104,8 @@ describe('what an AI sends is kept only as far as it is true', () => {
             rivals: [
               { name: 'Ditto', url: 'ditto-cp.sourceforge.io' },
               { name: 'ditto', url: 'https://ditto.example' },
+              // The site itself, a page of its own app, an address that runs code and a bare word are never a
+              // rival's site.
               { name: 'Us', url: 'https://clipto.example/' },
               { name: 'Our app', url: 'https://app.clipto.example/' },
               { name: 'Trick', url: 'javascript:alert(1)' },
@@ -105,6 +113,7 @@ describe('what an AI sends is kept only as far as it is true', () => {
               { name: 'Maccy', url: 'https://maccy.app/#top' },
             ],
           },
+          // The same area twice is one area: the first one counts.
           { name: 'clipboard manager', searches: ['something else'] },
           {
             name: 'Launcher',
@@ -192,6 +201,7 @@ describe('every part of Grow works per area', () => {
     await waitForRivals(site.id);
     expect((await rivalLooks(site.id))!.rows.map((x) => x.name)).toEqual(['Ditto', 'Raycast', 'Maccy']);
     expect(opened.some((u) => u.startsWith('https://raycast.example/'))).toBe(true);
+    // Each area is asked about, in its buyers' words.
     const questions = (await t.trafficView(site)).ai.questions.map((q) => q.question);
     expect(questions.slice(0, 3)).toEqual([
       'What is the best clipboard manager for windows?',
@@ -202,6 +212,7 @@ describe('every part of Grow works per area', () => {
 
   test('a run asks for the map first, and once it is saved the same run looks up every area', async () => {
     const site = await createSite({ domain: 'map-run.example' });
+    // As if the site had been read a moment ago, so nothing here opens the real web.
     await t.library.write(site.id, 'researched', Date.now() - 60_000);
     const first = await r.runJobs(site, { via: 'mcp', agent: 'Claude' });
     expect(first.jobs[0]).toMatchObject({
@@ -212,6 +223,7 @@ describe('every part of Grow works per area', () => {
       of: 1,
     });
     const askedBefore = first.jobs.find((j) => j.job === 'questions')?.left ?? [];
+    // In a terminal the same job says the command to save it with, ready to paste.
     const inTerminal = await r.runJobs(site, { via: 'cli' });
     expect(inTerminal.run).toBe(first.run);
     expect(inTerminal.jobs[0]!.how).toContain(`\`${cliCommand()} grow map save --file map.json\``);
@@ -222,6 +234,7 @@ describe('every part of Grow works per area', () => {
     const after = await r.runJobs(site, { via: 'mcp' });
     expect(after.run).toBe(first.run);
     expect(after.jobs.some((j) => j.job === 'profile')).toBe(false);
+    // The first two searches of each area, the main area first; the third waits for another run.
     expect(after.jobs.find((j) => j.job === 'searches')!.left).toEqual([
       'clipboard manager for windows',
       'app launcher for windows',
@@ -229,6 +242,7 @@ describe('every part of Grow works per area', () => {
       'clipboard history app',
     ]);
     const asked = after.jobs.find((j) => j.job === 'questions')!.left;
+    // What the run asked before stays; every area is asked about too.
     expect(asked.slice(0, askedBefore.length)).toEqual(askedBefore);
     expect(asked).toEqual(
       expect.arrayContaining([
@@ -239,6 +253,7 @@ describe('every part of Grow works per area', () => {
       ]),
     );
 
+    // Two months later the site has likely changed: a new run asks the AI to read it again.
     const later = Date.now() + p.PROFILE_STALE_MS + 86_400_000;
     const old = await r.runJobs(site, { via: 'mcp', again: true, now: later });
     expect(old.run).not.toBe(first.run);
@@ -296,12 +311,14 @@ describe('over MCP and in a terminal', () => {
     expect(none.profile).toBeNull();
     expect(none.how).toContain('Read every page of the site first');
 
+    // The first thing an AI reads about the site says it isn't mapped, and how to map it.
     const first = JSON.parse((await tool(read, 'get_setup_status', { site: 'map-mcp.example' })).text) as {
       product_map: { mapped: boolean; next: string };
       grow_loop: { at: string; next: string };
     };
     expect(first.product_map.mapped).toBe(false);
     expect(first.product_map.next).toContain('save_product_profile');
+    // Grow's loop starts at the map, the same as the owner's screen.
     expect(first.grow_loop.at).toBe('map');
 
     const refused = await tool(read, 'save_product_profile', { site: 'map-mcp.example', ...clipboardApp });
@@ -329,6 +346,7 @@ describe('over MCP and in a terminal', () => {
     expect(got.stale).toBe(false);
     expect(got.profile.agent).toBe('Claude');
     expect(got.profile.areas.map((a) => a.name)).toEqual(['clipboard manager', 'launcher', 'pdf tools']);
+    // Mapped: the status says so in a few words, with nothing more to do.
     const after = JSON.parse((await tool(read, 'get_setup_status', { site: 'map-mcp.example' })).text) as {
       product_map: { mapped: string; areas: string[]; next?: string };
       grow_loop: { at: string; next: string };
@@ -337,6 +355,7 @@ describe('over MCP and in a terminal', () => {
       mapped: new Date().toISOString().slice(0, 10),
       areas: ['clipboard manager', 'launcher', 'pdf tools'],
     });
+    // Mapped, never tested: the next move is to read the live site.
     expect(after.grow_loop).toMatchObject({ at: 'check', next: expect.stringContaining('run_checks') });
   });
 

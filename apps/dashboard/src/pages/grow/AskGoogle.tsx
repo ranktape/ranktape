@@ -8,10 +8,15 @@ import type { MapData } from './PageMap';
 
 const Tile = ({ stop }: { stop: number | 'held' }) => <span className="map-tile is-key" data-stop={stop} />;
 
+/**
+ * The pages worth a "Request indexing" today (server: getfound/asks.ts). Only a person can press that button,
+ * on Google's own page; each row opens it on the right one. Below, what came of the ones asked for before.
+ */
 export function AskGoogle({ d, onAsked }: { d: AskData; onAsked: (m: MapData) => void }) {
   const { base, canEdit, isDemo } = useApp();
   const can = canEdit && !isDemo;
   const now = Date.now();
+  // Google opens in a tab of its own. That the page was asked for is written down as they go.
   const pressed = (path: string) =>
     void attempt(async () => onAsked(await send<MapData>('POST', `${base}/found/asked`, { path })));
   return (

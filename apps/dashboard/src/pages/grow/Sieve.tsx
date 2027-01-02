@@ -5,9 +5,16 @@ import { placeLabels, type Label } from './labels';
 import { across, jump, nudge, pile, step, upward, type Grain, type Look } from './falling';
 import { useWidth } from './trafficKit';
 
+/**
+ * The searches Google shows this site for, one dot each: further left is nearer the top of Google, higher is
+ * shown more often. Under them lies a mesh. What isn't asked for falls through it and lies in a heap below;
+ * take the question away and it rises back. A full dot brings clicks, a hollow one never did.
+ */
+
 const less = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const short = (n: number) =>
   n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1).replace('.0', '')}k` : String(n);
+/** The dots pour in once, the first time this screen is opened. After that they are simply there. */
 let poured = false;
 
 function frameOf(width: number) {
@@ -27,9 +34,11 @@ const xOf = (f: Frame, place: number) => f.left + 8 + across(place, f.small) * (
 interface World {
   dots: SiftDot[];
   grains: Grain[];
+  /** the threads of the mesh: how far each is pushed down just now, and how fast */
   down: Float32Array;
   speed: Float32Array;
   names: Label[];
+  /** how clearly the names can be read: they wait until everything has landed */
   ink: number;
   raf: number;
   at: number;
@@ -48,12 +57,14 @@ export function Sieve({
   label,
 }: {
   dots: SiftDot[];
+  /** which dots stay, in their order */
   on: boolean[];
   bands: number[];
   place?: [number, number];
   onPlace: (p: [number, number] | null) => void;
   onPick: (q: string) => void;
   picked: string | null;
+  /** how many searches fell in all, the ones too rare to be drawn too */
   falls: number;
   label: string;
 }) {
@@ -93,6 +104,7 @@ export function Sieve({
   live.current.hover = hover;
   live.current.picked = picked;
 
+  /** Draws this moment, and moves everything on until nothing has anywhere left to go. */
   const turn = useRef<(t?: number) => void>(() => undefined);
   turn.current = (t) => {
     const w = world.current;
@@ -125,6 +137,7 @@ export function Sieve({
     const dpr = Math.min(3, window.devicePixelRatio || 1);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, l.f.w, l.f.H);
+    // The mesh, and the ground the heap lies on.
     ctx.lineCap = 'round';
     ctx.lineWidth = 2;
     ctx.strokeStyle = l.thread;
@@ -135,6 +148,7 @@ export function Sieve({
       ctx.lineTo(x + THREAD - 6, l.f.mesh + w.down[i]!);
     }
     ctx.stroke();
+    // What fell first, under what stays.
     ctx.fillStyle = l.grey;
     ctx.beginPath();
     for (const g of w.grains) {
@@ -162,6 +176,7 @@ export function Sieve({
         ctx.fill();
       }
     };
+    // From the least shown to the most, so the big ones are never covered.
     for (let i = w.grains.length - 1; i >= 0; i--)
       if (w.grains[i]!.stays && i !== l.hover && w.dots[i]!.q !== l.picked) dot(i);
     w.dots.forEach((d, i) => (i === l.hover || d.q === l.picked) && w.grains[i]!.stays && dot(i, 2.5));
@@ -183,6 +198,7 @@ export function Sieve({
     if (!w.raf) w.raf = requestAnimationFrame((x) => turn.current(x));
   };
 
+  // Colours are read when the theme changes, never on every picture.
   useLayoutEffect(() => {
     const s = getComputedStyle(document.documentElement);
     const v = (name: string) => s.getPropertyValue(name).trim();
@@ -197,6 +213,7 @@ export function Sieve({
     turn.current();
   }, [theme]);
 
+  // Dots of its own size on a sharp screen.
   useLayoutEffect(() => {
     const c = canvas.current;
     if (!c) return;
@@ -249,6 +266,7 @@ export function Sieve({
       const stays = on[i] ?? true;
       if (g.stays !== stays) {
         g.stays = stays;
+        // Not all in the same instant: a sieve that is shaken, not a trapdoor.
         g.wait = still ? 0 : Math.abs(nudge(dots[i]!.q, 5)) * 0.13;
         if (!stays) g.vx = g.vy = 0;
         let_go++;
@@ -261,6 +279,7 @@ export function Sieve({
     );
     fallen.forEach((i, k) => ([w.grains[i]!.rx, w.grains[i]!.ry] = heap.at[k]!));
     l.look = { mesh: f.mesh, big: f.big, small: Math.max(1.2, heap.pitch / 2 - 0.5) };
+    // Names only for what can be read at once: a long question is read by pointing at it, or in the list.
     const seen = dots
       .map((d, i) => ({ key: d.q, x: w.grains[i]!.hx, y: w.grains[i]!.hy, i }))
       .filter((d) => on[d.i] ?? true);
@@ -277,8 +296,10 @@ export function Sieve({
       w.ink = 1;
       turn.current();
     } else go();
+    // The frame carries yOf; the rest are read from refs. eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dots, on, f]);
 
+  // The tab was in the background, or a dot is pointed at: one fresh picture.
   useEffect(() => {
     if (!world.current.raf) turn.current();
   }, [hover, picked]);
@@ -308,6 +329,8 @@ export function Sieve({
       onPointerMove={(e) => e.pointerType !== 'touch' && setHover(nearest(e))}
       onPointerLeave={() => setHover(null)}
       onClickCapture={(e) => {
+        // From the keyboard it is the band that was pressed; and a finger between the dots means the band
+        // too.
         const i = e.detail === 0 ? null : nearest(e);
         if (i === null) return;
         e.stopPropagation();

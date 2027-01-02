@@ -18,7 +18,7 @@ async function workspace(tag: string) {
     viewer.id,
     Date.now(),
   );
-  return { site, viewer: `omh_s=${await createSession(viewer.id)}` };
+  return { site, viewer: `rt_s=${await createSession(viewer.id)}` };
 }
 const get = (cookie: string, path: string) =>
   app.request(path, { headers: { Cookie: cookie, Origin: config.appOrigin } });
@@ -53,6 +53,8 @@ describe('the Shield on the screen', () => {
     ]);
     for (const n of v.never) expect(n.rules.length).toBeGreaterThan(0);
 
+    // The weekly reading found Show HN's words gone: the screen says so, so nobody follows a rule that
+    // changed.
     await db.run(
       "INSERT INTO rule_checks (claim_id, state, note, checked_at, changed_at) VALUES ('hn-show-playable', 'changed', '', ?, ?) ON CONFLICT (claim_id) DO UPDATE SET state = 'changed'",
       Date.now(),

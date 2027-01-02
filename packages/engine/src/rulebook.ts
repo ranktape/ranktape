@@ -2,6 +2,11 @@ import { SUBJECT_CLAIMS } from './rulebook-subjects';
 
 export type Grade = 'A' | 'B' | 'C' | 'D';
 
+/**
+ * Some sites ask programs to use their own door instead of the page people read. We link people to the page
+ * and read the door. `also` must stand in its answer beside the quote (a law that is still in force says so
+ * there).
+ */
 export interface Door {
   url: string;
   also?: string;
@@ -9,8 +14,13 @@ export interface Door {
 
 export interface Claim {
   id: string;
+  /** one short sentence, in plain words */
   says: string;
   grade: Grade;
+  /**
+   * which expert it belongs to: the check sections, the Shield for places and links, and the subjects no
+   * check of one page can see
+   */
   topic:
     | 'found'
     | 'read'
@@ -25,10 +35,18 @@ export interface Claim {
     | 'moves'
     | 'pictures';
   source: { url: string; publisher: string; door?: Door };
+  /** words on that page, as they are there (spaces and punctuation aside) */
   quote: string;
+  /** when a person last read the quote on the page */
   checked: string;
+  /** read it again by then, or it stops counting */
   expires: string;
+  /** D only: the words that would say it. The exam fails if any check says them. */
   never?: RegExp;
+  /**
+   * The Shield only: the place whose own written rule this is (a launch place, like 'hackernews'). Without
+   * it, a Shield claim is a rule that holds everywhere (Google's spam policies).
+   */
   place?: string;
 }
 
@@ -38,16 +56,19 @@ const SIX_MONTHS = '2027-06-22';
 
 const gs = (path: string) => ({ url: `https://developers.google.com/search/docs/${path}`, publisher: G });
 
+// The Shield's places, read on their own rules pages.
 const SHIELD_READ = '2026-12-23';
 const SHIELD_SIX_MONTHS = '2027-06-23';
 const D25 = { checked: '2026-12-25', expires: '2027-06-25' };
 const D26 = { checked: '2026-12-26', expires: '2027-06-26' };
+/** The US code asks programs to use its search door, not the page. A rule in force has no end date. */
 const ECFR_465: Door = {
   url: 'https://www.ecfr.gov/api/search/v1/results?query=%22write%2C%20create%2C%20or%20sell%20a%20consumer%20review%22&hierarchy%5Btitle%5D=16&hierarchy%5Bpart%5D=465',
   also: '"ends_on":null',
 };
 const CITED = { url: 'https://arxiv.org/abs/2610.15033', publisher: 'What Drives AI Citations? (arXiv, Oct 2026)' };
 const CITED_FULL = { ...CITED, url: 'https://arxiv.org/html/2610.15033' };
+/** 252,000 trials on six AIs: two pages, one difference, names hidden, order swapped. */
 const WHAT_CITED = { url: 'https://arxiv.org/abs/2605.25517', publisher: 'What Gets Cited (SIGIR 2026, arXiv)' };
 const D31 = { checked: '2026-12-31', expires: '2027-06-30' };
 const G_EXTENDED = { url: 'https://developers.google.com/crawling/docs/google-extended', publisher: G };
@@ -82,6 +103,7 @@ const MOBILE = gs('crawling-indexing/mobile/mobile-sites-mobile-first-indexing')
 const SPAM = gs('essentials/spam-policies');
 
 export const CLAIMS: Claim[] = [
+  // Found: can search engines find and list the pages
   {
     id: 'g-robots-not-hiding',
     says: 'robots.txt controls crawling; it does not keep a page out of Google.',
@@ -324,6 +346,7 @@ export const CLAIMS: Claim[] = [
     expires: SIX_MONTHS,
   },
 
+  // Read: can AI tools read and quote the site
   {
     id: 'openai-searchbot',
     says: 'OAI-SearchBot puts pages in ChatGPT search; blocking GPTBot only opts out of training.',
@@ -412,6 +435,7 @@ export const CLAIMS: Claim[] = [
     expires: SIX_MONTHS,
   },
 
+  // Trusted: would a person trust it
   {
     id: 'g-people-first',
     says: 'Write for people first, not to move rankings.',
@@ -434,6 +458,7 @@ export const CLAIMS: Claim[] = [
     expires: SIX_MONTHS,
   },
 
+  // The checks that waited for a source -------------------------------------------------------- Found
   {
     id: 'g-5xx-ignored',
     says: 'Google ignores what a page shows while it answers with a server error (5xx).',
@@ -452,6 +477,7 @@ export const CLAIMS: Claim[] = [
     quote: 'Heading elements, such as <h1> elements',
     ...D23,
   },
+  // Read
   {
     id: 'ms-qa-lift',
     says: 'Bing says AI assistants can lift a clear question and its answer word for word into their answers.',
@@ -527,6 +553,7 @@ export const CLAIMS: Claim[] = [
     quote: 'We also propose providing a clean markdown version of each page that agents might need.',
     ...D23,
   },
+  // Trusted
   {
     id: 'g-custom-404',
     says: 'Google: a good custom 404 page helps people find what they came for.',
@@ -653,6 +680,7 @@ export const CLAIMS: Claim[] = [
       'uses internal heuristics to make a best guess about the title, description, and preview image for your content',
     ...D23,
   },
+  // Named
   {
     id: 'g-title-site-name',
     says: 'Google suggests putting your site name at the start or end of page titles.',
@@ -722,6 +750,7 @@ export const CLAIMS: Claim[] = [
     quote: 'Use your site name consistently across your home page.',
     ...D23,
   },
+  // Wanted
   {
     id: 'g-search-words',
     says: 'Google: use the words people would search with to find your page.',
@@ -740,6 +769,7 @@ export const CLAIMS: Claim[] = [
     quote: 'Clicks : The number of times a user clicked your site from Google Search results.',
     ...D23,
   },
+  // Chosen
   {
     id: 'dunford-positioning',
     says: 'April Dunford: positioning means leading at something a well-defined set of customers cares about.',
@@ -787,6 +817,8 @@ export const CLAIMS: Claim[] = [
     ...D23,
   },
 
+  // Google's own guides, read line by line: ready for the experts, not yet behind a check --------- Addresses
+  // and links
   {
     id: 'g-url-hyphens',
     says: 'Google recommends hyphens, not underscores, between the words of a web address.',
@@ -842,6 +874,7 @@ export const CLAIMS: Claim[] = [
     quote: "Use nofollow only when you don't trust the source, and not for every external link on your site.",
     ...D23,
   },
+  // Images
   {
     id: 'g-img-filenames',
     says: 'Google: give images names that say what they show, not image1.jpg.',
@@ -870,6 +903,7 @@ export const CLAIMS: Claim[] = [
     quote: 'We recommend that you always specify a fallback URL using the src attribute.',
     ...D23,
   },
+  // JavaScript, redirects and answers
   {
     id: 'g-spa-soft-404',
     says: 'In an app drawn by JavaScript, send a missing page to an address that answers 404, so Google does not list it.',
@@ -946,6 +980,7 @@ export const CLAIMS: Claim[] = [
       "Google doesn't index URLs that return a 4xx status code, and URLs that are already indexed and return a 4xx status code are removed from the index.",
     ...D23,
   },
+  // Moving a site
   {
     id: 'g-301-keeps-rank',
     says: 'Google: 301 and other permanent redirects do not lose PageRank.',
@@ -983,6 +1018,7 @@ export const CLAIMS: Claim[] = [
       "If your site is large and it's technically possible, we recommend initially moving just a piece of the site to test any effects on traffic and search indexing.",
     ...D23,
   },
+  // Crawling
   {
     id: 'g-crawl-budget-small',
     says: "Sites whose pages are crawled the day they're published don't need to worry about crawl budget.",
@@ -1021,6 +1057,7 @@ export const CLAIMS: Claim[] = [
     quote: 'If your site includes updated content, we recommend including the <lastmod> tag.',
     ...D23,
   },
+  // Sitemaps and robots.txt
   {
     id: 'g-sitemap-any-format',
     says: 'Google has no favourite sitemap format; pick the one that suits the site.',
@@ -1096,6 +1133,7 @@ export const CLAIMS: Claim[] = [
       "Don't use a word processor; word processors often save files in a proprietary format and can add unexpected characters, such as curly quotes",
     ...D23,
   },
+  // Snippets, icons and loading
   {
     id: 'g-description-not-keywords',
     says: 'A description that is a string of keywords is less likely to be shown by Google.',
@@ -1162,6 +1200,7 @@ export const CLAIMS: Claim[] = [
     quote: "Don't add lazy-loading to content that is likely to be immediately visible when a user opens a page.",
     ...D23,
   },
+  // Page experience
   {
     id: 'g-px-not-ranking',
     says: 'Beyond Core Web Vitals, Google says page experience does not directly lift rankings.',
@@ -1200,6 +1239,7 @@ export const CLAIMS: Claim[] = [
       'Does your content avoid using an excessive amount of ads that distract from or interfere with the main content?',
     ...D23,
   },
+  // Structured data and AI answers
   {
     id: 'g-sd-visible',
     says: "Google: never mark up content that people can't see on the page.",
@@ -1265,6 +1305,7 @@ export const CLAIMS: Claim[] = [
     ...D23,
   },
 
+  // The starter guide, helpful content and Search Essentials
   {
     id: 'g-sg-publish-enough',
     says: 'Most sites need no special step to get into Google: being on the web is usually enough.',
@@ -1444,6 +1485,7 @@ export const CLAIMS: Claim[] = [
     quote: 'Pages that are blocked by robots.txt are unlikely to show in Google Search results.',
     ...D23,
   },
+  // Main addresses, titles and robots tags
   {
     id: 'g-canonical-strong',
     says: 'A rel="canonical" tag is a strong signal of which address is the main one.',
@@ -1527,6 +1569,7 @@ export const CLAIMS: Claim[] = [
     quote: 'In the case of conflicting robots rules, the more restrictive rule applies.',
     ...D23,
   },
+  // Languages, phones and images
   {
     id: 'g-hreflang-self',
     says: 'Each language version must list itself and every other language version.',
@@ -1610,6 +1653,7 @@ export const CLAIMS: Claim[] = [
       'Unlike regular sitemaps, you can include URLs from other domains in the <image:loc> elements of the image sitemaps.',
     ...D23,
   },
+  // Crawling and buying a used domain
   {
     id: 'g-robots-not-for-budget',
     says: 'Never use robots.txt to shift crawling for a while; use it only for what should never be crawled.',
@@ -1670,6 +1714,7 @@ export const CLAIMS: Claim[] = [
     ...D23,
   },
 
+  // The Shield: what never to do, and each place's own rules
   {
     id: 'g-no-bought-links',
     says: 'Buying or selling links to rank is link spam.',
@@ -2240,6 +2285,7 @@ export const CLAIMS: Claim[] = [
       'completeness (Missing Specifications, Less Comprehensive), trust (Hedged Language, Claims With Evidence, Internal Contradictions)',
     ...D26,
   },
+  // When Google changes its ranking
   {
     id: 'g-update-notice',
     says: 'Google says before a big ranking change, and posts the day it starts and ends.',
@@ -2315,6 +2361,7 @@ export const CLAIMS: Claim[] = [
     quote: "The Referer header doesn't include the search query that the user entered.",
     ...D25,
   },
+  // Links from other websites, and what a domain's strength is worth
   {
     id: 'g-links-signal',
     says: 'Google uses links to judge what a page is about, and to find new pages.',
@@ -2372,6 +2419,7 @@ export const CLAIMS: Claim[] = [
     quote: 'Web mentions (0.664) correlate much more strongly than backlinks (0.218).',
     ...D25,
   },
+  // SEO tools and advice, this one included
   {
     id: 'g-tools-no-inside',
     says: "No SEO tool sees Google's own ranking data, and none can promise a result.",
@@ -2410,6 +2458,7 @@ export const CLAIMS: Claim[] = [
     quote: 'Stitching or combining content from different web pages without adding value',
     ...D25,
   },
+  // Tools, and one website instead of many
   {
     id: 'g-tools-are-content',
     says: 'Google counts what works on a page, like a calculator or an online tool, as its main content.',
@@ -2461,6 +2510,7 @@ export const CLAIMS: Claim[] = [
     ...D26,
   },
 
+  // D: what is wrong, so it is never said
   {
     id: 'd-schema-for-ai',
     says: 'Schema markup gets a page into AI answers.',
@@ -2676,9 +2726,11 @@ export const CLAIMS: Claim[] = [
     ...D23,
     never: /look(s)? fresh(er)? to Google|(update|change) (the )?(date|timestamp)[^.]{0,30}\bfresh/i,
   },
+  // Shops, local, languages, moving and falling, pictures and video
   ...SUBJECT_CLAIMS,
 ];
 
+/** Which claims each check's reason rests on, by "section:id". */
 export const CHECK_SOURCES: Record<string, string[]> = {
   'found:robots': ['g-robots-not-hiding', 'g-links-find-pages'],
   'found:noindex': ['g-noindex-needs-crawl', 'g-noindex-not-in-robots'],
@@ -2757,18 +2809,27 @@ export const CHECK_SOURCES: Record<string, string[]> = {
   'chosen:their-words': ['g-search-words'],
 };
 
+/**
+ * Checks still waiting for a claim. This list may only get shorter: a new check needs a claim before it
+ * ships, and the exam fails if this grows (WAITING_MOST in rulebook.test.ts).
+ */
 export const WAITING = ['named:name-rank'];
 
 const byId = new Map(CLAIMS.map((c) => [c.id, c]));
 
 export const claimOf = (id: string): Claim | undefined => byId.get(id);
 
+/** The claim ids behind one check's reason: what an owner or their AI opens to see why. */
 export const sourcesOf = (section: string, id: string): string[] => CHECK_SOURCES[`${section}:${id}`] ?? [];
 
+/** A claim counts while it is in date. D claims never count as advice. */
 export function counts(c: Claim, today = new Date().toISOString().slice(0, 10)): boolean {
   return c.grade !== 'D' && c.expires >= today;
 }
 
+// reading a page for its quote
+
+/** A page's words: no tags, scripts or styles, entities decoded, quotes straightened, spaces squashed. */
 export function pageWords(html: string): string {
   return html
     .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
@@ -2787,12 +2848,17 @@ export function pageWords(html: string): string {
     .trim();
 }
 
+/**
+ * Letters and digits only, lower case: a quote still matches when a page changes a space, a comma or a curly
+ * quote.
+ */
 const loose = (s: string) =>
   s
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
+/** Is the claim's quote on the page? */
 export function quoteOnPage(html: string, quote: string): boolean {
   const want = loose(quote);
   return want.length > 0 && loose(pageWords(html)).includes(want);

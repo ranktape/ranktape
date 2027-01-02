@@ -47,8 +47,10 @@ describe('the comparable periods', () => {
       const a = localNow(s.from, tz);
       expect(a.weekday).toBe(3);
       expect([a.h, s.from.getUTCMinutes() % 30]).toEqual([0, 0]);
+      // Up to 01:30 local, like now.
       expect(s.to.getTime() - s.from.getTime()).toBe(1.5 * HOUR);
     }
+    // Oldest first, a week apart, the last one the Wednesday before today.
     expect(startDays(spans, tz).slice(-2)).toEqual(['2026-12-09', '2026-12-16']);
     expect(startDays(spans, tz)[0]).toBe('2026-06-10');
   });
@@ -68,6 +70,7 @@ describe('the comparable periods', () => {
     expect(localNow(last.from, tz)).toMatchObject({ y: 2026, m: 10, d: 27, h: 0, weekday: 2 });
     expect(last.to.getTime() - last.from.getTime()).toBe(DAY);
     expect(p.from.getTime() - last.from.getTime()).toBe(7 * DAY + HOUR);
+    // The 25-hour Sunday itself is compared with ordinary 24-hour Sundays.
     const sunday = resolvePeriod('custom', tz, new Date(Date.UTC(2026, 10, 10)), {
       from: '2026-11-01',
       to: '2026-11-01',
@@ -90,6 +93,7 @@ describe('the comparable periods', () => {
     const spans = [...comparable(p, 0), { from: p.from, to: p.to }];
     for (let i = 1; i < spans.length; i++)
       expect(spans[i]!.from.getTime()).toBeGreaterThanOrEqual(spans[i - 1]!.to.getTime());
+    // A picked 7 days touch their neighbours exactly.
     const picked = resolvePeriod('custom', 'UTC', NOW, { from: '2026-12-01', to: '2026-12-07' });
     const before = comparable(picked, 0).at(-1)!;
     expect(before.to.getTime()).toBe(picked.from.getTime());
@@ -98,6 +102,8 @@ describe('the comparable periods', () => {
   test('only periods after the site’s first visit count: days before it are not quiet days', () => {
     const tz = 'Asia/Kolkata';
     const p = resolvePeriod('yesterday', tz, NOW);
+    // First visit at 09:00 on the Tuesday ten weeks before: that Tuesday started before it, so nine Tuesdays
+    // count.
     const tenWeeks = shiftLocalDays(p.from, -70, tz);
     expect(comparable(p, tenWeeks.getTime() + 9 * HOUR).length).toBe(9);
     expect(comparable(p, tenWeeks.getTime()).length).toBe(10);
@@ -109,6 +115,7 @@ describe('a week earlier, by the clock on the wall', () => {
   test('keeps the local time and the milliseconds', () => {
     const t = new Date(Date.UTC(2026, 11, 22, 8, 35, 12, 345));
     expect(shiftLocalDays(t, -7, 'Asia/Kolkata').toISOString()).toBe('2026-12-15T08:35:12.345Z');
+    // Before the clocks went forward in Berlin, the same 10:35 local was an hour later in UTC.
     const spring = new Date(Date.UTC(2026, 3, 2, 8, 35));
     expect(shiftLocalDays(spring, -7, 'Europe/Berlin').toISOString()).toBe('2026-03-26T09:35:00.000Z');
   });

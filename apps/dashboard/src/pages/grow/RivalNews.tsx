@@ -10,6 +10,12 @@ import { useLiveEvent } from '../../live';
 import { pageName } from './pageName';
 import { CopyPrompt } from './shared';
 
+/**
+ * Their pages: what is new on each competitor's list, and the subjects they have a page for that this site
+ * doesn't. "New" means not on that list the last time it was read: the lists are read on every run and once a
+ * week.
+ */
+
 interface TheirPagesData {
   read_at: string | null;
   competitors: Array<{ name: string; site: string; list_of_pages_found: boolean; pages_read: number }>;
@@ -53,6 +59,7 @@ export function TheirPages() {
   const reload = useRef(q.reload);
   reload.current = q.reload;
 
+  // A read that finds something says so on the live line: the card asks again a moment later.
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useLiveEvent<{ type: string }>(base && !isShare ? base : null, 'grow', (m) => {
     if (m.type !== 'traffic') return;

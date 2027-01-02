@@ -4,8 +4,10 @@ import { parsePage } from './html';
 import { runTest } from './index';
 import { madeCheck, madeCheckGently, madeInput, madeWords, type MadeInput } from './made';
 
+/** What still sits on every page once the menu and the footer are gone. */
 const BOX =
   ' Start free today, no card needed. We answer every message on a working day. Trusted by small teams who would rather build.';
+/** A small honest vocabulary, picked by number, so two pages never read the same by chance. */
 const WORDS =
   'river window market pencil garden bridge winter copper lantern village engine harbour cotton saddle marble thunder basket canyon velvet mirror orchard timber anchor ribbon meadow candle falcon ladder quartz pepper compass blanket glacier pocket island hammer silver forest button valley kettle summer walnut castle ticket spider magnet barrel feather tunnel'.split(
     ' ',
@@ -57,6 +59,7 @@ describe('pages that are one page with a word swapped', () => {
   test('a site of real posts has none, and the box that sits on every page is not held against them', () => {
     const r = madeCheck(posts(30));
     expect(r).toMatchObject({ read: 30, copies: 0, groups: [], verdict: 'fine' });
+    // Short pages with a shared part twice as long as their own words are still not copies of each other.
     const long = ` ${own(77, 120)}`;
     const short = Array.from({ length: 12 }, (_, i) => page(`/p${i}`, `Page ${i}`, `${own(i + 40, 60)}${long}`));
     expect(madeCheck(short).verdict).toBe('fine');
@@ -81,7 +84,9 @@ describe('pages that are one page with a word swapped', () => {
     expect(pages[0]!.own!.split(' ').length).toBeLessThan(80);
     expect(pages[0]!.own).not.toContain('Acme');
     expect(madeCheck(madeInput(pages)).verdict).toBe('fine');
+    // Without the tags' help the same pages look alike: this is what leaving them out is for.
     expect(madeCheck(pages.map((p) => ({ url: p.url, title: p.title, text: p.text }))).verdict).toBe('mass');
+    // Hidden pages, and copies that already name their main page, are nobody's problem.
     expect(
       madeInput([
         read(html(1), 1, { robots: 'noindex' }),
@@ -94,6 +99,7 @@ describe('pages that are one page with a word swapped', () => {
   test('a site that is nearly all copies is seen as copies, not as one big menu', () => {
     const r = madeCheck([...posts(2), ...CITIES.map(plumber)]);
     expect(r).toMatchObject({ copies: 12, verdict: 'mass' });
+    // And one with nothing else on it.
     expect(madeCheck(CITIES.map(plumber))).toMatchObject({ copies: 12, verdict: 'mass' });
   });
 
@@ -265,6 +271,7 @@ describe('in the whole test', () => {
       status: 'fail',
       title: '11 of 14 pages are one page with a word swapped',
     });
+    // In the order the pages were opened, so the names are looked at apart from it.
     expect(check!.evidence![0]!.saw).toMatch(
       /^11 pages: "Plumber in ___ \| Acme Plumbing"\nIn the gap: (\w+, ){5}\w+ and 5 more$/,
     );

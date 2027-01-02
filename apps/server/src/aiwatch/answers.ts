@@ -1,12 +1,19 @@
 import type { AiAnswer } from '@ranktape/engine';
 import { db } from '../db/sql';
 
+/**
+ * What the watch found for one website, in the shape the AI card already reads (the answers the owner's own
+ * AI logs). Kept apart from watch.ts so the Traffic page can read it without importing the watch, which
+ * imports it.
+ */
+
 type WatchEngine = 'chatgpt' | 'gemini' | 'ai_mode';
 export const ENGINE_LABEL: Record<WatchEngine, string> = {
   chatgpt: 'ChatGPT',
   gemini: 'Gemini',
   ai_mode: 'Google AI Mode',
 };
+/** How the watch's answers are labelled, so they never read as the owner's own AI. */
 export const watchedLabel = (engine: string) => `${ENGINE_LABEL[engine as WatchEngine] ?? engine}, asked by RankTape`;
 
 interface Row {
@@ -29,6 +36,7 @@ const list = (text: string): string[] => {
   }
 };
 
+/** The watch's readings for a site from the last `days` days, oldest first. */
 export async function watchedAnswers(siteId: string, days = 90, now = Date.now()): Promise<AiAnswer[]> {
   const rows = await db.all<Row>(
     'SELECT q.question, q.engine, r.named, r.recommended, r.position, r.others, r.sources, r.at FROM ai_readings r JOIN ai_questions q ON q.id = r.question_id WHERE r.site_id = ? AND r.at > ? ORDER BY r.at',

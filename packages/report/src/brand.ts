@@ -1,10 +1,15 @@
+/** The RankTape logo as shapes, for the PDF. */
 export const BRAND = {
   ink: '#0b0d0c',
+  /** the tape's green, for dark grounds and as a ground itself */
   tape: '#17e67d',
+  /** the same green a step deeper, so the mark holds on white and paper */
   tapePaper: '#12c96a',
+  /** the bowl's green on a green ground */
   tapeDeep: '#05532e',
 } as const;
 
+/** The R: one strip of tape. `front` is the stem and the leg, `bowl` the tape's other side. */
 export const MARK = {
   box: '0 0 33.056 42',
   wide: 33.056 / 42,
@@ -12,6 +17,7 @@ export const MARK = {
   bowl: 'M0 11L11 0H15.115A13 13 0 0 1 24.308 22.192L11 35.5V19.944L16.529 14.414A2 2 0 0 0 15.115 11Z',
 } as const;
 
+/** The name: that R, then "ankTape". Its box is 269.013 by 57. */
 export const WORDMARK = {
   box: '0 -2.4 269.013 57',
   wide: 269.013 / 57,

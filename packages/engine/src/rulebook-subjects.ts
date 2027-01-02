@@ -1,5 +1,12 @@
 import type { Claim } from './rulebook';
 
+/**
+ * The parts of SEO a check of one page cannot see: shops, businesses people walk into, other languages,
+ * moving a website or losing visitors, pictures and video. The same promise as the rest of the rulebook: each
+ * rule rests on the exact words of a page anyone can open, and the weekly reading switches it off when the
+ * words are gone. `ranktape job` hands them to your AI for the job in front of it.
+ */
+
 const G = 'Google Search Central';
 const gs = (path: string) => ({ url: `https://developers.google.com/search/docs/${path}`, publisher: G });
 const FACETS = { url: 'https://developers.google.com/crawling/docs/faceted-navigation', publisher: G };
@@ -15,9 +22,11 @@ const PENALTY = {
   url: 'https://support.google.com/webmasters/answer/9044175?hl=en',
   publisher: 'Google Search Console Help',
 };
+/** Every quote was looked for on its page, and found, on this day. */
 const D27 = { checked: '2026-12-27', expires: '2027-06-27' };
 
 export const SUBJECT_CLAIMS: Claim[] = [
+  // Shops
   {
     id: 'g-shop-link-all',
     says: 'Link from the menu to each category, and from a category to every product you want in Google.',
@@ -191,6 +200,7 @@ export const SUBJECT_CLAIMS: Claim[] = [
     quote: 'we also recommend you add structured data defining the policies of your ecommerce business',
     ...D27,
   },
+  // A business people walk into
   {
     id: 'g-local-three-things',
     says: 'Google picks local places by how well they fit, how near they are and how well known they are.',
@@ -282,6 +292,7 @@ export const SUBJECT_CLAIMS: Claim[] = [
       'Do not provide phone numbers or URLs that redirect or "refer" users to landing pages or phone numbers other than those of the actual business',
     ...D27,
   },
+  // More than one language or country
   {
     id: 'g-lang-own-address',
     says: 'Each language needs an address of its own, not a cookie or a setting.',
@@ -375,6 +386,7 @@ export const SUBJECT_CLAIMS: Claim[] = [
     quote: 'Google ignores locational meta tags',
     ...D27,
   },
+  // Moving, falling, coming back
   {
     id: 'g-move-one-thing',
     says: 'Moving a website? Change one thing at a time.',
@@ -558,6 +570,7 @@ export const SUBJECT_CLAIMS: Claim[] = [
     quote: "Don't use robots.txt as a way to block your page.",
     ...D27,
   },
+  // Pictures and video
   {
     id: 'g-video-page-first',
     says: 'A video is only listed when its page does well in Google by itself.',
@@ -639,6 +652,7 @@ export const SUBJECT_CLAIMS: Claim[] = [
     quote: 'consider traffic from Discover as supplemental to your keyword-driven search traffic',
     ...D27,
   },
+  // Stars
   {
     id: 'g-sd-no-promise',
     says: 'Structured data is no promise: Google may show nothing of it.',
@@ -675,6 +689,7 @@ export const SUBJECT_CLAIMS: Claim[] = [
     quote: 'It must be immediately obvious to users that the page has review content.',
     ...D27,
   },
+  // Pages your own users make
   {
     id: 'g-users-pages',
     says: 'People can make pages on your site? Keep the ones not meant for search out of Google.',

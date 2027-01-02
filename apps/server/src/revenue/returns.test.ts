@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-returns-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-returns-'));
 
 const { createSite, db } = await import('../db/app');
 const { checkoutIdIn, notePaymentReturn, paymentIds, recordPayment, returnIdsIn } = await import('./attribution');
@@ -61,6 +61,8 @@ describe('finding the payment in a page address', () => {
 
 describe('matching a sale with no change to the checkout', () => {
   test("the buyer leaves for Stripe and never comes back: the checkout's own number ties the sale", async () => {
+    // What the tag sent as they left, and what Stripe says when the money arrives. Nothing in the checkout
+    // names a visit.
     await notePaymentReturn(site, checkoutIdIn('cs_live_a1B2c3D4'), { ...touch, source: 'Hacker News' });
     const [ev] = providerById('stripe')!.parse(
       {

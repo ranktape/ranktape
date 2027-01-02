@@ -1,3 +1,7 @@
+/**
+ * Our robots.txt. Crawlers pick the longest rule that matches, so "Allow: /api/event" beats "Disallow:
+ * /api/".
+ */
 export const ROBOTS = [
   'User-agent: *',
   'Allow: /api/event',
@@ -9,10 +13,15 @@ export const ROBOTS = [
   'Disallow: /mcp',
   'Allow: /verified/',
   'Allow: /pack/',
+  // The page maps we keep for websites: search engines come here for them (getfound/map.ts).
   'Allow: /map/',
   '',
 ].join('\n');
 
+/**
+ * Whether a crawler that follows robots.txt the way Google does may fetch a path: the longest matching rule
+ * wins, Allow on a tie.
+ */
 export function allowedBy(robots: string, path: string): boolean {
   let best = { len: -1, allow: true };
   for (const line of robots.split('\n')) {

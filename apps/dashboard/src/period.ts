@@ -1,5 +1,10 @@
 import type { Period, Route } from './router';
 
+/**
+ * Calendar math for the ‹ › period arrows. Mirrors the server (api/period.ts): "Last N days" means the N
+ * local days ending today, in the site's time zone.
+ */
+
 type Day = string;
 
 export function todayIn(tz: string, now = new Date()): Day {
@@ -26,6 +31,7 @@ function monthStart(d: Day, delta = 0): Day {
   return fromUtc(Date.UTC(y, m - 1 + delta, 1));
 }
 
+/** The inclusive local-date range a route covers, or null for "Last 24 hours" (a rolling window). */
 export function rangeOf(r: Pick<Route, 'period' | 'from' | 'to'>, tz: string): [Day, Day] | null {
   const t = todayIn(tz);
   switch (r.period) {
@@ -54,6 +60,7 @@ export function rangeOf(r: Pick<Route, 'period' | 'from' | 'to'>, tz: string): [
 
 const PRESET_BY_LEN: Record<number, Period> = { 1: 'today', 7: '7d', 30: '30d', 90: '90d', 365: '12m' };
 
+/** The route patch for one step back (-1) or forward (+1), or null when there's nowhere to go. */
 export function stepPeriod(
   r: Pick<Route, 'period' | 'from' | 'to'>,
   tz: string,
@@ -73,6 +80,7 @@ export function stepPeriod(
   const to = addDays(range[1], dir * len);
   if (from > t) return null;
   if (to >= t) {
+    // Back at "now": use the preset again so the label reads "Last 30 days", not dates.
     const preset = PRESET_BY_LEN[len];
     if (preset) return { period: preset, from: undefined, to: undefined };
     return { period: 'custom', from, to: t };
@@ -87,6 +95,7 @@ function short(d: Day, withYear: boolean): string {
   return `${MONTHS[m - 1]} ${dd}${withYear ? `, ${y}` : ''}`;
 }
 
+/** "Oct 4 – Nov 2" (or one day) for custom ranges. */
 export function rangeLabel(from: Day, to: Day, tz: string): string {
   const thisYear = todayIn(tz).slice(0, 4);
   const withYear = from.slice(0, 4) !== thisYear || to.slice(0, 4) !== thisYear;

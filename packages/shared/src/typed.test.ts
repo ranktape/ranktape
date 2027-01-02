@@ -51,6 +51,7 @@ describe('what a person typed, in the address', () => {
     expect(hideTyped('https://a.co/login?email=me%40mail.com&password=hunter2&next=%2Fhome#top')).toBe(
       'https://a.co/login?email=~email&password=~password&next=%2Fhome#top',
     );
+    // An app that keeps its pages after a #.
     expect(hideTyped('https://a.co/#/login?password=hunter2')).toBe('https://a.co/#/login?password=~password');
     expect(hideTyped('https://a.co/cb#email=me@mail.com&x=1')).toBe('https://a.co/cb#email=~email&x=1');
     for (const same of [
@@ -60,6 +61,7 @@ describe('what a person typed, in the address', () => {
       'https://a.co/p?x=%E0%A4%A',
     ])
       expect(hideTyped(same)).toBe(same);
+    // Hiding twice changes nothing.
     const once = hideTyped('https://a.co/?email=me@mail.com');
     expect(hideTyped(once)).toBe(once);
   });

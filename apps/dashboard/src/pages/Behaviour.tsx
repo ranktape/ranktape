@@ -17,6 +17,13 @@ import { usePhone } from '../media';
 import { toneOf, type Heap } from '../mix';
 import { navigate } from '../router';
 
+/**
+ * How people felt on the site, in pictures you can press: what every visit came to (it went well, they looked
+ * around, it went wrong), the buttons that let people down, what they came to each page for, how each page
+ * did, and which places send people who mean to buy. One line for one thing; why, and what to do about it,
+ * opens under it.
+ */
+
 const card = (i: number, extra = '') => ({
   className: `card rise min-w-0 p-3 ${extra}`,
   style: { '--i': i } as CSSProperties,
@@ -30,11 +37,14 @@ function Head({ children, tip, side }: { children: ReactNode; tip?: string; side
   );
 }
 
+// what every visit came to
+
 interface Mix {
   total: number;
   before: number | null;
   mix: Array<{ verdict: Verdict; n: number; before: number | null }>;
 }
+/** What makes money first, then attention, then trouble. */
 const HEAPS: Array<{ key: Heap; name: string; words: Verdict[] }> = [
   { key: 'good', name: 'went well', words: ['bought', 'acted', 'close'] },
   { key: 'look', name: 'looked around', words: ['explored', 'read', 'looked', 'away', 'here'] },
@@ -178,7 +188,13 @@ function Visits({ d }: { d: Mix }) {
   );
 }
 
+// where people struggle
+
 type Kind = 'rage' | 'dead' | 'hesitate' | 'error';
+/**
+ * What broke for people, what let them down, and what made them doubt: a picture each, named once under the
+ * list.
+ */
 const KINDS: Array<{ key: Kind; word: string; icon: string; help: string; bad: boolean }> = [
   {
     key: 'rage',
@@ -202,6 +218,7 @@ interface Snag {
   name: string;
   path: string;
   n: number;
+  /** a message every browser throws that breaks nothing */
   harmless?: boolean;
 }
 const HARMLESS = /ResizeObserver loop|^Script error/;
@@ -276,6 +293,8 @@ function Struggles({ rows }: { rows: Snag[] }) {
   );
 }
 
+// what people came for (server: analytics/stories.ts)
+
 type Why = 'price' | 'compare' | 'start' | 'help' | 'learn' | 'brand';
 interface PageStory {
   path: string;
@@ -313,6 +332,7 @@ const WHY: Record<Why, { word: string; icon: string; says: string }> = {
 };
 
 function CameFor({ pages, copies }: { pages: PageStory[]; copies: Behavior['copies'] }) {
+  // The busiest page is open from the start: the words behind it, and what to do about it.
   const [open, setOpen] = useState<string | null>(pages[0]?.path ?? null);
   return (
     <section {...card(2)}>
@@ -412,6 +432,10 @@ function CameFor({ pages, copies }: { pages: PageStory[]; copies: Behavior['copi
   );
 }
 
+/**
+ * What people did on their first day who came back far more often: blue is everybody else, green is how many
+ * more of them.
+ */
 function BringsBack({ rows, note }: { rows: Moment[]; note: string }) {
   const share = (a: number, b: number) => (b ? (a / b) * 100 : 0);
   return (
@@ -437,6 +461,12 @@ function BringsBack({ rows, note }: { rows: Moment[]; note: string }) {
   );
 }
 
+// each page, and each way in
+
+/**
+ * One line a page: its trouble as the bar, how far people read, how long they looked, and how fast it showed.
+ * Press: only that page.
+ */
 function Pages({ data }: { data: Behavior }) {
   const rows = data.pages;
   const most = Math.max(1, ...rows.map((p) => p.friction_per_100));
@@ -490,6 +520,7 @@ function Pages({ data }: { data: Behavior }) {
   );
 }
 
+/** Which places send people who mean to buy. Press one to look at only it. */
 function Channels({ data }: { data: Behavior }) {
   const bought = data.byChannel.some((c) => c.conversion_rate > 0);
   return (
@@ -560,6 +591,7 @@ export default function Behaviour() {
     <section className="card h-[330px] max-sm:h-[640px]" aria-hidden />
   );
   const struggles = <Struggles rows={snagsOf(data)} />;
+  // A page we can say something about; with none, the card would only repeat that it can't tell.
   const told = (stories.data?.pages ?? []).filter((s) => s.intent || s.struggle);
   const moments = stories.data?.moments ?? [];
   const why = (told.length > 0 || moments.length > 0) && (

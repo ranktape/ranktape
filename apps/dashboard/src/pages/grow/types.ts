@@ -64,6 +64,7 @@ export interface Deploy {
   message: string;
   url: string;
   page: string;
+  /** the pages the release said it changed */
   pages?: string[];
   at: number;
 }
@@ -76,6 +77,7 @@ export interface SitemapPage {
   code: number;
   google: 'unknown' | 'listed' | 'not-listed';
   why?: string;
+  /** when it first appeared in the list, for pages added this week */
   since?: number;
 }
 
@@ -92,8 +94,11 @@ export interface SitemapCheck {
   pages: SitemapPage[];
   missing: string[];
   robotsPoints: boolean;
+  /** when the list was last read again and found the same */
   comparedAt?: number;
+  /** pages that left the list this week */
   gone?: Array<{ path: string; at: number }>;
+  /** the last look never got in: when, and why. The pages here, if any, are from the look before it. */
   shut?: { at: number; why: string };
   bing: { ready: boolean; told: number; waiting: number };
   google: {
@@ -139,6 +144,7 @@ export interface Impact {
   before: ImpactSide;
   after: ImpactSide;
   hasSearchConsole: boolean;
+  /** Google's days compared on each side: only days it has finished counting, so it can be fewer than `days` */
   searchDays: number;
 }
 
@@ -147,12 +153,14 @@ export interface GrowData {
   tests: TestSummary[];
   latest: { id: string; at: number; report: Report } | null;
   job: TestJob | null;
+  /** the last test never got into the site, so "latest" is older than that */
   shut?: { at: number; why: string } | null;
   run: AgentRun | null;
   runs: RunSummary[];
   deploys: Deploy[];
   sitemap: SitemapCheck | null;
   doors: DoorCheck | null;
+  /** for the loop on "Start here": the market map, and who search and AI sent in 7 days */
   loop?: {
     map: { at: number; areas: number; rivals: number; stale: boolean; by: string | null } | null;
     found: { search: number | null; ai: number | null; searchBefore: number | null; aiBefore: number | null };
@@ -186,6 +194,7 @@ export type GrowTab =
   | 'campaigns'
   | 'report';
 
+/** What each change did (server grow/results.ts). */
 export type Verdict = 'helped' | 'hurt' | 'no_change' | 'too_early' | 'too_few';
 
 export interface ResultTotals {
@@ -202,13 +211,19 @@ export interface ResultCheckpoint {
   before: ResultTotals | null;
   after: ResultTotals | null;
   change: number | null;
+  /** the change the verdict rests on (robust to one-day spikes) */
   estimate: number | null;
+  /** the smallest rise the site's visits could have shown by then */
   smallest: number | null;
+  /** 'pages': the pages it named, against the rest of the site; 'past': the site's own 4 weeks before */
   control: 'pages' | 'past' | null;
+  /** with helped or hurt: the day after the release it became clear */
   clear_on_day: number | null;
   normal: { expected: number; band: number; pairs: number } | null;
   overlaps: number;
+  /** Google ranking updates rolling out in the days compared */
   google: Array<{ name: string; start: string; end: string | null; url: string }>;
+  /** the verdict in one plain sentence */
   said: string;
 }
 
@@ -217,11 +232,14 @@ export interface ChangeResult {
   at: number;
   what: string[];
   ids: string[];
+  /** the pages the release named (empty: the whole site) */
   pages: string[];
   checkpoints: ResultCheckpoint[];
+  /** the newest daily look, between checkpoints */
   so_far: { day: number; verdict: Exclude<Verdict, 'too_early'>; estimate: number; smallest: number } | null;
 }
 
+/** Which engines have read a release's pages since (server grow/seen.ts, the Seen-It Clock). */
 export type SeenState = 'seen' | 'not_yet' | 'unknown';
 
 export interface SeenMark {
@@ -245,6 +263,7 @@ export interface PageSeen {
   say: string;
 }
 
+/** A release's locked prediction and its grade. */
 export interface ReleasePrediction {
   id: string;
   measure: 'page_visits' | 'google' | 'ai' | 'sales';
@@ -270,6 +289,7 @@ export interface Release {
   at: number;
   ids: string[];
   pages: PageSeen[];
+  /** the engines RankTape can't see reading this site, said once ('' if none) */
   blind: string;
   predictions: ReleasePrediction[];
 }

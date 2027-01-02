@@ -8,17 +8,20 @@ import { CliError } from './ui';
 export interface ProjectFile extends SiteContext {
   url?: string;
   localUrl?: string;
+  /** pages that must stay free of the tag, like "site/qr.html" */
   skip?: string[];
 }
 
 const cwd = () => process.cwd();
 
+/** A setting from the environment. */
 export const fromEnv = (name: string): string | undefined => process.env[`RANKTAPE_${name}`];
 
 export const stateDir = () => join(cwd(), '.ranktape');
 export const projectFile = (dir = cwd()) => join(dir, 'ranktape.json');
 export const reportsDir = () => join(stateDir(), 'reports');
 
+/** Our working folder keeps itself out of git, so we never have to touch your .gitignore. */
 export function ensureState(): void {
   mkdirSync(reportsDir(), { recursive: true });
   const ignore = join(stateDir(), '.gitignore');
@@ -78,6 +81,8 @@ export function latestReport(): Report {
   return readReport(last);
 }
 
+// connection to RankTape
+
 export interface SiteLink {
   id: string;
   domain: string;
@@ -121,12 +126,22 @@ export const allLinks = (): SiteLink[] => Object.values(readGlobal().sites);
 
 export const knownApp = (): string => (fromEnv('URL') ? defaultApp() : (allLinks()[0]?.app ?? defaultApp()));
 
+/**
+ * Runs one download. A versioned address never changes, so npm's saved copy is always right: no download per
+ * command.
+ */
 const npxRun = (url: string): string =>
   `npx --yes ${/\/ranktape-[a-f0-9]{6,40}\.tgz$/.test(url) ? '--prefer-offline ' : ''}${url}`;
 
 const OURS = 'https://app.ranktape.com';
+/** The build writes this into the copy that goes to npm, so it still knows when it runs from somewhere else. */
 const fromNpm = (): boolean => process.env.RANKTAPE_FROM_NPM === '1';
 
+/**
+ * The line that runs this CLI against a server, for advice we print. A copy from npm says its npm name. Any
+ * other copy names the server it came from: a server of somebody's own has a version of its own, and hands it
+ * out itself.
+ */
 export const cliLine = (app: string = knownApp()): string => {
   const a = app.replace(/\/+$/, '');
   if (fromNpm() && a === OURS) return 'npx --yes ranktape';
@@ -134,12 +149,15 @@ export const cliLine = (app: string = knownApp()): string => {
   return fromServer.get(a) ?? (mine && downloadedFrom() === a ? npxRun(mine) : `npx --yes ${a}/cli/ranktape.tgz`);
 };
 
+/** How to link this folder to a site, ready to run. */
 export const connectLine = (app: string = knownApp()): string => {
   const a = app.replace(/\/+$/, '');
   const line = cliLine(a);
   return line.includes('.tgz') ? `${line} connect --app ${a}` : `${line} connect`;
 };
 
+// Each server says which download is its newest CLI (header X-RankTape-CLI). npx keeps whatever it once
+// fetched from an address, so advice must name the newest address, or the AI keeps running an old copy.
 const fromServer = new Map<string, string>();
 
 export function rememberCli(app: string, res: Response | null): void {
@@ -148,6 +166,11 @@ export function rememberCli(app: string, res: Response | null): void {
     fromServer.set(app.replace(/\/+$/, ''), line);
 }
 
+/**
+ * The server this copy came from. `npx --yes https://<server>/cli/ranktape-….tgz` records that address in
+ * <npx cache>/<id>/package.json, next to node_modules/ranktape/dist/ranktape.js. Using it as the default
+ * means a command without --app still signs in to the right server, never to an address we don't run.
+ */
 function npxSource(file: string): RegExpMatchArray | null {
   try {
     const pkg = JSON.parse(readFileSync(join(dirname(file), '..', '..', '..', 'package.json'), 'utf8')) as {
@@ -165,11 +188,17 @@ function npxSource(file: string): RegExpMatchArray | null {
 
 export const downloadedFrom = (file: string = fileURLToPath(import.meta.url)): string => npxSource(file)?.[1] ?? '';
 
+/** The exact address this copy was downloaded from, or ''. */
 export const downloadedAs = (file: string = fileURLToPath(import.meta.url)): string => npxSource(file)?.[0] ?? '';
 
+/**
+ * The newest download, when this copy isn't it. npx keeps whatever it once fetched from an address, so an AI
+ * reusing an old line from its notes would keep running an old CLI for ever.
+ */
 export function newerCopy(mine: string, newestLine: string | null | undefined): string | null {
   const newest = newestLine?.match(/https:\/\/[a-z0-9.-]+(?::\d+)?\/cli\/ranktape-[a-f0-9]{6,40}\.tgz/i)?.[0];
   if (!mine || !newest) return null;
+  // The same copy under its old file name is the same copy.
   return newest === mine ? null : newest;
 }
 
@@ -183,6 +212,7 @@ export const bareDomain = (raw: string): string =>
     .replace(/^www\./, '')
     .replace(/[/:].*$/, '');
 
+/** Which site are we working on? Environment first (for CI), then this project, then the only one you have. */
 export function currentLink(siteHint?: string): SiteLink | null {
   const envToken = fromEnv('TOKEN');
   const envSite = fromEnv('SITE');

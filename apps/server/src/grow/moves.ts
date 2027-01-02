@@ -1,8 +1,18 @@
 import type { Cited, PlaceFrom, RaceRow, Taken } from '@ranktape/shared/src/race';
 import { hostOf } from '@ranktape/engine';
 
+/**
+ * The three moves on top of Rivals, and an honest look back at the ones that were taken on. Pure: what was
+ * read comes in, what is shown goes out (racing.ts reads and keeps).
+ */
+
 const DAY = 86_400_000;
+/**
+ * Google needs weeks to move a page, and Search Console's place is an average over 28 days. Before that,
+ * nothing is judged.
+ */
 export const MOVE_DAYS = 28;
+/** Less than this is the usual wobble of an average place. */
 const STEP = 1;
 const OTHER_STEP = 3;
 const MOST_TAKEN = 50;
@@ -12,6 +22,10 @@ const SMALL = new Set(
     ' ',
   ),
 );
+/**
+ * The words that say what somebody looks for: "best invoice makers for freelancers" is invoice, maker,
+ * freelancer.
+ */
 export const words = (s: string): string[] => [
   ...new Set(
     (
@@ -31,6 +45,10 @@ export const words = (s: string): string[] => [
   ),
 ];
 
+/**
+ * The three searches to work on, the surest first. Two that the same page would answer are one move: a page
+ * is made better once.
+ */
 export function threeMoves(rows: RaceRow[], start: string | null): string[] {
   const chase = rows.filter((r) => r.fits && r.side !== 'ahead');
   const first = chase.find((r) => r.q === start);
@@ -50,11 +68,16 @@ export function threeMoves(rows: RaceRow[], start: string | null): string[] {
   return out.map((r) => r.q);
 }
 
+/** One answer of one AI to a question this website watches: the pages it opened. */
 export interface Read {
   question: string;
   sources: string[];
 }
 
+/**
+ * For a search: the page AIs open most for a watched question that holds all its words. Your own pages and
+ * your rivals' are no place to be named.
+ */
 export function citedFor(q: string, reads: Read[], own: string, rivals: string[]): Cited | null {
   const want = words(q);
   if (!want.length) return null;
@@ -79,6 +102,7 @@ export function citedFor(q: string, reads: Read[], own: string, rivals: string[]
   for (const [question, pages] of by) {
     for (const p of pages.values()) {
       p.of = asked.get(question)!;
+      // Opened once is chance. The most often opened wins, then the one opened in the larger share.
       if (
         p.times >= 2 &&
         (!best || p.times > best.times || (p.times === best.times && p.times / p.of > best.times / best.of))
@@ -89,12 +113,14 @@ export function citedFor(q: string, reads: Read[], own: string, rivals: string[]
   return best;
 }
 
+/** A place and how it is known, as it was on the day. */
 export interface Stand {
   place: number | null;
   from: PlaceFrom | null;
 }
 export type TakenDoc = Record<string, Stand & { at: number }>;
 
+/** Written down once: pressing it again a month later must not make a climb look smaller than it was. */
 export function takeOn(doc: TakenDoc, r: Pick<RaceRow, 'q' | 'you'>, now: number): TakenDoc {
   if (doc[r.q]) return doc;
   const next = { ...doc, [r.q]: { at: now, place: r.you?.place ?? null, from: r.you?.from ?? null } };
@@ -104,12 +130,17 @@ export function takeOn(doc: TakenDoc, r: Pick<RaceRow, 'q' | 'you'>, now: number
   return Object.fromEntries(keep);
 }
 
+/**
+ * What came of each. `stand`: where the site is for a search today, or undefined when nobody looked: that is
+ * not "fell out".
+ */
 export function cameOf(doc: TakenDoc, stand: (q: string) => Stand | undefined, now: number): Taken[] {
   const judge = (was: Stand, here: Stand | undefined, at: number): Taken['came'] => {
     if (now - at < MOVE_DAYS * DAY) return 'early';
     if (!here) return 'unknown';
     if (here.place === null || was.place === null)
       return here.place === was.place ? 'same' : was.place === null ? 'up' : 'down';
+    // An average of 28 days and one look on one day differ by a few places with nothing having moved.
     const step = was.from === here.from ? STEP : OTHER_STEP;
     return here.place <= was.place - step ? 'up' : here.place >= was.place + step ? 'down' : 'same';
   };

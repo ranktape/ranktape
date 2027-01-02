@@ -5,6 +5,16 @@ import { TOOL_PAGES } from './pageone-counts';
 import { wishOf } from './tools';
 import { wordsOf } from './traffic';
 
+/**
+ * Is this tool page as good as the ones Google shows, and where can it be better?
+ *
+ * It reads the page's HTML as it arrives, before any script runs, the way a search engine meets it first and
+ * some bots meet it at all. Two kinds of test. A must is what nearly every tool on Google's first page has;
+ * without it the page isn't ready. An edge is what more than half of them lack: that is where a small site
+ * can have the better page. The same code counted both, on 314 of those pages. What can't be seen in the HTML
+ * is "unmeasured", never "pass".
+ */
+
 export type ToolTestId =
   | 'works'
   | 'first'
@@ -23,26 +33,41 @@ export interface ToolTest {
   kind: 'must' | 'edge';
   name: string;
   verdict: ToolVerdict;
+  /** one plain sentence: what was seen */
   says: string;
+  /** why this test exists, with its source */
   why: string;
 }
 
 export interface ToolFacts {
+  /** things to fill in, press or drop on, that belong to the tool */
   fields: number;
+  /** of them, how many have a name a person can read */
   labelled: number;
+  /** of them that can hold a start value, how many arrive with one */
   filled: number;
   fillable: number;
+  /** words a reader passes before the first of them; null when there is none */
   before: number | null;
+  /** all the words of the page's own part */
   words: number;
+  /** what stands between a person and the answer: "password", "email" */
   wall: string | null;
+  /** the page arrives without its words: a script draws it */
   empty: boolean;
+  /** whether its title says what it does, and what for */
   title: { does: boolean; about: boolean };
 }
 
 export interface ToolReport {
+  /** ready: every must that could be tested passes */
   verdict: 'ready' | 'fix';
   tests: ToolTest[];
   facts: ToolFacts;
+  /**
+   * the first line says what to do; one line for each must that fails follows, then one for each edge still
+   * open
+   */
   summary: string;
 }
 
@@ -63,9 +88,14 @@ const UNSEEN = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head'
 interface Seen {
   el: HTMLElement;
   tag: string;
+  /** words before it, inside the page's own part */
   before: number;
 }
 
+/**
+ * The page's own part, once, in order: its words, its fields and its buttons. Menus, footers and sign-in
+ * forms are walked past.
+ */
 function walk(root: HTMLElement): { fields: Seen[]; buttons: Seen[]; walls: Seen[]; words: number } {
   const fields: Seen[] = [];
   const buttons: Seen[] = [];
@@ -97,6 +127,7 @@ function walk(root: HTMLElement): { fields: Seen[]; buttons: Seen[]; walls: Seen
       has(el, 'hidden')
     )
       continue;
+    // Many sites wrap their opening in <header>. Only one without the heading is a menu.
     if (tag === 'header' && !every(el, (_, t) => t === 'h1').length) continue;
     if (signs.has(el)) {
       walls.push({ el, tag, before: words });
@@ -163,11 +194,17 @@ const NAMES: Record<ToolTestId, string> = {
 };
 const MUST = new Set<ToolTestId>(['works', 'first', 'open', 'name', 'next', 'found']);
 
+/** Words before the tool that are still "near the top": three in four tools on page one have no more. */
 export const WORDS_BEFORE = TOOL_PAGES.before.most;
 
+/** What a page that does something calls itself. */
 const DOES_IT =
   /\b(?:calculat|calc\b|estimat|convert|check|validat|analy[sz]|detect|simulat|compress|resiz|generat|mak(?:e|er|ing)\b|creat|build|plann|edit|find|track|test|count|timer|pick|writ|scan|look ?up|extract|quiz|remov|tool)/i;
 
+/**
+ * Does a title or a heading name the tool: what it does, and at least half of what it is about? "free late
+ * fee calculator online" → "Late Fee Calculator".
+ */
 export function namesTool(search: string, text: string): { does: boolean; about: boolean } {
   const about = wishOf(search)?.about ?? wordsOf(search);
   const have = new Set(wordsOf(text));
@@ -183,6 +220,7 @@ export function checkTool(input: { html: string; url: string; search?: string })
   const body = root.querySelector('body') ?? root;
   const main = root.querySelector('main') ?? body;
   let seen = walk(main);
+  // Some sites close <main> before the part that works.
   if (main !== body && !seen.fields.length) seen = walk(body);
   const { fields, walls } = seen;
   const does = seen.buttons.filter((b) =>
@@ -208,6 +246,9 @@ export function checkTool(input: { html: string; url: string; search?: string })
     !first && wordCount(text) < 40 && every(root, (el, tag) => tag === 'script' && has(el, 'src')).length > 0;
   const title = textOf(root.querySelector('title') ?? parse(''));
   const h1 = textOf(root.querySelector('h1') ?? parse(''));
+  // Words about signing up say nothing: all 14 pages of the study that had them near a tool needed no
+  // account. A field for a password or an e-mail address does, when it stands where the tool should. After
+  // the tool it is a newsletter.
   const inFront = fields.length ? undefined : walls[0];
   const wall = !inFront
     ? null
@@ -357,6 +398,7 @@ export function checkTool(input: { html: string; url: string; search?: string })
   return { verdict: failed.length ? 'fix' : 'ready', tests, facts, summary };
 }
 
+/** The address a page names as the real one, when it isn't its own. */
 function otherAddress(canonical: string, url: string): string | null {
   try {
     const [a, b] = [new URL(canonical, url), new URL(url)];
@@ -367,6 +409,7 @@ function otherAddress(canonical: string, url: string): string | null {
   }
 }
 
+/** How many other pages of the same site the page's own part links to. */
 function linksOn(main: HTMLElement, url: string): number {
   let base: URL;
   try {

@@ -18,10 +18,15 @@ import LOGOS from './logos.json';
 type PdfMaker = typeof PDFKitDocument;
 let Maker: PdfMaker | null = null;
 let findMaker: () => Promise<PdfMaker> = async () => (await import('pdfkit')).default;
+/** The PDF maker is big and most commands never need it, so it's found only when a PDF is really made. */
 export const usePdfMaker = (find: () => Promise<PdfMaker>): void => {
   findMaker = find;
 };
 
+/**
+ * The report as a 16:9 deck: one idea per page, big letters, black and white. Colour only ever means
+ * something: red = broken, amber = worth fixing.
+ */
 const W = 960;
 const H = 540;
 const M = 44;
@@ -34,9 +39,14 @@ const MUTED = '#737373';
 const DIM = '#a3a3a3';
 const RED = '#e5484d';
 const AMBER = '#f5a524';
+/**
+ * The one coloured surface: a cool, pale sage with ink on it. Easy on the eyes, and it prints without a page
+ * of black.
+ */
 const SAGE = '#dbe4e1';
 const ON_SAGE_MUTED = '#515b57';
 const ON_SAGE_LINE = '#bccac5';
+/** Red that can be read as text on sage. */
 const RED_INK = '#b3261e';
 
 type Weight = 'regular' | 'medium' | 'semibold' | 'bold' | 'black' | 'mono';
@@ -94,6 +104,7 @@ class Deck {
     this.doc.font('regular');
   }
 
+  /** Replace characters the font can't draw, so nothing prints as an empty box. */
   private safe(s: string): string {
     const font = (this.doc as unknown as { _font: { font?: { hasGlyphForCodePoint?: (c: number) => boolean } } })._font
       ?.font;
@@ -155,6 +166,7 @@ class Deck {
     });
   }
 
+  /** How tall this text will be. */
   measure(s: string, o: { size: number; weight?: Weight; width: number; lineGap?: number; tracking?: number }): number {
     this.doc.font(o.weight ?? 'regular').fontSize(o.size);
     return this.doc.heightOfString(this.safe(s), {
@@ -164,6 +176,7 @@ class Deck {
     });
   }
 
+  /** The biggest size at which this text fits in the box. */
   fit(
     s: string,
     x: number,
@@ -215,6 +228,7 @@ class Deck {
     this.doc.lineCap('butt');
   }
 
+  /** A score ring. Unmeasured sections show a dash and an empty ring, never a zero. */
   ring(
     cx: number,
     cy: number,
@@ -245,6 +259,7 @@ class Deck {
     });
   }
 
+  /** A status mark. Shape as well as colour, so it still reads in black and white. */
   mark(x: number, y: number, status: Status, r = 5): void {
     const d = this.doc;
     if (status === 'pass') {
@@ -305,6 +320,7 @@ class Deck {
     return w;
   }
 
+  /** A company's mark where the logo library has one, and a plain letter tile where it doesn't. */
   logo(company: string, x: number, y: number, size: number, o: { label?: string } = {}): void {
     const data = (LOGOS as Record<string, { path: string; hex: string }>)[company];
     if (!data) {
@@ -325,6 +341,7 @@ class Deck {
     this.doc.restore();
   }
 
+  /** Lines to paste, in a box as tall as they are, never taller than `h`. */
   code(text: string, x: number, y: number, w: number, h: number, file?: string): void {
     const lines = text.split('\n');
     const lineH = 13;
@@ -358,6 +375,7 @@ function dateLabel(iso: string): string {
   return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/** The name, 24 points tall from its highest letter to its lowest. */
 function logo(d: Deck, y: number): void {
   const k = 24 / 57;
   d.doc
@@ -914,6 +932,7 @@ function foundWall(d: Deck, r: Report): void {
     width: leftW - 40,
     height: 18,
   });
+  // One square per page, as big as the card allows. Big sites get one square per so many pages.
   const areaW = leftW - 40;
   const areaH = H - top - 40 - 122 - 34;
   const cap = 260;
@@ -925,6 +944,7 @@ function foundWall(d: Deck, r: Report): void {
     const cols = Math.max(4, Math.ceil(Math.sqrt((n * areaW) / areaH)));
     const rows = Math.ceil(n / cols);
     const cell = Math.min((areaW - gap * (cols - 1)) / cols, (areaH - gap * (rows - 1)) / rows, 34);
+    // Problems found in the pages we sampled, spread over the wall in the same proportion.
     const badShare = r.sitemap.sampled ? 1 - r.sitemap.healthy / r.sitemap.sampled : 0;
     const bad = Math.round(n * badShare);
     for (let i = 0; i < n; i++) {
@@ -1032,6 +1052,7 @@ function fixDetails(d: Deck, r: Report): void {
     cx += d.chip(when[fx.speed], cx, y + h - 22) + 6;
     d.chip(who[fx.who], cx, y + h - 22, fx.who === 'agent' ? { fill: INK, color: PAPER } : {});
   };
+  // Fixes with code get a page each, with the code beside them. The rest share a page, three across.
   const withCode = list.filter((f) => f.code);
   const without = list.filter((f) => !f.code);
   for (const f of withCode) {
@@ -1199,9 +1220,11 @@ function save(d: Deck, path: string): Promise<void> {
 }
 
 export interface PdfOptions {
+  /** a screenshot of the home page */
   screenshot?: string;
 }
 
+/** Write the report as a PDF. */
 export async function renderPdf(report: Report, path: string, opts: PdfOptions = {}): Promise<void> {
   Maker ??= await findMaker();
   const host = report.host.replace(/^www\./, '');
@@ -1227,6 +1250,7 @@ export async function renderPdf(report: Report, path: string, opts: PdfOptions =
   await save(deck, path);
 }
 
+/** Before and after, on one page, plus the list of what changed. */
 export async function renderComparePdf(cmp: Comparison, before: Report, after: Report, path: string): Promise<void> {
   Maker ??= await findMaker();
   const host = after.host.replace(/^www\./, '');

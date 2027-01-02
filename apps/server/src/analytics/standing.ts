@@ -15,10 +15,21 @@ import { orElse } from '../lib/fellback';
 import { OPENED_PAGE } from './counted';
 import { NET_REVENUE } from './money';
 
+/**
+ * Where the site stands, for the two pictures at the top of Home and the AI page:
+ *
+ *  - the platforms: each AI app, how many people it sent and to how many different pages, against the period before;
+ *    and Google's own AI answers, in clicks, as Search Console counts them;
+ *  - the climb: every search Google showed the site for, on the road from the back pages to first place, now and before.
+ *
+ * Nothing here is an estimate. What we don't know is null, and the picture says so instead of drawing a zero.
+ */
+
 export interface Platform {
   name: string;
   people: number;
   before: number;
+  /** different pages people from this app arrived on */
   pages: number;
   pagesBefore: number;
   revenue: number;
@@ -27,6 +38,10 @@ export interface Platform {
 export interface Platforms {
   all: Omit<Platform, 'name'>;
   each: Platform[];
+  /**
+   * Google's AI answers, from Search Console: clicks, not people. null: Google has given no such numbers for
+   * this site.
+   */
   google: { clicks: number; before: number | null; shown: number; pages: number; pagesBefore: number | null } | null;
 }
 
@@ -36,6 +51,9 @@ export async function platforms(site: Site, p: Period, filters: Filters = {}): P
   const f: Filters = { ...filters, channel: 'ai_search' };
   const rowsOf = async (from: Date, to: Date) => {
     const { where, params } = await scope(site, from, to, f);
+    // One pass: each app, and all of them together (somebody sent by two apps is one person). Counted one by
+    // one, as the numbers at the top of the AI page are: the quick estimate was 0.1% off on a site with
+    // 124,000 of them.
     return query<EngineRow>(
       `SELECT grouping(ai_engine) AS g, ai_engine AS name, uniqExactIf(visitor_id, ${OPENED_PAGE}) AS people, uniqIf(entry_path, ${OPENED_PAGE}) AS pages, round(${NET_REVENUE}, 2) AS money
        FROM ${EVENTS} WHERE ${where} GROUP BY GROUPING SETS ((ai_engine), ())`,
@@ -79,6 +97,8 @@ async function googleAi(site: Site, p: Period): Promise<Platforms['google']> {
   );
   const now = rows.find((r) => Number(r.cur));
   if (!now?.shown && !now?.pages) return null;
+  // Google began counting on AI_SINCE: a period before it that starts earlier isn't a whole one, so there is
+  // nothing to compare with.
   const old = w.prevFrom >= AI_SINCE ? rows.find((r) => !Number(r.cur)) : undefined;
   const compare = w.prevFrom >= AI_SINCE;
   return {
@@ -90,15 +110,23 @@ async function googleAi(site: Site, p: Period): Promise<Platforms['google']> {
   };
 }
 
+// the climb
+
+/**
+ * One search Google showed the site for: its usual place, and its place in the period before (null: not shown
+ * then).
+ */
 export interface Dot {
   q: string;
   place: number;
   was: number | null;
   shown: number;
   clicks: number;
+  /** the page of ours Google showed most for it */
   page: string;
 }
 
+/** The parts of the road, from the top. A place is an average, so 10.4 is still page one and 10.6 is not. */
 export const STEPS = [
   { id: 'first', upTo: 1.5 },
   { id: 'three', upTo: 3.5 },
@@ -112,13 +140,17 @@ export const stepOf = (place: number): StepId => STEPS.find((s) => place < s.upT
 export interface Climb {
   from: string;
   to: string;
+  /** how many searches stand on each part of the road, now and in the period before */
   steps: Record<StepId, { now: number; before: number }>;
   total: number;
   totalBefore: number;
+  /** the searches shown most, at most 60 */
   dots: Dot[];
+  /** the search with the most to win from one more step up */
   next: (Dot & { into: StepId }) | null;
 }
 
+/** Fewer times on Google's results than this in the whole period, and a place is luck. */
 const SEEN_ENOUGH = 5;
 const MOST_DOTS = 60;
 
@@ -156,6 +188,11 @@ export function climbOf(
   };
 }
 
+/**
+ * Which searches to lift, and into which part of the road: page two to page one is the step that brings
+ * people; then page one to the top three; then first place. The most shown of each part, `each` of them
+ * (`dots` come most shown first).
+ */
 export function stepsUp(dots: Dot[], each: number): Array<Dot & { into: StepId }> {
   return (
     [
@@ -172,6 +209,11 @@ export function stepsUp(dots: Dot[], each: number): Array<Dot & { into: StepId }
   );
 }
 
+/**
+ * How often this site's own searches move up by themselves: of those that stood on one part of the road in
+ * one four-week stretch, how many stood on a better one in the next. Counted, not guessed, from every pair of
+ * stretches in a row.
+ */
 export function movedUp(stretches: SearchStretch[]): Record<StepId, { of: number; up: number }> {
   const out = Object.fromEntries(STEPS.map((s) => [s.id, { of: 0, up: 0 }])) as Record<
     StepId,
@@ -216,10 +258,16 @@ export async function climb(site: Site, p: Period): Promise<Climb | null> {
   );
 }
 
+// the four rings
+
 export interface Rings {
+  /** the site test's score, and the one before it. null: never tested, or it never got in */
   score: { value: number; before: number | null; fixes: number } | null;
+  /** of the pages we asked Google about, how many it has in its results */
   pages: { listed: number; of: number } | null;
+  /** AI apps' readers that can open the site */
   doors: { open: number; of: number } | null;
+  /** the last test never got in: "not tested yet" would not be true */
   shut: boolean;
 }
 
@@ -235,6 +283,8 @@ export async function rings(site: Site): Promise<Rings> {
   const google = sitemap?.state === 'done' ? sitemap.google : null;
   return {
     score: score === null ? null : { value: score, before: tests[1]?.score ?? null, fixes: tests[0]?.fixes ?? 0 },
+    // The Map has every page and asks Google day by day, so it says the number; a sitemap may name only some
+    // of them.
     pages: map ?? (google?.inspected ? { listed: google.listed, of: google.inspected } : null),
     doors: openDoors(doors),
     shut: Boolean(latest) && score === null,

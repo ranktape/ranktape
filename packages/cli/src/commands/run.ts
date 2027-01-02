@@ -3,12 +3,21 @@ import { call, needLink } from '../api';
 import { fromEnv } from '../project';
 import { bold, dim, flag, has, say, type Args } from '../ui';
 
+/**
+ * A run: everything about the site looked at again. RankTape reads the pages and the competitors' lists
+ * itself. This prints what only an AI can do (the searches to look up, the questions to ask) and how to send
+ * each result. Every result counts on the owner's dashboard the moment it is sent, so there is nothing to
+ * report at the end.
+ */
+
+/** The sheet as lines for a terminal. What is left is listed; a job with nothing left says so in one line. */
 export function runLines(sheet: RunSheet): string[] {
   const out: string[] = [bold(`Run for ${sheet.site}`), dim(sheet.owner), ''];
   for (const j of sheet.jobs) {
     const count = j.job === 'google' ? '' : `  ${dim(`${j.done} of ${j.of} sent`)}`;
     out.push(`${bold(j.title)}${count}`);
     if (j.job !== 'google' && !j.left.length) {
+      // Nothing left to send: all of it arrived, or the run was closed before the rest did.
       out.push(j.done >= j.of ? '  All sent.' : '  The run was closed before the rest came back.', '');
       continue;
     }

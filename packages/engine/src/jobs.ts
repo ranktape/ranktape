@@ -1,24 +1,42 @@
 import { claimOf, counts, type Claim } from './rulebook';
 
+/**
+ * Every job in SEO, as a card for the AI that is about to do it: what to look at first, the steps in the
+ * order that matters, what must never be done, and how anybody can see that it worked.
+ *
+ * An AI asked to "fix my SEO" writes from memory, and its memory is years of blog posts. A card is short
+ * enough to be read before the first edit, and each step that rests on somebody's rule names the rule, with
+ * its page and exact words (rulebook.ts).
+ *
+ * `findJob` picks the card from the owner's own words. It would rather say nothing than hand out the wrong
+ * card.
+ */
+
 export interface Step {
   do: string;
+  /** rules it rests on, by id */
   rules?: string[];
 }
 
 export interface Job {
   id: string;
   name: string;
+  /** what an owner would type */
   asks: string;
+  /** words that call this card: each one found adds its weight */
   calls: Array<[RegExp, number]>;
+  /** commands to run before the first edit, and what each one answers */
   look: Array<[command: string, answers: string]>;
   steps: Step[];
   never: Step[];
+  /** how anybody can see that it worked, and when */
   proof: string[];
 }
 
 const s = (does: string, ...rules: string[]): Step => (rules.length ? { do: does, rules } : { do: does });
 
 export const JOBS: Job[] = [
+  // being found at all
   {
     id: 'new-site',
     name: 'A new website nobody finds yet',
@@ -295,6 +313,7 @@ export const JOBS: Job[] = [
     never: [s('Use robots.txt for it.', 'g-remove-not-robots')],
     proof: ['“Inspect URL” in Search Console says why it is out: 404, or excluded by noindex.'],
   },
+  // pages and words
   {
     id: 'keywords',
     name: 'Choose what to write about',
@@ -685,6 +704,7 @@ export const JOBS: Job[] = [
       'Visitors who came through it and signed up, not only visitors.',
     ],
   },
+  // machines reading it
   {
     id: 'structured-data',
     name: 'Structured data (schema)',
@@ -856,6 +876,7 @@ export const JOBS: Job[] = [
     ],
     proof: ['Search Console, “Performance”, search type “Image” or “Video”.'],
   },
+  // shops, places, languages
   {
     id: 'shop',
     name: 'An online shop',
@@ -1044,6 +1065,7 @@ export const JOBS: Job[] = [
       'Search Console by country: the page in their language is the one that is shown.',
     ],
   },
+  // moving, falling, coming back
   {
     id: 'move',
     name: 'Move to a new domain or new addresses',
@@ -1242,6 +1264,7 @@ export const JOBS: Job[] = [
     ],
     proof: ['“Manual actions” says: no issues detected.'],
   },
+  // being known
   {
     id: 'links',
     name: 'Links and a stronger domain',
@@ -1395,6 +1418,7 @@ export interface FoundJob {
   weight: number;
 }
 
+/** The cards that fit an owner's words, best first. */
 export function jobsFor(words: string): FoundJob[] {
   const said = words.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').slice(0, 4000);
   return JOBS.map((job) => ({ job, weight: job.calls.reduce((n, [re, w]) => n + (re.test(said) ? w : 0), 0) }))
@@ -1402,12 +1426,17 @@ export function jobsFor(words: string): FoundJob[] {
     .sort((a, b) => b.weight - a.weight);
 }
 
+/** Sure enough to hand the card over without being asked: one card clearly fits. */
 export const SURE = 5;
 export function findJob(words: string): Job | null {
   const best = jobsFor(words)[0];
   return best && best.weight >= SURE ? best.job : null;
 }
 
+/**
+ * The rules a card rests on, each once, in the order they are needed. One that is out of date is left out,
+ * and so is one that `on` says no to: the weekly reading didn't find its words any more.
+ */
 export function rulesOf(
   job: Job,
   today = new Date().toISOString().slice(0, 10),
@@ -1417,6 +1446,7 @@ export function rulesOf(
   return ids.map((id) => claimOf(id)!).filter((c) => c.grade === 'D' || (counts(c, today) && on(c.id)));
 }
 
+/** The card as an AI reads it. With `sources`, every step carries the exact words it rests on. */
 export function cardOf(job: Job, o: { sources?: boolean; today?: string; on?: (id: string) => boolean } = {}): string {
   const rules = rulesOf(job, o.today, o.on);
   const at = new Map(rules.map((c, i) => [c.id, i + 1]));
@@ -1460,19 +1490,29 @@ const CODE =
   /\b(databases?|postgres|sqlite|mysql|mongo|sql|tables?|columns?|quer(y|ies)|prisma|drizzle|zod|graphql|typescript|types?|enums?|union|class(es)?|functions?|components?|refactor\w*|unit tests?|parser|compil\w*|lint\w*|api|endpoints?|arrays?|commit|branch|merge|uuids?|props?|state|hooks?|server actions?|dev server|errors?|bugs?|code|builds?|deploys?|form|dropdown|button|header)\b/;
 const SEARCH =
   /\b(seo|google|bing|chatgpt|perplexity|search (console|engines?|results?|traffic)|rank\w*|organic|traffic|visitors?|crawl\w*|index(ed|ing)|sitemaps?|canonicals?|hreflang|meta|json-?ld|backlinks?|blog|article|landing pages?|domain rating|domain authority)\b/;
+/**
+ * Is this about how something is built, not about how it is found? The same words mean both: schema, index,
+ * domain.
+ */
 export function aboutCode(words: string): boolean {
   const said = words.toLowerCase();
   if (!CODE.test(said)) return false;
   return !SEARCH.test(said) || /\b(column|table|database|postgres|sql)\b/.test(said);
 }
 
+/**
+ * May this be about how a site is found, in words we have no pattern for? Wide on purpose: the AI decides,
+ * and one short list costs little.
+ */
 const PERHAPS =
   /\b(seo|google|bing|search\w*|rank\w*|traffic|visitors?|clicks?|organic\w*|crawl\w*|index\w*|sitemap|robots|domain|urls?|pages?|posts?|articles?|blog|sites?|website|homepage|landing|titles?|snippets?|chatgpt|gemini|perplexity|customers?|competitors?|launch\w*|keywords?|photos?|images?|videos?|shop|store|products?|countr(y|ies)|languages?|translat\w*|backlinks?|links|newspapers?|hacked|webflow|wordpress|wix|squarespace|framer|lovable)\b/;
 export const perhapsSearch = (words: string): boolean => PERHAPS.test(words.toLowerCase()) && !aboutCode(words);
 
+/** One card stands out: enough weight, and well ahead of the next. */
 export function clearJob(words: string): Job | null {
   const [best, next] = jobsFor(words);
   return best && best.weight > SURE && best.weight - (next?.weight ?? 0) >= 3 && !aboutCode(words) ? best.job : null;
 }
 
+/** All of them, short enough to be read at a glance. */
 export const jobList = (): string => JOBS.map((j) => `- ${j.id}: ${j.name}`).join('\n');

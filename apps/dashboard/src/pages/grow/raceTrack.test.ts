@@ -6,6 +6,8 @@ test('first place is the start of the track, page one takes two thirds, and noth
   expect(spot(0.4)).toBe(0);
   expect(spot(10)).toBe(68);
   expect(spot(20)).toBe(89);
+  // Page two starts a dot's width away: on a phone's track (324px) the pale stretch reaches 17px past place
+  // 10.
   expect(((spot(11) - spot(10)) / 100) * 324).toBeGreaterThan(17 + 8);
   expect(spot(80)).toBe(100);
   for (let p = 1; p < 40; p += 0.5) expect(spot(p + 0.5)).toBeGreaterThanOrEqual(spot(p));

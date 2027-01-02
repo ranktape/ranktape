@@ -24,6 +24,7 @@ describe('where a new site’s chart starts', () => {
     expect(chartStart(days, at('2027-02-01T00:00:00Z'), 'UTC')).toBe(0);
   });
   test('the first day is a day in the site’s own time zone', () => {
+    // 20:00 UTC on the 9th is already the 10th in India.
     expect(days[chartStart(days, at('2026-12-09T20:00:00Z'), 'Asia/Kolkata')]).toBe('2026-12-09');
     expect(days[chartStart(days, at('2026-12-09T20:00:00Z'), 'UTC')]).toBe('2026-12-08');
   });
@@ -40,6 +41,7 @@ test('a day with nothing is a day at zero, not a day left out', () => {
     { day: '2026-12-02', n: 0 },
     { day: '2026-12-03', n: 4 },
   ]);
+  // Nothing counted is ever dropped, even on a day nobody asked for.
   expect(everyDay(['2026-12-02'], [{ day: '2026-12-01', n: 2 }], none).map((d) => d.n)).toEqual([2, 0]);
 });
 
@@ -50,6 +52,7 @@ test('new, and in its first month', () => {
   expect(newerThan(null, 35, now)).toBe(false);
   expect(inFirstMonth(at('2026-12-01T10:00:00Z'), 'UTC', now)).toBe(true);
   expect(inFirstMonth(at('2026-11-30T10:00:00Z'), 'UTC', now)).toBe(false);
+  // 20:00 UTC on 30 November is already December in India.
   expect(inFirstMonth(at('2026-11-30T20:00:00Z'), 'Asia/Kolkata', now)).toBe(true);
   expect(inFirstMonth(undefined, 'UTC', now)).toBe(false);
 });

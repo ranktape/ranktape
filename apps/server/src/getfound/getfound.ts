@@ -33,8 +33,11 @@ export { VERIFY_SCOPE };
 const FULL_VERIFY_SCOPE = 'https://www.googleapis.com/auth/siteverification';
 const VERIFY_API = 'https://www.googleapis.com/siteVerification/v1';
 const GSC_API = 'https://www.googleapis.com/webmasters/v3';
+/** The sitemaps protocol's limit for one file (sitemaps.org/protocol.html). */
 export const MAX_URLS = 50_000;
+/** Pages we open ourselves in one build, when nothing has checked them yet. */
 const MAX_OPEN = 300;
+/** Where Bing's import from Search Console starts (the Bing post above). */
 const BING_START = 'https://www.bing.com/toolbox/webmaster';
 const BING_STEPS = (domain: string): string[] => [
   'Sign in to Bing Webmaster Tools.',
@@ -43,6 +46,10 @@ const BING_STEPS = (domain: string): string[] => [
 ];
 
 export type Method = 'FILE' | 'META' | 'DNS_TXT';
+/**
+ * Google's own tags, when they are on the site already: whoever runs that Analytics or Tag Manager has
+ * nothing to add.
+ */
 type TagMethod = 'ANALYTICS' | 'TAG_MANAGER';
 export type Look = 'there' | 'missing' | 'wrong' | 'unreachable';
 export interface Seen {
@@ -53,15 +60,22 @@ export interface Seen {
 }
 
 export interface Proof {
+  /** the URL-prefix property, as the site answers: https://example.com/ or https://www.example.com/ */
   site: string;
+  /** the Domain property's name, without www */
   domain: string;
+  /** FILE: the file's name, like google12cfc68677988bb4.html */
   file: string | null;
+  /** META: the tag's content value */
   meta: string | null;
+  /** DNS_TXT: the TXT record's value */
   dns: string | null;
   askedAt: number;
   verifiedBy: Method | TagMethod | null;
   verifiedAt: number | null;
+  /** what our last look at the live site found */
   seen: Seen | null;
+  /** what the site is built with, so the owner is told the one place where the line goes */
   platform?: string | null;
 }
 
@@ -76,6 +90,7 @@ const bare = (domain: string) =>
     .replace(/:\d+$/, '');
 const parse = (u: string): URL | null => (URL.canParse(u) ? new URL(u) : null);
 
+/** Google gave both permissions this needs: adding a property, and proving a new site. */
 export function hasScopes(granted: string | undefined): boolean {
   const s = (granted ?? '').split(/\s+/);
   return s.includes(GSC_WRITE_SCOPE) && (s.includes(VERIFY_SCOPE) || s.includes(FULL_VERIFY_SCOPE));
@@ -95,6 +110,7 @@ export async function liveSite(domain: string, fetcher: Fetcher = engineFetcher)
   return `https://${domain}/`;
 }
 
+/** An Ask that carries an access token we were just given. */
 export function bearer(token: string, fetcher: HttpFetch = fetch): Ask {
   return (url, init = {}) =>
     fetcher(url, {
@@ -108,6 +124,10 @@ export function bearer(token: string, fetcher: HttpFetch = fetch): Ask {
 const identOf = (p: Pick<Proof, 'site' | 'domain'>, m: Method) =>
   m === 'DNS_TXT' ? { type: 'INET_DOMAIN', identifier: p.domain } : { type: 'SITE', identifier: p.site };
 
+/**
+ * The tag Google gives for META is the whole tag: we keep its content value, and write the tag out again
+ * ourselves.
+ */
 export function metaContent(token: string): string | null {
   const t = token.trim();
   const v = t.startsWith('<') ? t.match(/\bcontent\s*=\s*["']([^"']+)["']/i)?.[1] : t;
@@ -117,6 +137,7 @@ export function metaContent(token: string): string | null {
 export const fileContents = (file: string) => `google-site-verification: ${file}`;
 export const metaTag = proofTag;
 
+/** Google's three ways for this site: a file and a tag for the address, a TXT record for the whole domain. */
 export async function askTokens(
   ask: Ask,
   where: Pick<Proof, 'site' | 'domain'>,
@@ -133,6 +154,8 @@ export async function askTokens(
       continue;
     }
     const token = String(((await res.json()) as { token?: unknown }).token ?? '').trim();
+    // The file's name becomes a path on the site and in the owner's project: nothing but a plain name gets
+    // through.
     if (m === 'FILE') out.file = /^[A-Za-z0-9_-]{1,100}\.html$/.test(token) ? token : null;
     else if (m === 'META') out.meta = metaContent(token);
     else out.dns = /^[\x21-\x7e]{1,255}$/.test(token) ? token : null;
@@ -146,13 +169,17 @@ export async function askTokens(
   return out;
 }
 
+// looking before asking Google
+
 async function lookFile(url: string, file: string, fetcher: Fetcher): Promise<Look> {
   const res = await fetcher(url, { timeoutMs: 8000, maxBytes: 10_000 });
   if (res.status === 0) return 'unreachable';
   if (res.status !== 200) return 'missing';
+  // A site that answers every address with its home page says 200 here too, so only the exact words count.
   return res.text.trim() === fileContents(file) ? 'there' : 'wrong';
 }
 
+/** Is the tag in the head of this page, with exactly this content? */
 export function hasMeta(html: string, content: string): boolean {
   const end = html.search(/<\/head>/i);
   const head = end >= 0 ? html.slice(0, end) : html;
@@ -174,6 +201,11 @@ async function lookMeta(site: string, content: string, fetcher: Fetcher): Promis
 
 const NO_RECORD = new Set(['ENODATA', 'ENOTFOUND']);
 
+/**
+ * Google's own tags in the head of the page, as it is sent (Google's checker runs no scripts). It takes
+ * gtag.js or analytics.js for Analytics, and the container's snippet for Tag Manager. Whether they are this
+ * account's is Google's to say.
+ */
 export function googleTags(html: string): TagMethod[] {
   const end = html.search(/<\/head>/i);
   const head = (end >= 0 ? html.slice(0, end) : html).replace(/<!--[\s\S]*?-->/g, '');
@@ -193,6 +225,10 @@ async function lookTxt(domain: string, value: string, txt: TxtLookup): Promise<L
   }
 }
 
+/**
+ * What the live site shows now: the file, the tag and the record, each checked by us. Nothing is asked of
+ * Google.
+ */
 export async function lookForProof(
   p: Proof,
   deps: { fetcher?: Fetcher; txt?: TxtLookup; now?: number } = {},
@@ -206,6 +242,7 @@ export async function lookForProof(
   return { at: deps.now ?? Date.now(), file, meta, dns };
 }
 
+/** The words Google gave with a refusal, when it gave any. */
 function googleSaid(text: string): string {
   try {
     const j = JSON.parse(text) as { error?: { message?: unknown } };
@@ -215,14 +252,18 @@ function googleSaid(text: string): string {
   }
 }
 
+// the Google sign-in, and the proof
+
 export interface FoundDeps {
   google?: HttpFetch;
   fetcher?: Fetcher;
   txt?: TxtLookup;
   now?: number;
+  /** what runs once the site is in Search Console: the first import, and the sitemap if there is one */
   after?: (site: Site) => Promise<void>;
 }
 
+/** Once the site is in Search Console: read its first days, and send the sitemap when one is live. */
 async function firstSteps(site: Site): Promise<void> {
   void syncGsc(site, { days: 90 }).catch((e) => console.error('[found] first sync', site.domain, (e as Error).message));
   const check = await sitemapStatus(site);
@@ -232,6 +273,11 @@ async function firstSteps(site: Site): Promise<void> {
     );
 }
 
+/**
+ * Back from the Google sign-in that asked for both permissions. A property this account already has is used
+ * as it is; otherwise Google gives the three ways to prove the site, and they are kept for the owner (or
+ * their AI) to use.
+ */
 export async function startFound(
   site: Site,
   tokens: GoogleTokens,
@@ -291,6 +337,11 @@ export async function startFound(
   return 'found';
 }
 
+/**
+ * Nothing to add when Google's Analytics or Tag Manager is on the site already and belongs to the account
+ * that just said yes. When it belongs to another one, Google says so, and the owner gets the line to add as
+ * before.
+ */
 async function proveWithTags(
   site: Site,
   i: Integration,
@@ -319,11 +370,13 @@ async function proveWithTags(
       );
     }
   } catch (e) {
+    // It was only a short cut. The usual way is still open, and the owner sees that one.
     console.error('[found] proving with the tag on the site', site.domain, (e as Error).message);
   }
   return false;
 }
 
+/** Google agrees the site is theirs: into Search Console with it, as this website's property. */
 async function proven(
   site: Site,
   i: Integration,
@@ -364,6 +417,11 @@ export type CheckResult =
 
 const SEEN_KEY = { FILE: 'file', META: 'meta', DNS_TXT: 'dns' } as const;
 
+/**
+ * Look at the live site first; only a proof that is really there is shown to Google. Then the site is added
+ * to the owner's Search Console (the whole domain when DNS proved it, the address otherwise) and becomes this
+ * site's property.
+ */
 export async function checkAndVerify(site: Site, deps: FoundDeps = {}): Promise<CheckResult> {
   const i = await integrationFor(site.id, 'gsc');
   const proof = proofOf(i);
@@ -372,6 +430,7 @@ export async function checkAndVerify(site: Site, deps: FoundDeps = {}): Promise<
   const now = deps.now ?? Date.now();
   const seen = await lookForProof(proof, { ...deps, now });
   await saveIntegration(site.id, 'gsc', { config: { found: { ...proof, seen } } });
+  // The record proves the whole domain, so it goes first when it is there.
   const ready = (['DNS_TXT', 'FILE', 'META'] as const).filter((m) => seen[SEEN_KEY[m]] === 'there');
   if (!ready.length) return { state: 'not-there', seen };
 
@@ -401,6 +460,7 @@ export async function checkAndVerify(site: Site, deps: FoundDeps = {}): Promise<
   return { state: 'verified', property, method };
 }
 
+/** The result in the words the screen and the owner's AI use. */
 export function checkWords(r: CheckResult): string {
   if (r.state === 'verified' || r.state === 'already')
     return `Done: Google knows the site is yours, and ${r.property.replace(/^sc-domain:/, '')} is in Search Console.`;
@@ -412,6 +472,9 @@ export function checkWords(r: CheckResult): string {
   return 'Not there yet. Add the file (or the DNS record), deploy, then check again.';
 }
 
+// the DNS host
+
+/** A domain's nameservers name the place its DNS records are changed. Links go to that place's own DNS page. */
 const HOSTS: Array<{ test: RegExp; name: string; url: (domain: string) => string }> = [
   {
     test: /\.ns\.cloudflare\.com$/,
@@ -419,6 +482,8 @@ const HOSTS: Array<{ test: RegExp; name: string; url: (domain: string) => string
     url: () => 'https://dash.cloudflare.com/?to=/:account/:zone/dns/records',
   },
   { test: /\.vercel-dns\.com$/, name: 'Vercel', url: () => 'https://vercel.com/dashboard/domains' },
+  // Netlify DNS answers from NS1's servers (dns1.p0N.nsone.net). Another NS1 customer would be sent to
+  // Netlify: rare.
   { test: /\.nsone\.net$/, name: 'Netlify', url: () => 'https://app.netlify.com/' },
   {
     test: /\.registrar-servers\.com$/,
@@ -427,6 +492,7 @@ const HOSTS: Array<{ test: RegExp; name: string; url: (domain: string) => string
   },
   { test: /\.domaincontrol\.com$/, name: 'GoDaddy', url: (d) => `https://dcc.godaddy.com/manage/${d}/dns` },
   { test: /\.dns-parking\.com$/, name: 'Hostinger', url: (d) => `https://hpanel.hostinger.com/domain/${d}/dns` },
+  // Google Domains moved to Squarespace and kept its nameservers.
   {
     test: /\.(googledomains|squarespacedns)\.com$/,
     name: 'Squarespace',
@@ -437,6 +503,7 @@ const HOSTS: Array<{ test: RegExp; name: string; url: (domain: string) => string
 
 const nsCache = new Map<string, { at: number; host: { name: string; url: string } | null }>();
 
+/** Where this domain's DNS is changed, when its nameservers say so. A subdomain is looked up at its parent. */
 export async function dnsHost(
   domain: string,
   ns: NsLookup = resolveNs,
@@ -466,6 +533,8 @@ export async function dnsHost(
   return host;
 }
 
+// no sitemap? make one
+
 type Known = 'ok' | 'broken' | 'moved' | 'hidden';
 interface Candidate {
   path: string;
@@ -486,6 +555,10 @@ export function sitemapXml(origin: string, paths: string[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${locs.join('\n')}\n</urlset>\n`;
 }
 
+/**
+ * Pages real people opened on the site in the last 90 days, most opened first. Only opened pages count
+ * (counted.ts).
+ */
 async function openedPages(site: Site): Promise<Array<{ path: string; views: number }>> {
   const rows = await query<{ path: string; views: number | string }>(
     `SELECT path, count() AS views FROM ${EVENTS}
@@ -496,6 +569,7 @@ async function openedPages(site: Site): Promise<Array<{ path: string; views: num
   return rows.map((r) => ({ path: r.path, views: Number(r.views) }));
 }
 
+/** What the latest finished site check saw, page by page. */
 async function auditedPages(siteId: string): Promise<Array<{ path: string; state: Known; at: number }>> {
   const a = await db.get<{ id: string; finished_at: number | null }>(
     "SELECT id, finished_at FROM audits WHERE site_id = ? AND status = 'done' ORDER BY started_at DESC LIMIT 1",
@@ -519,14 +593,17 @@ async function auditedPages(siteId: string): Promise<Array<{ path: string; state
   return out;
 }
 
+/** Pages we opened ourselves for a sitemap, kept a day: building it again doesn't open them again. */
 const opened = new Map<string, Map<string, { state: Known; at: number }>>();
 const DAY = 86_400_000;
 
 export interface BuiltSitemap {
   origin: string;
+  /** where it goes on the site */
   url: string;
   xml: string;
   count: number;
+  /** pages that were left out, and why */
   left: { broken: number; moved: number; hidden: number; unchecked: number; over: number };
   robotsLine: string;
   builtAt: number;
@@ -539,6 +616,12 @@ export const cachedSitemap = (siteId: string, now = Date.now()): BuiltSitemap | 
   return b && now - b.builtAt < BUILT_MS ? b : null;
 };
 
+/**
+ * A sitemap from pages RankTape knows are real: opened by visitors in the last 90 days, or found by the
+ * sitemap or site check, home page first. A page goes in only if it answered 200 (not moved, not hidden) the
+ * last time anything opened it; pages nothing has opened yet are opened now, a few at a time, until the
+ * deadline.
+ */
 export async function buildSitemap(
   site: Site,
   deps: {
@@ -620,6 +703,12 @@ export async function buildSitemap(
   return b;
 }
 
+// once the sitemap is live
+
+/**
+ * Is a sitemap answering on the live site now? A site that shows its home page for every address doesn't
+ * count.
+ */
 export async function sitemapLive(
   site: Site,
   fetcher: Fetcher = engineFetcher,
@@ -642,8 +731,10 @@ export async function sitemapLive(
   return { live, url, robots: points, why };
 }
 
+/** Sites whose new sitemap goes to Google and IndexNow once the check that reads it is done. */
 const sendAfterCheck = new Set<string>();
 
+/** Google (when the site is in Search Console with sending allowed) and IndexNow, each once. */
 async function sendSitemap(site: Site): Promise<{ google: boolean; bing: boolean }> {
   const out = { google: false, bing: false };
   const g = await gscState(site);
@@ -672,6 +763,7 @@ onSitemapChecked(async (site, check) => {
   await sendSitemap(site);
 });
 
+/** The owner's AI says the sitemap is deployed: see it, read it in the Pages check, then send it. */
 export async function whenSitemapLive(
   site: Site,
   deps: { fetcher?: Fetcher; start?: (site: Site) => Promise<unknown> } = {},
@@ -684,11 +776,18 @@ export async function whenSitemapLive(
   return r;
 }
 
+/**
+ * Read the new list now, within the Pages check's own limit: each check also asks Google about up to 150
+ * pages, out of 2,000 a day. Past the limit, the hourly watch notices the new list by itself, and the sitemap
+ * is sent after that.
+ */
 async function readSoon(site: Site): Promise<void> {
   if (limits.growSitemap.take(site.id)) await startSitemapCheck(site);
 }
 
 const willSend = (siteId: string): boolean => sendAfterCheck.has(siteId);
+
+// the four steps
 
 export type StepId = 'sitemap' | 'google' | 'proof' | 'bing';
 export type StepState = 'done' | 'next' | 'waiting';
@@ -708,6 +807,7 @@ export interface TrackInput {
     total: number;
     sentToGoogle: boolean;
   };
+  /** the map RankTape keeps for the site (map.ts), so a site needs no sitemap of its own */
   map?: { pages: number; sent: boolean } | null;
   google: { available: boolean; asked: boolean; property: string | null };
   bing: { indexnow: boolean; said: boolean };
@@ -771,6 +871,7 @@ export function trackOf(t: TrackInput): Step[] {
 }
 
 interface FoundProofView {
+  /** the one line, and where it goes in what this site is built with */
   way: ProofWay | null;
   file: { name: string; path: string; url: string; contents: string } | null;
   meta: string | null;
@@ -778,6 +879,10 @@ interface FoundProofView {
   seen: Seen | null;
 }
 
+/**
+ * The track for one site. The proof itself (file, tag, record) only for admins, who are the ones who can add
+ * it.
+ */
 export async function foundStatus(site: Site, opts: { admin: boolean; ns?: NsLookup }) {
   const [i, check, bingNow, kept] = await Promise.all([
     integrationFor(site.id, 'gsc'),
@@ -857,6 +962,7 @@ export async function foundStatus(site: Site, opts: { admin: boolean; ns?: NsLoo
 
 export type FoundStatus = Awaited<ReturnType<typeof foundStatus>>;
 
+/** The owner says the site is on Bing. Kept with the Google connection, which Bing's import reads from. */
 export async function saidBing(site: Site, now = Date.now()): Promise<void> {
   const i = await integrationFor(site.id, 'gsc');
   if (!i?.has_secret || !i.config.property)

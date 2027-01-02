@@ -5,6 +5,7 @@ import type { Engine, Keyword, KeywordReport, PageFacts, SiteContext } from './t
 
 const QUESTION = /^(how|what|why|when|where|who|which|can|does|do|is|are|should)\b/;
 
+/** Words about the platform, not the product. Useful in a keyword, never as the category itself. */
 const PLATFORM = new Set([
   'mac',
   'macos',
@@ -39,6 +40,7 @@ function hasBrand(phrase: string, brandC: string): boolean {
   return compactName(phrase).includes(brandC);
 }
 
+/** The phrases this site leans on most. Title and headings count for far more than the body. */
 export function topPhrases(
   home: PageFacts,
   pages: PageFacts[],
@@ -72,15 +74,25 @@ export function topPhrases(
   return [...scores.entries()].map(([text, score]) => ({ text, score })).sort((a, b) => b.score - a.score);
 }
 
+/**
+ * "Analytics for small shops": what comes after "for" is who it serves. A small shop isn't looking for "small
+ * shops".
+ */
 const withoutWhom = (text: string): string => text.replace(/\bfor\s+[^.,;:!?()|/–—\n·•]+/gi, '. ');
 
+/** Every phrase the seed list may use has to be from a place where you describe yourself. */
 function describedIn(home: PageFacts): Set<string> {
   return new Set(phrases(withoutWhom(`${home.title}. ${home.description}`), 3));
 }
 
+/**
+ * A site talking about itself: its buttons, its offer, its parts. "Live demo" is on the menu, and nobody
+ * looks for one.
+ */
 const SITE_TALK =
   /^(live|demos?|whole|products?|trials?|tours?|waitlists?|sign|accounts?|support|contact|teams?|company|companies|customers?|users?|story|stories|features?|pages?|pricing|plans?|prices?|docs?|blogs?|months?|years?|weeks?|minutes?|credit|cards?|required|early|access|coming|soon|questions?|answers?|numbers?|own|full|steps?|videos?|watch|read|click|buttons?|screens?|case|cases|study|studies|love|loved|trusted|start|started|learn|made|built|works?)$/;
 
+/** Fine in a sentence, useless as a search on its own. */
 const VAGUE =
   /^(thing|things|stuff|everything|anything|something|way|ways|time|times|people|world|work|better|easy|simple|fast|great|good|best|multiple|many|more|new|real|right|next|first|one|two|three|ten|day|days|today|now)$/;
 
@@ -92,11 +104,15 @@ export function pickSeeds(
   described: Set<string>,
   headline: Set<string> = new Set(),
 ): string[] {
+  // "Small agencies" and "pay faster" describe who it's for and what you get, not what anyone types to find
+  // it. A phrase from your description has to share a word with what you are, unless it's in your title or
+  // main heading.
   const subject = new Set(
     words(category)
       .filter((w) => !KIND.test(w))
       .map(stem),
   );
+  // "send gst-ready" is half a sentence, not a search.
   const ACTION =
     /^(send|get|make|create|build|start|try|grow|turn|save|find|track|manage|run|ship|launch|stop|keep|meet|join|see|do|go|let|take|give|bring|help|use|write|sell|buy|book|learn|discover|automate|connect|share|organize|organise|copy|paste|never|always|finally)\b/;
   const aboutYou = (text: string) =>
@@ -110,12 +126,16 @@ export function pickSeeds(
   for (const k of ctx.keywords ?? []) add(k);
   add(category);
   for (const u of ctx.unique ?? []) if (u.split(' ').length <= 5) add(u);
+  // Without knowing what the site is, any phrase from it is a shot in the dark: "paying customers" is not
+  // what an analytics tool is found by.
   if (!category) return seeds;
+  // What else it says it is: a second product, or "Google Analytics alternative".
   for (const a of also.slice(0, 2)) add(a);
   const covered = new Set(words(seeds.join(' ')));
   for (const t of top) {
     if (seeds.length >= 5) break;
     const w = t.text.split(' ');
+    // Two or three real words, from where you describe yourself. One word alone drags in the whole world.
     if (
       w.length < 2 ||
       !described.has(t.text) ||
@@ -124,7 +144,10 @@ export function pickSeeds(
       continue;
     if (subject.size && !aboutYou(t.text)) continue;
     if (w.every((x) => SITE_TALK.test(x))) continue;
+    // "Privacy-friendly Google", "highest-rated scheduling", "you'll migrate": somebody else's name, praise,
+    // half a sentence.
     if (w.some((x) => COMPANY.test(x) || PRAISE.test(x) || /['’]|^(last|next|same|other)$/.test(x))) continue;
+    // A new idea, not another way of saying a seed we already have.
     if (w.filter((x) => covered.has(x)).length >= Math.ceil(w.length * 0.6)) continue;
     add(t.text);
     for (const x of w) covered.add(x);
@@ -164,10 +187,17 @@ function suggestPath(q: string, intent: Keyword['intent'], category: string): st
   return `/${slugify(q.replace(/^(best|top|free|good)\s+/, ''))}`;
 }
 
+/** Homework, jobs and pictures: people who type these aren't looking for a product. */
 const NOT_A_BUYER =
   /\b(meaning|definition|define|pdf|ppt|wikipedia|salary|jobs?|course|essay|synonyms?|quotes?|images?|logo|icon|png|clipart|in (?:hindi|urdu|tamil|spanish|french))\b/;
 
+/**
+ * The page where these words already do their job: in a title or a heading, not lost in the body. `addresses`
+ * are the pages of the sitemap we didn't open: "/clipboard-manager-and-text-expander" is a page for those
+ * very words.
+ */
 function coveringPage(q: string, pages: PageFacts[], addresses: string[] = []): string {
+  // "Best clipboard manager" can land on your product page. "Best" alone doesn't need its own page.
   const need = words(q).filter((w) => !STOP.has(w) && !/^(best|top|good|great|free|online|cheap)$/.test(w));
   if (!need.length) return '';
   const one = (w: string) => w.replace(/s$/, '');
@@ -195,6 +225,7 @@ function coveringPage(q: string, pages: PageFacts[], addresses: string[] = []): 
       else if (body.has(w)) score += 0.34;
     }
     score /= need.length;
+    // A question is only answered if the page has a heading that takes it on.
     if (
       asks &&
       !p.headings.some((h) => need.filter((w) => words(h.text).includes(w)).length >= Math.ceil(need.length * 0.7))
@@ -215,10 +246,16 @@ export interface KeywordOptions {
   brand: string;
   category: string;
   suggest: Suggester | null;
+  /** other things the site says it is, the likeliest first */
   also?: string[];
+  /** every address in the sitemap: we read thirty pages, and the page for a search may be the thirty-first */
   addresses?: string[];
 }
 
+/**
+ * Real phrases people type, from search boxes. No search volumes: those need a paid data source, and we won't
+ * make them up.
+ */
 export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
   const brandC = compactName(o.brand);
   const top = o.home ? topPhrases(o.home, o.pages, brandC) : [];
@@ -232,6 +269,7 @@ export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
   );
   if (!o.suggest || !seeds.length) return { seeds, keywords: [], questions: [], gaps: [], source: '' };
 
+  // Words you use to describe yourself count in full. Words that merely appear somewhere count half.
   const topics = new Set(
     words(
       o.pages
@@ -262,6 +300,7 @@ export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
   const has = (set: Set<string>, x: string) =>
     set.has(x) || set.has(`${x}s`) || (x.endsWith('s') && set.has(x.slice(0, -1)));
   const unique = new Set(words((o.context.unique ?? []).join(' ')).filter((w) => !STOP.has(w)));
+  // "SEO, AI search and analytics tool": it is all three, so a search for any of them is a search for this.
   const anchors = [
     o.category,
     ...(o.also ?? []).slice(0, 2),
@@ -293,6 +332,7 @@ export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
     const engines: Engine[] = main ? ['google', 'bing', 'duckduckgo'] : ['google'];
     const answers = await Promise.all(engines.map((e) => o.suggest!(seed, e)));
     for (const [n, e] of engines.entries()) for (const [pos, s] of (answers[n] ?? []).entries()) note(s, e, pos);
+    // The ways people narrow a search down, each one a different kind of intent.
     const shapes = main
       ? [
           `best ${seed}`,
@@ -319,10 +359,15 @@ export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
     const fit = w.reduce((a, x) => a + (has(topics, x) ? 1 : has(body, x) ? 0.5 : 0), 0) / w.length;
     const isAnchored = anchored(text);
     const page = coveringPage(text, o.pages, addresses);
+    // Either it names what you do, or nearly every word in it is one you already use about yourself.
     if (!isAnchored && fit < 0.85) continue;
     const intent = intentOf(text, brandC);
+    // "Analytics tools for sports betting" names what you do, for people you never speak of. Whoever they are
+    // has to be on your pages. A name after "vs" may be new to you: that is a rival.
     const whom = /\bfor\s+(.+)$/.exec(text)?.[1];
     if (NOT_A_BUYER.test(text) && !w.filter((x) => NOT_A_BUYER.test(x)).every((x) => has(topics, x))) continue;
+    // "… in schedule 1" is a game, "… in android" a phone they don't serve: where or what it is for has to be
+    // theirs.
     const where = /\b(?:in|on|with|from|to)\s+(?!use\b)([\p{L}\p{N}][^,]*)$/u.exec(text)?.[1];
     if (
       where &&
@@ -348,6 +393,8 @@ export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
       !said.includes(whom)
     )
       continue;
+    // A page of theirs is about these very words: then they do serve it, whatever the thirty pages we read
+    // say.
     if (intent !== 'compare' && fit < 0.6 && !page) continue;
     const demand = Math.round(
       Math.min(100, (10 - Math.min(hit.best, 9)) * 7 + hit.engines.size * 10 + Math.min(hit.hits, 3) * 3),
@@ -380,6 +427,7 @@ export async function keywordReport(o: KeywordOptions): Promise<KeywordReport> {
   };
 }
 
+/** What a site leads with: titles and headings. This is what people actually read and compare. */
 export function headlineWords(pages: PageFacts[]): Map<string, number> {
   return count(
     pages.flatMap((p) =>
@@ -388,6 +436,7 @@ export function headlineWords(pages: PageFacts[]): Map<string, number> {
   );
 }
 
+/** Every phrase on a site, so we can be sure something is really missing from it. */
 export function allWords(pages: PageFacts[]): Set<string> {
   return new Set(
     pages.flatMap((p) =>

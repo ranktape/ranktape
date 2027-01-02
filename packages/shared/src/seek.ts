@@ -1,3 +1,13 @@
+/**
+ * Finds what a guide's step points at, on the page that is open, by the words a person sees there. The walk
+ * that takes the pictures and the ring in the dashboard (components/GuideRing.tsx) both use it, so what was
+ * photographed is what gets ringed. It is sent into the page as text by the walk: everything it needs is
+ * inside it.
+ *
+ * On a phone a long screen is a few parts beside each other (components/Panes.tsx), one of them in sight.
+ * What isn't in that one is looked for in the others, and the part it stands in is brought to the front,
+ * unless `turn` is false.
+ */
 export function seek(
   kind: 'press' | 'type' | 'see' | 'mark',
   name: string,
@@ -66,6 +76,7 @@ export function seek(
     };
     const boxes = [...document.querySelectorAll('[role=dialog]')].filter(shown);
     let root = boxes.at(-1) ?? document.body;
+    // Several buttons say "Copy": the one in the part of the page under this heading.
     if (near) {
       const head = [...root.querySelectorAll(kinds.see)].find(
         (e) => shown(e) && plain((e as HTMLElement).innerText).startsWith(plain(near)),
@@ -78,6 +89,8 @@ export function seek(
       let rank = 9;
       for (let e of list) {
         if (!shown(e)) {
+          // Blurred under a button that shows it ("Already on your site"): that button is the one to press
+          // first.
           const cover = e.closest('[aria-hidden="true"]')?.nextElementSibling;
           if (!cover || cover.tagName !== 'BUTTON' || !shown(cover) || !names(e).includes(want)) continue;
           if (rank > 2) [best, rank] = [cover, 2];
@@ -96,6 +109,7 @@ export function seek(
     };
     const found = look([...root.querySelectorAll(kinds[kind])]);
     if (found || kind !== 'see') return found;
+    // Not a heading: the smallest thing that says it.
     const said = [...root.querySelectorAll('*')].filter(
       (e) => shown(e) && plain((e as HTMLElement).innerText).includes(want),
     );

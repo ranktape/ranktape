@@ -243,4 +243,5 @@ export const FRESH: Array<[string, string]> = [
   ['bot traffic', 'ai-crawls|leave-out'],
   ['seo', 'what-next|site-check|keywords'],
 ];
+/** Nobody's place: nothing is the right answer. */
 export const NOWHERE = ['hello', 'what is the weather in paris', 'pizza', 'asdfgh', 'thank you', 'love songs'];

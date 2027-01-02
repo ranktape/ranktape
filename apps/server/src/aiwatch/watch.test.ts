@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LIMITS } from '../spend/limits';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-aiwatch-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-aiwatch-'));
 
 const { createSite, db, updateSite } = await import('../db/app');
 const { setServerKey, removeServerKey } = await import('../ops/keys');
@@ -93,6 +93,7 @@ function supplier() {
   });
 }
 
+/** Run every due job of the queue, as the server would, with the clock at `at`. */
 async function drain(at: number) {
   for (let i = 0; i < 10; i++) {
     if (!(await tick(at))) break;
@@ -107,10 +108,13 @@ beforeEach(async () => {
   resetQueueForTests();
   for (const t of ['jobs', 'ai_questions', 'ai_watch', 'ai_answers', 'ai_readings', 'spend', 'bought_answers'])
     await db.run(`DELETE FROM ${t}`);
+  // Other files in the same `bun test` process add these domains too, under other names and with their own
+  // reports: this file starts each test from sites of its own.
   await db.run("DELETE FROM sites WHERE domain IN ('clipfen.com', 'maccy.app', 'paste.app')");
   await setServerKey('dataforseo_login', 'me@example.com');
   await setServerKey('dataforseo_password', 'an api password');
   supplier();
+  // The account has money.
   noteBalance(100);
 });
 afterAll(async () => {
@@ -138,6 +142,7 @@ describe('watching questions', () => {
     const says = `This server follows ${most} questions`;
     for (let i = 2; i <= most; i++) await w.watchQuestion(site, `Which clipboard app number ${i} is best?`, true);
     expect(w.watchQuestion(site, 'One question too many for this site?', true)).rejects.toThrow(says);
+    // The same question again is not a new one.
     expect(await w.watchQuestion(site, 'what is the best clipboard manager for mac?', true)).toEqual({
       watching: most,
     });
@@ -156,6 +161,7 @@ describe('asking, the slow cheap way', () => {
     await w.watchQuestion(b, 'What is the best clipboard manager for Mac?', true);
     const now = Date.now();
     expect(await w.planAsks(now)).toBe(3);
+    // Planned again the same day: nothing new.
     expect(await w.planAsks(now)).toBe(0);
     await drain(now);
     const posts = seen.filter((s) => s.url.endsWith('/task_post'));
@@ -172,8 +178,10 @@ describe('asking, the slow cheap way', () => {
         force_web_search: true,
       },
     ]);
+    // The answer waits its turn: not fetched before 90 seconds.
     expect(seen.some((s) => s.url.includes('task_get'))).toBe(false);
 
+    // Not ready on the first look: tried again later, quietly.
     ready = false;
     await drain(now + 100_000);
     const get = (await db.get<{ id: string }>("SELECT id FROM jobs WHERE kind = 'ai-get' LIMIT 1"))!;
@@ -200,6 +208,7 @@ describe('asking, the slow cheap way', () => {
       sources: ['https://maccy.app/'],
     });
 
+    // The shelf: this site first, even when another is named more.
     const shelf = await w.aiShelf(a, now + 1_000_000);
     expect(shelf.on).toBe(true);
     expect(shelf.names.map((n) => [n.name, n.you])).toEqual([
@@ -207,11 +216,14 @@ describe('asking, the slow cheap way', () => {
       ['Maccy', false],
       ['Paste', false],
     ]);
+    // The day it was asked, also when the answers came in after midnight.
     expect(shelf.days).toEqual([{ date: w.dayOf(now), asked: 3, counts: [3, 3, 3] }]);
     expect(shelf.watching).toEqual([
       { question: 'What is the best clipboard manager for Mac?', waits: false, engines: expect.any(Array) },
     ]);
+    // Three answers a week, in dollars a day.
     expect(shelf.mostPerDayUsd).toBe(0.0005);
+    // Three tasks bought, at their real price.
     expect(
       Number(
         (await db.get<{ n: number }>(
@@ -240,6 +252,7 @@ describe('asking, the slow cheap way', () => {
     expect(shelf.days.map((d) => d.counts[0])).toEqual([3]);
     const read = await watchedAnswers(a.id);
     expect(read.every((x) => x.named && !x.others.includes('ClipFen'))).toBe(true);
+    // Read again from the text we kept: nothing was asked or bought.
     expect(seen.length).toBe(posts);
   });
 
@@ -298,6 +311,7 @@ describe('once a week each', () => {
       'Who sells the best oat milk?',
     ]) {
       const own = engines.map((engine) => {
+        // All three on the first day, then as `nextAsk` says, for nine weeks.
         const days: number[] = [];
         for (let at = t0; at < t0 + 63 * DAY; at = w.nextAsk({ engine, question }, w.askEvery(false), at) + 3_600_000)
           days.push(Math.floor((at - t0) / DAY));
@@ -305,6 +319,7 @@ describe('once a week each', () => {
         expect(days[1]).toBeGreaterThanOrEqual(3);
         expect(days[1]).toBeLessThanOrEqual(9);
         expect([...new Set(days.slice(2).map((d, i) => d - days[i + 1]!))]).toEqual([7]);
+        // Never more often than the cost sheet counts: fourteen answers a month for the three of them.
         expect(days.filter((d) => d < 30).length).toBeLessThanOrEqual(5);
         return days[1]! % 7;
       });
@@ -338,6 +353,7 @@ describe('once a week each', () => {
     await w.saveAnswer(await row('gemini'), '2026-12-02', says('1. **ClipFen**\n2. **Maccy**'), t + DAY);
     const shelf = await w.aiShelf(a, t + 2 * DAY);
     const share = (name: string) => shelf.days.map((d) => d.counts[shelf.names.findIndex((n) => n.name === name)]);
+    // The third day nobody was asked: what is known is still the newest answer of each.
     expect(shelf.days.map((d) => [d.date, d.asked])).toEqual([
       ['2026-12-01', 3],
       ['2026-12-02', 3],
@@ -348,6 +364,7 @@ describe('once a week each', () => {
       [3, 3, 3],
       [3, 2, 2],
     ]);
+    // Four answers were given, however many days they are shown.
     expect(await w.namedBetween(a, '2026-12-01', '2026-12-03')).toEqual({
       asked: 4,
       names: [
@@ -356,6 +373,7 @@ describe('once a week each', () => {
         { name: 'Paste', you: false, times: 3 },
       ],
     });
+    // One missed week is no hole, and an answer that is over two weeks old says nothing about today.
     expect((await w.aiShelf(a, t + 9 * DAY)).days.at(-1)).toMatchObject({ date: '2026-12-10', asked: 3 });
     expect((await w.aiShelf(a, t + 16 * DAY)).days.at(-1)).toMatchObject({ date: '2026-12-16', asked: 1 });
   });

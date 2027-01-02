@@ -14,19 +14,30 @@ import { scoreOf } from '@ranktape/engine/types';
 import { CopyPrompt, useCli, useNow } from './shared';
 import type { GrowData, GrowTab, Report } from './types';
 
+/**
+ * Grow as one loop the owner can follow at a glance: map the market, check the site, fix what the check
+ * found, ship it, measure who came. Each station says where it stands in one number; the loop marks where the
+ * site is now, the station the owner's AI is working on lights up while it works, and there is one next move
+ * with one button.
+ */
+
 type StationId = 'map' | 'check' | 'fix' | 'ship' | 'measure';
 
 interface Station {
   id: StationId;
   name: string;
   value: number | null;
+  /** shown instead of a number */
   word?: string;
+  /** the 7 days before, for the sign beside the number */
   before?: number | null;
+  /** for whoever points at it */
   sub: string;
   done: boolean;
   tab: GrowTab;
 }
 
+/** Which station each kind of AI work belongs to. */
 const KIND_AT: Record<ActKind, StationId> = {
   map: 'map',
   test: 'check',
@@ -40,6 +51,7 @@ const KIND_AT: Record<ActKind, StationId> = {
 
 const WEEK = 7 * 86_400_000;
 
+/** The request for the fixes: the most important first, and the design left alone. */
 function fixesRequest(domain: string, cli: string, fixes: Report['fixes']): string {
   return [
     `Make these changes on ${domain}, most important first:`,
@@ -101,6 +113,8 @@ export function Loop({ d, onTest, testing }: { d: GrowData; onTest: () => void; 
   const now = useNow(30_000);
   const feed = useAiActivity();
   const { working, last } = aiStatus(feed.rows ?? [], now);
+  // The night crew's one thing waits above this card (Night.tsx): one job at a time, so the loop's own waits
+  // its turn.
   const morning = useData<{ night: { offer: unknown; answer: unknown } | null }>(`${base}/night`).data?.night;
   const waits = Boolean(morning?.offer && !morning.answer);
 
@@ -116,8 +130,10 @@ export function Loop({ d, onTest, testing }: { d: GrowData; onTest: () => void; 
   const fixes = report ? report.fixes.length : null;
 
   const mapOk = Boolean(map && !map.stale);
+  // The last test never got in: nothing was checked, and nothing else matters until the site opens.
   const shut = Boolean(report) && scoreOf(report) === null;
   const checkOk = Boolean(!shut && testedAt && now - testedAt < WEEK);
+  // A version went live after the last check: what changed hasn't been read yet.
   const shippedSince = Boolean(shipped && testedAt && shipped > testedAt);
   const at: StationId = shut
     ? 'check'
@@ -179,6 +195,7 @@ export function Loop({ d, onTest, testing }: { d: GrowData; onTest: () => void; 
       tab: 'traffic',
     },
   ];
+  /** How far along the road the site is: every station before this one is behind it. */
   const reached = shut ? 0 : stations.findIndex((s) => s.id === at);
   const liveAt = working && last ? KIND_AT[last.kind] : null;
   const state = (s: Station, i: number): 'done' | 'now' | 'todo' =>

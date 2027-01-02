@@ -7,6 +7,7 @@ import { HttpError } from '../lib/http';
 import { TooBusy } from '../db/line';
 import { addTools, buildServer, ToolError } from './server';
 
+/** What each way of breaking says to somebody's AI: through a real client, from a tool that really throws it. */
 let breaks: () => unknown = () => null;
 const takeOff = addTools(({ tool }) => {
   tool('break_for_the_test', { title: 'Breaks', description: 'Only in this test.' }, {}, () => breaks());

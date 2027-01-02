@@ -1,10 +1,22 @@
+/**
+ * One file that makes many pages, and what each of them says that the others don't.
+ *
+ * `[town].astro` over a list of six towns is six pages. Read apart, no file is a copy of another, so nothing
+ * looks wrong until Google drops all six as doorways. The list tells: when a row brings hardly a word of its
+ * own, the pages are one page with a name swapped. A template that fetches what it shows is left alone: from
+ * here nobody can see what comes.
+ */
 export interface OneTemplate {
   rows: number;
+  /** what each row is called, as the owner would say it */
   names: string[];
+  /** words a page has that hardly any other row has (the middle one of all rows) */
   own: number;
+  /** words that stand on all of them */
   shared: number;
 }
 
+/** From the bracket at `from` to the one that closes it. */
 function closing(text: string, from: number): number {
   const pairs: Record<string, string> = { '[': ']', '{': '}', '(': ')' };
   const open: string[] = [];
@@ -22,6 +34,7 @@ function closing(text: string, from: number): number {
   }
   return -1;
 }
+/** What stands between the commas of a list, or the values of an object. */
 function parts(list: string): string[] {
   const out: string[] = [];
   let from = 1;
@@ -40,6 +53,7 @@ function parts(list: string): string[] {
 }
 const noComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|\s)\/\/[^\n]*/g, ' ');
 const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** What a row says: its strings, without the names of its fields, addresses and pictures. */
 const says = (row: string): string[] =>
   [
     ...row
@@ -49,6 +63,7 @@ const says = (row: string): string[] =>
     .map((m) => (m[1] ?? m[2] ?? m[3])!)
     .filter((x) => x && !/^(https?:|\/|#|\.{1,2}\/)|\.(png|jpe?g|webp|svg|avif)$/i.test(x));
 
+/** The list by this name in a file, or the whole file when it is JSON. */
 function listIn(text: string, name: string | null): string | null {
   const t = noComments(text);
   const at =
@@ -64,6 +79,7 @@ function listIn(text: string, name: string | null): string | null {
 }
 const rowsOf = (list: string): string[] => {
   const all = parts(list);
+  // { ashby: { … }, birkdale: 'Birkdale' }: each value is a row.
   return list.startsWith('{')
     ? all.every((x) => /^[\w"'-]+\s*:\s*[{"'`]/.test(x))
       ? all
@@ -72,9 +88,11 @@ const rowsOf = (list: string): string[] => {
 };
 
 const LANGUAGE = /^[a-z]{2}(-[a-z]{2,4})?$/i;
+/** It gets its words from somewhere we can't look: a database, files, another list held against this one. */
 const FETCHES =
   /\bfetch\(|\bgetCollection\b|\bgetEntry\b|\brender\(|\bimport\(|\bprisma\b|\bsupabase\b|\bsql`|\bdb\.|\breadFile|\bgraphql\b|\buseQuery\b|<Content\b|<MDX/;
 
+/** What the pages of this template have of their own, or null when it isn't one, or when that can't be said. */
 export function oneTemplate(o: {
   path: string;
   text: string;
@@ -84,6 +102,8 @@ export function oneTemplate(o: {
 }): OneTemplate | null {
   const text = noComments(o.text);
   if (FETCHES.test(text)) return null;
+  // Which list makes the pages: named where the addresses are made, or where the row for this address is
+  // looked up.
   const made = /\b(?:getStaticPaths|generateStaticParams|entries|prerender)\b[\s\S]{0,900}/.exec(text)?.[0] ?? '';
   const names = [
     ...new Set([
@@ -103,6 +123,7 @@ export function oneTemplate(o: {
   const bare = /\breturn\s*(\[)/.exec(made);
   const lists: string[] = [];
   for (const said of names) {
+    // `data.towns`: the list is a field of what was imported.
     const [name, field] = said.split('.') as [string, string | undefined];
     const inside = (list: string | null) => (list && field ? listIn(list, field) : list);
     const here = inside(listIn(o.text, name));
@@ -139,7 +160,9 @@ export function oneTemplate(o: {
   const rows = lists.map(rowsOf).sort((a, b) => b.length - a.length)[0] ?? [];
   if (rows.length < 3) return null;
   const said = rows.map(says);
+  // One page in six languages is six pages, and right.
   if (said.every((s) => s.some((x) => LANGUAGE.test(x)))) return null;
+  // A word most rows have ("Many of our patients come from …") is no row's own.
   const count = new Map<string, number>();
   for (const s of said) for (const w of new Set(s.flatMap(wordsOf))) count.set(w, (count.get(w) ?? 0) + 1);
   const own = said

@@ -4,6 +4,13 @@ import { markAi } from '../lib/presence';
 import { orElse } from '../lib/fellback';
 import { timesLeaked } from './leaked';
 
+/**
+ * Accounts: users, workspaces (teams), roles, invites, login sessions, one-time tokens, API keys. Passwords
+ * use Argon2id (built into Bun). Tokens are stored only as SHA-256 hashes, so a database leak doesn't leak
+ * working logins or keys.
+ */
+
+/** The shared demo account anyone can sign in to: it can look at everything and change nothing. */
 export const DEMO_EMAIL = 'demo@ranktape.local';
 
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
@@ -22,9 +29,15 @@ export interface User {
   last_login_at: number | null;
   has_password: boolean;
   google: boolean;
+  /** set while this account is paused (by hand, in the database): no sign-in, no AI, no computer */
   suspended_at: number | null;
+  /**
+   * Pro is every screen, Simple the few numbers that matter: what this person looks at on a computer, and on
+   * a phone
+   */
   pro: boolean;
   proOnPhone: boolean;
+  /** was asked about the short tour */
   toured: boolean;
 }
 
@@ -46,26 +59,7 @@ interface UserRow {
 export interface Team {
   id: string;
   name: string;
-  plan: string;
-  billing_status: string;
-  trial_ends_at: number | null;
-  current_period_end: number | null;
-  billing_provider: string | null;
-  billing_customer_id: string | null;
-  billing_subscription_id: string | null;
   created_at: number;
-  plan_events: number | null;
-  billing_every: 'month' | 'year' | null;
-  billing_currency: 'USD' | 'INR' | null;
-  billing_next: string | null;
-  over_at: number | null;
-  plan_extras: string | null;
-  plan_gift: string | null;
-  trial_started_at: number | null;
-  starts_with?: 'hobby' | 'trial' | null;
-  kept_sites: string | null;
-  hobby_sites?: number | null;
-  billing_event_at: number | null;
 }
 
 function toUser(r: UserRow): User {
@@ -95,6 +89,10 @@ export function validEmail(email: string): boolean {
   return /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/.test(email) && email.length <= 254;
 }
 
+/**
+ * A password is one of several ways in now, so the few who want one can be asked for a good one. Older ones
+ * keep working.
+ */
 export const PASSWORD_LEAST = 12;
 
 const COMMON = new Set([
@@ -113,6 +111,7 @@ const COMMON = new Set([
   'password123',
 ]);
 
+/** Returns a problem description, or null if the password is fine. */
 function passwordProblem(pw: string): string | null {
   if (typeof pw !== 'string' || pw.length < PASSWORD_LEAST)
     return `Use at least ${PASSWORD_LEAST} characters. Three words work well.`;
@@ -123,8 +122,11 @@ function passwordProblem(pw: string): string | null {
 
 const LEAKED = 'That password is in a list of stolen ones, so people will try it here. Pick another.';
 
+/** Everything that can be wrong with a password someone wants, or null. */
 export const passwordRefused = async (pw: string): Promise<string | null> =>
   passwordProblem(pw) ?? ((await timesLeaked(pw)) ? LEAKED : null);
+
+// users
 
 const TAKEN_EMAIL = 'An account with this email already exists. Log in instead.';
 
@@ -139,11 +141,13 @@ export async function createUser(input: {
   if (!validEmail(email)) throw new Error('Please enter a valid email address.');
   if (input.password !== undefined) {
     const problem = passwordProblem(input.password);
+    // Someone who already has an account hears that first, whatever they typed as a password.
     if (problem) throw new Error((await findUserByEmail(email)) ? TAKEN_EMAIL : problem);
     if (await timesLeaked(input.password)) throw new Error(LEAKED);
   }
   const hash = input.password ? await Bun.password.hash(input.password, { algorithm: 'argon2id' }) : null;
   const now = Date.now();
+  // One trip: an address already taken (in any letter case) writes nothing and comes back empty.
   const r = await db.get<UserRow>(
     'INSERT INTO users (id, email, name, password_hash, email_verified_at, google_sub, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING RETURNING *',
     randomId(14),
@@ -183,10 +187,13 @@ export async function linkGoogle(userId: string, sub: string): Promise<void> {
   forgetSessions(userId);
 }
 
+// A fixed hash so "no such user" takes as long as "wrong password" (no account probing by timing).
 const DUMMY_HASH = await Bun.password.hash('ranktape-timing-dummy', { algorithm: 'argon2id' });
 
 export async function checkPassword(email: string, password: string): Promise<User | null> {
   const r = await db.get<UserRow>('SELECT * FROM users WHERE email = ?', normalizeEmail(email));
+  // A stored hash Bun can't read is a broken row, not a wrong password: it is logged, and the sign-in still
+  // fails.
   const ok = await Bun.password
     .verify(String(password || ''), r?.password_hash || DUMMY_HASH)
     .catch(orElse(false, '[auth] reading a stored password', r?.id ?? 'no account'));
@@ -221,6 +228,12 @@ export async function markVerified(userId: string): Promise<void> {
   forgetSessions(userId);
 }
 
+/**
+ * The first time someone proves an email address is theirs (a link sent to it, or Google saying so), anything
+ * set up on that account before the proof is thrown out: the password, every signed-in browser, every key.
+ * Otherwise a stranger could sign up with your address first, wait for you to arrive, and still hold a
+ * working password. Returns true when there was something to throw out.
+ */
 export async function claimUnproven(user: User): Promise<boolean> {
   if (user.email_verified_at) return false;
   const row = await db.get<{ password_hash: string | null }>('SELECT password_hash FROM users WHERE id = ?', user.id);
@@ -233,10 +246,14 @@ export async function claimUnproven(user: User): Promise<boolean> {
   return true;
 }
 
+// teams (workspaces)
+
+/** A new workspace, and its owner in it. */
 export async function createTeam(name: string, ownerId: string, now = Date.now()): Promise<Team> {
   const id = randomId(12);
+  // The workspace and its owner in one trip.
   const team = await db.get<Team>(
-    `WITH t AS (INSERT INTO teams (id, name, plan, billing_status, trial_ends_at, created_at) VALUES (?, ?, 'hobby', 'trialing', NULL, ?) RETURNING *),
+    `WITH t AS (INSERT INTO teams (id, name, created_at) VALUES (?, ?, ?) RETURNING *),
        m AS (INSERT INTO memberships (team_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?))
      SELECT * FROM t`,
     id,
@@ -260,14 +277,26 @@ export async function renameTeam(id: string, name: string): Promise<Team> {
   return (await getTeam(id))!;
 }
 
+// Every API call checks who is asking and what they may do. The app database can be far from this server, and
+// three questions to it, one after the other, were most of the wait on every request. So sessions, roles and
+// each person's workspaces are kept in memory for a short while. Each change below clears what it touches at
+// once; the time limit only covers another server's changes.
 const CACHE_MS = 30_000;
 const MAX_KEPT = 20_000;
 type MyTeam = Team & { role: Role };
 const roleCache = new Map<string, { role: Role | null; at: number }>();
 const teamsCache = new Map<string, { teams: MyTeam[]; at: number }>();
 const teamCache = new Map<string, { team: Team | null; at: number }>();
+/**
+ * Goes up whenever roles or workspaces are forgotten. An answer that was asked for before a change and comes
+ * back after it is given to whoever asked, but not kept: it may describe how things were.
+ */
 let teamsGen = 0;
 
+/**
+ * What one trip to the database said about a person's workspaces: the list, their role in each, and each
+ * workspace.
+ */
 function keepTeams(userId: string, teams: MyTeam[], at: number): void {
   if (teamsCache.size > MAX_KEPT) teamsCache.clear();
   teamsCache.set(userId, { teams: teams.map((t) => ({ ...t })), at });
@@ -279,8 +308,26 @@ function keepTeams(userId: string, teams: MyTeam[], at: number): void {
   }
 }
 
+/**
+ * A workspace as it was at most half a minute ago, for what is checked on every request. Anything that
+ * changes a workspace forgets it at once. To change one, or to show it right after a change, read it with
+ * getTeam.
+ */
+export async function teamKept(id: string): Promise<Team | null> {
+  const hit = teamCache.get(id);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.team && { ...hit.team };
+  const gen = teamsGen;
+  const team = await getTeam(id);
+  if (gen === teamsGen) {
+    if (teamCache.size > MAX_KEPT) teamCache.clear();
+    teamCache.set(id, { team: team && { ...team }, at: Date.now() });
+  }
+  return team;
+}
+
 export async function teamsForUser(userId: string): Promise<MyTeam[]> {
   const hit = teamsCache.get(userId);
+  // A copy each time: what a caller does to its list must not change what the next one is given.
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.teams.map((t) => ({ ...t }));
   const gen = teamsGen;
   const teams = await db.all<MyTeam>(
@@ -307,6 +354,7 @@ export async function roleIn(teamId: string, userId: string): Promise<Role | nul
   return role;
 }
 
+/** Forget cached roles: one person's in one workspace, or everything. Their list of workspaces goes with it. */
 export function forgetRoles(teamId?: string, userId?: string): void {
   teamsGen++;
   if (teamId && userId) {
@@ -319,6 +367,7 @@ export function forgetRoles(teamId?: string, userId?: string): void {
   }
 }
 
+/** A workspace itself changed: it, and every list that shows it, is read again. */
 export function forgetTeams(): void {
   teamsGen++;
   teamsCache.clear();
@@ -355,6 +404,7 @@ export async function removeMember(teamId: string, userId: string): Promise<void
     throw new Error('A workspace needs at least one owner.');
   await db.run('DELETE FROM memberships WHERE team_id = ? AND user_id = ?', teamId, userId);
   forgetRoles(teamId, userId);
+  // Their personal API keys for this workspace stop working too.
   await db.run(
     'UPDATE api_keys SET revoked_at = ? WHERE team_id = ? AND created_by = ? AND revoked_at IS NULL',
     Date.now(),
@@ -362,6 +412,7 @@ export async function removeMember(teamId: string, userId: string): Promise<void
     userId,
   );
   clearKeyCache();
+  // The recording keys given to them for this workspace's sites are taken back (rec/keys.ts).
   await db.run(
     'DELETE FROM key_shares WHERE user_id = ? AND site_id IN (SELECT id FROM sites WHERE team_id = ?)',
     userId,
@@ -375,6 +426,8 @@ async function ownerCount(teamId: string): Promise<number> {
       ?.n ?? 0
   );
 }
+
+// invites
 
 export async function createInvite(
   teamId: string,
@@ -425,6 +478,7 @@ export async function peekInvite(token: string) {
   }>('SELECT id, team_id, email, role, expires_at, accepted_at FROM invites WHERE token_hash = ?', sha256Hex(token));
 }
 
+/** Accept an invite for a logged-in user. The invite must be for their email address. */
 export async function acceptInvite(token: string, user: User): Promise<string> {
   const inv = await peekInvite(token);
   if (!inv || inv.accepted_at || inv.expires_at < Date.now())
@@ -448,6 +502,12 @@ export async function acceptInvite(token: string, user: User): Promise<string> {
   return inv.team_id;
 }
 
+// login sessions
+
+/**
+ * `browser`: its fingerprint (browsers.ts). Signing in again there ends the session it had, so one browser is
+ * one line in Settings.
+ */
 export async function createSession(
   userId: string,
   ip = '',
@@ -478,6 +538,7 @@ export async function createSession(
   return token;
 }
 
+/** When this sign-in began, or null when it's gone. Sliding doesn't move it. */
 export async function sessionStartedAt(token: string): Promise<number | null> {
   const r = await db.get<{ created_at: number }>(
     'SELECT created_at FROM auth_sessions WHERE id_hash = ?',
@@ -486,9 +547,12 @@ export async function sessionStartedAt(token: string): Promise<number | null> {
   return r ? Number(r.created_at) : null;
 }
 
+/** Look up a login session. Sessions slide: each use (at most hourly) extends them to 30 days. */
 type SessionRow = { user: User; expires_at: number; last_seen_at: number; at: number };
 const sessionCache = new Map<string, SessionRow>();
+/** Lookups on their way. Opening the dashboard is thirty requests at the same moment: they share one. */
 const sessionAsks = new Map<string, Promise<SessionRow | null>>();
+/** Goes up whenever sessions are forgotten, for the same reason as teamsGen. */
 let sessionGen = 0;
 
 export async function sessionUser(token: string): Promise<User | null> {
@@ -497,8 +561,12 @@ export async function sessionUser(token: string): Promise<User | null> {
   const now = Date.now();
   const hit = sessionCache.get(hash);
   const row = hit && now - hit.at < CACHE_MS ? hit : await findSession(hash);
+  // A paused account's sessions were ended when it was paused; this covers any that slipped in at that
+  // moment.
   if (!row || row.expires_at < now || row.user.suspended_at) return null;
   if (now - row.last_seen_at > 3_600_000) {
+    // Written down without making the request wait: nothing in its answer depends on it. Every request for
+    // this session holds this same `row`, so however many arrive together, it is written once.
     row.last_seen_at = now;
     row.expires_at = now + SESSION_DAYS * DAY;
     void db
@@ -508,6 +576,12 @@ export async function sessionUser(token: string): Promise<User | null> {
   return row.user;
 }
 
+/**
+ * One trip to the database for a session nobody asked about in the last half minute. Nearly every request
+ * goes on to ask which workspaces this person is in and what they may do there, so that is asked now, beside
+ * the session, and found through the session (nobody knows yet whose it is). One trip instead of three, one
+ * after the other.
+ */
 function findSession(hash: string): Promise<SessionRow | null> {
   const going = sessionAsks.get(hash);
   if (going) return going;
@@ -519,6 +593,7 @@ function findSession(hash: string): Promise<SessionRow | null> {
         'SELECT u.*, s.expires_at AS s_expires_at, s.last_seen_at AS s_last_seen_at FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?',
         hash,
       ),
+      // Only a head start: if it fails, each request asks for what it needs, as before.
       db
         .all<MyTeam>(
           'SELECT t.*, m.role FROM auth_sessions s JOIN memberships m ON m.user_id = s.user_id JOIN teams t ON t.id = m.team_id WHERE s.id_hash = ? ORDER BY t.created_at',
@@ -547,8 +622,11 @@ function findSession(hash: string): Promise<SessionRow | null> {
   return ask;
 }
 
+/** Forget cached sessions: one person's (their details changed, or they logged out everywhere), or everyone's. */
 export function forgetSessions(userId?: string): void {
   sessionGen++;
+  // Whoever asks from now on asks the database again: an answer already on its way was made before the
+  // change.
   sessionAsks.clear();
   if (!userId) return sessionCache.clear();
   for (const [k, v] of sessionCache) if (v.user.id === userId) sessionCache.delete(k);
@@ -569,7 +647,18 @@ export async function deleteUserSessions(userId: string, exceptToken?: string): 
   forgetSessions(userId);
 }
 
-type TokenKind = 'verify' | 'magic' | 'reset' | 'oauth_state' | 'demo' | 'wc_auth' | 'passkey' | 'not_me';
+// one-time tokens (email verification, magic links, password reset, OAuth state)
+
+type TokenKind =
+  | 'verify'
+  | 'magic'
+  | 'reset'
+  | 'oauth_state'
+  | 'demo'
+  | 'wc_auth'
+  | 'passkey'
+  | 'not_me'
+  | 'admin_touch';
 
 export async function createToken(
   kind: TokenKind,
@@ -590,6 +679,7 @@ export async function createToken(
   return token;
 }
 
+/** Use a token once. Returns its contents, or null if unknown, expired or already used. */
 export async function consumeToken<T = unknown>(
   kind: TokenKind,
   token: string,
@@ -620,6 +710,8 @@ export async function purgeExpired(now = Date.now()): Promise<void> {
   await db.run('DELETE FROM invites WHERE accepted_at IS NULL AND expires_at < ?', now - 30 * DAY);
 }
 
+// API keys
+
 export type KeyScope = 'read' | 'write';
 
 export interface ApiKey {
@@ -635,6 +727,7 @@ export interface ApiKey {
   revoked_at: number | null;
 }
 
+/** Create an API key. The full key is returned once and never stored. */
 export async function createApiKey(
   teamId: string,
   name: string,
@@ -644,7 +737,7 @@ export async function createApiKey(
 ): Promise<{ key: string; apiKey: ApiKey }> {
   if (scope !== 'read' && scope !== 'write') throw new Error('Scope must be read or write');
   const secret = randomToken(24);
-  const key = `omh_${secret}`;
+  const key = `rt_${secret}`;
   const id = randomId(12);
   await db.run(
     'INSERT INTO api_keys (id, team_id, name, prefix, key_hash, scope, site_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -679,14 +772,16 @@ export async function revokeApiKey(teamId: string, id: string): Promise<void> {
 
 const keyCache = new Map<string, { key: ApiKey | null; at: number }>();
 
+/** Check a key from an Authorization header. Cached for 30 s (revocations apply within 30 s). */
 export async function authApiKey(raw: string): Promise<ApiKey | null> {
-  if (!raw.startsWith('omh_') || raw.length > 80) return null;
+  if (!raw.startsWith('rt_') || raw.length > 80) return null;
   const hash = sha256Hex(raw);
   const hit = keyCache.get(hash);
   const now = Date.now();
   let key: ApiKey | null;
   if (hit && now - hit.at < 30_000) key = hit.key;
   else {
+    // A key made by a paused person stops working until they're turned back on (the key itself is kept).
     key =
       (await db.get<ApiKey>(
         'SELECT k.* FROM api_keys k LEFT JOIN users u ON u.id = k.created_by WHERE k.key_hash = ? AND k.revoked_at IS NULL AND u.suspended_at IS NULL',
@@ -698,6 +793,8 @@ export async function authApiKey(raw: string): Promise<ApiKey | null> {
     keyCache.set(hash, { key, at: now });
     if (keyCache.size > 5000) keyCache.clear();
   }
+  // A key made by a person works only while that person is still in the workspace, like an AI app they
+  // connected. Leaving, being removed or deleting the account ends every computer and AI they let in.
   if (key?.created_by && !(await roleIn(key.team_id, key.created_by))) return null;
   if (key) markAi(key.team_id, { at: now, userId: key.created_by, via: key.name, kind: 'key' });
   return key;

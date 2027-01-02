@@ -1,104 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  PARTS,
-  receipt,
-  rhythm,
-  shareOut,
-  splitSearch,
-  wholeLines,
-  type PartId,
-  type SearchPair,
-  type WhyIn,
-} from './why';
-
-function dice(seed: number) {
-  let a = seed >>> 0;
-  const u = () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const normal = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u());
-  const count = (mean: number): number => {
-    if (mean > 50) return Math.max(0, Math.round(mean + Math.sqrt(mean) * normal()));
-    const end = Math.exp(-mean);
-    let k = 0;
-    for (let p = u(); p > end; p *= u()) k++;
-    return k;
-  };
-  return { u, count };
-}
-
-const DAY = 86_400_000;
-const day = (n: number) => new Date(Date.parse('2026-10-26T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
-const WEEK = [1.2, 1.25, 1.2, 1.15, 1, 0.55, 0.65];
-const rate = (p: number) => 0.3 * p ** -1.1;
-
-interface World {
-  people?: number;
-  slip?: number;
-  press?: number;
-  part?: number;
-  drops?: boolean;
-  searches?: number;
-  mood?: number;
-}
-
-function world(seed: number, w: World = {}): { given: WhyIn; truth: Record<PartId, number> } {
-  const { u, count } = dice(seed);
-  const truth: Record<PartId, number> = { left: 0, place: 0, press: 0, demand: 0, joined: 0, small: 0 };
-  const days = Array.from({ length: 56 }, (_, n) => ({ date: day(n), clicks: 0 }));
-  const mood = days.map(() => Math.exp((w.mood ?? 0) * (u() - 0.5) * 2));
-  const searches: SearchPair[] = [];
-  const places: WhyIn['places'] = [];
-  let gone = { c0: 0, c1: 0 };
-  for (let k = 0; k < (w.searches ?? 60); k++) {
-    const people = 20 + 400 * u() ** 3;
-    const p0 = 1 + 8 * u();
-    const pull = 0.6 + 0.8 * u();
-    const hit = u() < (w.part ?? 1);
-    const page = w.drops && k < 8 ? 'a.example/dropped' : `a.example/p${k % 12}`;
-    const dropped = page.endsWith('dropped');
-    const p1 = hit ? Math.min(10, Math.max(1, p0 + (w.slip ?? 0))) : p0;
-    const many = hit ? (w.people ?? 1) : 1;
-    const less = hit ? (w.press ?? 1) : 1;
-    const [i0, i1] = [people * 4, people * 4 * many];
-    if (dropped) truth.left -= i0 * rate(p0) * pull;
-    else {
-      const [a, b, c] = shareOut(i0, i1, rate(p0), rate(p1), pull, pull * less);
-      truth.demand += a;
-      truth.place += b;
-      truth.press += c;
-    }
-    const s = { query: `q${k}`, page, c0: 0, c1: 0, i0: 0, i1: 0, p0, p1 };
-    for (let n = 0; n < 56; n++) {
-      const late = n >= 28;
-      if (late && dropped) continue;
-      const shown = count(((people * (late ? many : 1)) / 7) * WEEK[n % 7]! * mood[n]!);
-      let clicks = 0;
-      const r = rate(late ? p1 : p0) * pull * (late ? less : 1);
-      for (let x = 0; x < shown; x++) if (u() < r) clicks++;
-      days[n]!.clicks += clicks;
-      s[late ? 'c1' : 'c0'] += clicks;
-      s[late ? 'i1' : 'i0'] += shown;
-    }
-    places.push({ position: p0, clicks: s.c0, impressions: s.i0 }, { position: p1, clicks: s.c1, impressions: s.i1 });
-    if (dropped) gone = { c0: gone.c0 + s.c0, c1: gone.c1 + s.c1 };
-    else if (s.c0 + s.c1) searches.push(s);
-  }
-  return {
-    given: {
-      days,
-      from: day(28),
-      searches,
-      moved: w.drops ? [{ page: 'a.example/dropped', to: 'left', ...gone }] : [],
-      places,
-    },
-    truth,
-  };
-}
+import { PARTS, receipt, rhythm, shareOut, splitSearch, wholeLines, type PartId, type SearchPair } from './why';
+import { day, dice, WEEK, world, type World } from './why.sim';
 
 const line = (r: ReturnType<typeof receipt>, id: PartId) => r.lines.find((l) => l.id === id)?.clicks ?? 0;
 
@@ -110,6 +12,7 @@ describe('what each thing did', () => {
       const [a0, a1, b0, b1, c0, c1] = v as [number, number, number, number, number, number];
       expect(shareOut(a0, a1, b0, b1, c0, c1).reduce((x, y) => x + y, 0)).toBeCloseTo(a1 * b1 * c1 - a0 * b0 * c0, 8);
     }
+    // Only one moved: it did all of it.
     expect(shareOut(10, 5, 2, 2, 3, 3)).toEqual([-30, 0, 0]);
   });
 
@@ -127,21 +30,26 @@ describe('what each thing did', () => {
   const none: Array<number | null> = Array(21).fill(null);
 
   test('one search, one cause', () => {
+    // Half the people, same place, same share of them pressing.
     expect(splitSearch(s({ c0: 100, c1: 50, i0: 1000, i1: 500, p0: 3, p1: 3 }), none)).toEqual({
       demand: -50,
       place: 0,
       press: 0,
       small: 0,
     });
+    // As many people, same place, half of them pressing.
     expect(splitSearch(s({ c0: 100, c1: 50, i0: 1000, i1: 1000, p0: 3, p1: 3 }), none)).toMatchObject({
       demand: 0,
       place: 0,
     });
+    // As many people; from place 2 to 5 with exactly the clicks place 5 gives.
     const slip = splitSearch(s({ c0: 160, c1: 60, i0: 1000, i1: 1000, p0: 2, p1: 5 }), none);
     expect([slip.demand, Math.round(slip.place), Math.round(slip.press)]).toEqual([0, -100, 0]);
   });
 
   test('a search that climbed and is pressed more can still fall short, and is told against what its new place brings', () => {
+    // From place 8 to 4: pressed twice as often as before, and place 4 brings more than twice what place 8
+    // does.
     const days = [
       { date: '2026-11-01', clicks: 38 },
       { date: '2026-12-01', clicks: 80 },
@@ -157,6 +65,8 @@ describe('what each thing did', () => {
     expect(press.clicks).toBeLessThan(0);
     expect(press.searches[0]!.expected!).toBeGreaterThan(8);
     expect(r.lines.find((l) => l.id === 'place')!.searches[0]!.expected).toBeNull();
+    // Whatever the search: short of what was expected is a minus, over it is a plus. The two never disagree
+    // on the screen.
     for (let seed = 1; seed <= 20; seed++) {
       const { given } = world(seed, { people: 0.8, slip: 1.5, press: 0.8, part: 0.6 });
       for (const x of receipt(given).lines.find((l) => l.id === 'press')?.searches ?? []) {
@@ -171,12 +81,14 @@ describe('what each thing did', () => {
     const r = splitSearch(s({ c0: 40, c1: 2, i0: 1000, i1: 200, p0: 7, p1: 14 }), none);
     expect(r.demand).toBe(0);
     expect(r.place).toBeLessThan(-30);
+    // It climbed, and was shown less all the same: people searched less.
     expect(splitSearch(s({ c0: 10, c1: 6, i0: 1000, i1: 500, p0: 14, p1: 9 }), none).demand).toBeLessThan(0);
   });
 
   test('seen on one side only: a place lost when it was shown often, a small search when not', () => {
     expect(splitSearch(s({ c0: 9, i0: 300, p0: 4 }), none)).toEqual({ demand: 0, place: -9, press: 0, small: 0 });
     expect(splitSearch(s({ c1: 2, i1: 3, p1: 4 }), none)).toEqual({ demand: 0, place: 0, press: 0, small: 2 });
+    // Shown often, but on page five: nobody's first page was lost.
     expect(splitSearch(s({ c0: 1, i0: 300, p0: 45 }), none).small).toBe(-1);
   });
 
@@ -197,6 +109,7 @@ describe('the receipt, on made-up websites whose truth is known', () => {
   test('its lines add up to the change, to the click, even with searches Google keeps private', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const { given } = world(seed, { people: 0.8, slip: 1.5, press: 0.9, part: 0.6, drops: seed % 2 === 0 });
+      // Google names about four in five clicks.
       given.days = given.days.map((d) => ({ ...d, clicks: Math.round(d.clicks * 1.25) }));
       const r = receipt(given);
       expect(r.lines.reduce((a, l) => a + l.clicks, 0)).toBe(r.change);
@@ -208,6 +121,7 @@ describe('the receipt, on made-up websites whose truth is known', () => {
     ['three in ten people stopped searching', { people: 0.7 }, 'demand'],
     ['every page slipped two places', { slip: 2 }, 'place'],
     ['a third fewer press at the same place', { press: 0.65 }, 'press'],
+    // Eight of its thirty searches led there: more than the site's usual ups and downs hide.
     ['Google dropped a page', { drops: true, searches: 30 }, 'left'],
     ['a third more people', { people: 1.35 }, 'demand'],
     ['every page climbed a place and a half', { slip: -1.5 }, 'place'],
@@ -257,6 +171,7 @@ describe('the receipt, on made-up websites whose truth is known', () => {
     let cried = 0;
     for (let seed = 1; seed <= 100; seed++) {
       const { count } = dice(seed);
+      // A quiet weekend, a big site, nothing happening: only where the weekends fall differs.
       const days = Array.from({ length: 60 }, (_, n) => ({
         date: day(n + (seed % 7)),
         clicks: count(2000 * [1.2, 1.25, 1.2, 1.15, 1.1, 0.35, 0.35][(n + (seed % 7)) % 7]!),
@@ -264,6 +179,8 @@ describe('the receipt, on made-up websites whose truth is known', () => {
       if (receipt({ days, from: days[30]!.date, searches: [], moved: [], places: [] }).real) cried++;
     }
     expect(cried).toBeLessThanOrEqual(8);
+    // Exactly: four weeks and a weekend, then four weeks and two workdays, at 100 a workday and 40 a weekend
+    // day.
     const even = Array.from({ length: 60 }, (_, n) => ({ date: day(n + 5), clicks: 0 })).map((d) => ({
       ...d,
       clicks: [0, 6].includes(new Date(`${d.date}T00:00:00Z`).getUTCDay()) ? 40 : 100,
@@ -286,6 +203,7 @@ describe('the receipt, on made-up websites whose truth is known', () => {
     expect(cried / 300).toBeLessThan(0.1);
   });
 
+  /** 430 clicks, then 370, evenly over the days. */
   const evenly = (all: number) =>
     Array.from({ length: 28 }, (_, n) => Math.floor(((n + 1) * all) / 28) - Math.floor((n * all) / 28));
   const steady = [...evenly(430), ...evenly(370)].map((clicks, n) => ({ date: day(n), clicks }));
@@ -309,6 +227,7 @@ describe('the receipt, on made-up websites whose truth is known', () => {
       places: [],
     });
     expect([r.change, r.real, line(r, 'press'), line(r, 'demand')]).toEqual([-60, true, -45, -15]);
+    // 45 of 800 presses is inside what 800 people do by themselves.
     expect(r.top).toBeNull();
   });
 

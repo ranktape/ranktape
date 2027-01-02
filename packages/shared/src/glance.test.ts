@@ -27,8 +27,10 @@ describe('what needs somebody', () => {
   test('a site that is well says nothing', () => expect(said({})).toEqual([]));
 
   test('quiet is news only when people usually come', () => {
+    // Three days of nobody at the end, on a site 50 people open a day.
     const days = [...Array.from({ length: 26 }, () => 50), 20, 0, 0, 0];
     expect(said({ last_visit_at: NOW - 75 * H, days })).toEqual(['Nobody for 3 days, usually 50 a day']);
+    // The same three days on a site one person opens a day: that happens.
     expect(
       said({
         last_visit_at: NOW - 75 * H,
@@ -38,6 +40,7 @@ describe('what needs somebody', () => {
         google: null,
       }),
     ).toEqual([]);
+    // Eight hours of night are not quiet.
     expect(said({ last_visit_at: NOW - 8 * H })).toEqual([]);
     expect(
       said({ last_visit_at: null, visitors: 0, visitors_before: 400, days: base.days.map(() => 0), google: null }),
@@ -96,6 +99,7 @@ describe('what needs somebody', () => {
       'Google sends 40% fewer',
       "November's report is ready to send",
     ]);
+    // Somebody who never sent a report isn't chased about one.
     expect(said({ report })).toEqual([]);
   });
 

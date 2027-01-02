@@ -5,6 +5,14 @@ import { compact } from '../format';
 import { Icon } from './icons';
 import { Button, ErrorNote, InfoTip, Input, Spinner, Tip, useCopy } from './ui';
 
+/**
+ * "What should we watch?" A website is its public pages, and often an app behind a sign-in, with people in
+ * different roles. We find the parts ourselves (server: areas/find.ts) and draw them as a little map of the
+ * site: the public pages at the root, always on, and each part a branch with its own switch. Every clue is an
+ * icon that says where it came from when you point at it. Roles are chips. Recordings follow the same
+ * switches.
+ */
+
 type Clue = 'robots' | 'links' | 'code' | 'door' | 'visits';
 type Kind = 'signin' | 'app' | 'staff' | 'role';
 interface FoundArea {
@@ -57,6 +65,7 @@ const MODEL: Record<NonNullable<Found['model']>['kind'], string> = {
   content: 'Blog',
 };
 const ICON: Record<Row['kind'], string> = { signin: 'key', app: 'user', staff: 'lock', role: 'team', yours: 'edit' };
+/** Each clue as an icon, and what it means when you point at it. */
 const CLUE: Array<[Exclude<Clue, 'visits'>, string, string]> = [
   ['door', 'lock', 'Asks strangers to sign in'],
   ['code', 'code', "Named in your site's code"],
@@ -73,6 +82,10 @@ const snap = (rows: Row[], roles: RoleRow[]) =>
     r: roles.map(({ name, count }) => ({ name, count })),
   });
 
+/**
+ * What the switches start at. A new website starts with only its public pages (and signing in) watched. An
+ * older one that never chose is shown as it is: everything counted.
+ */
 function startRows(found: Found | null, choice: Choice | null, fresh: boolean): Row[] {
   const saved = new Map((choice?.areas ?? []).map((a) => [a.where, a]));
   const rows: Row[] = (found?.areas ?? []).map((f) => {
@@ -95,6 +108,10 @@ function startRoles(found: Found | null, choice: Choice | null, fresh: boolean):
   return rows;
 }
 
+/**
+ * Is area a inside area b (and not b itself)? "/dashboard/welcome" is in "/dashboard"; "app.x.com/admin" in
+ * "app.x.com".
+ */
 function within(a: Where, b: Where): boolean {
   if (!b.host && !b.path) return false;
   if (b.host && a.host !== b.host) return false;
@@ -102,6 +119,7 @@ function within(a: Where, b: Where): boolean {
   return !(a.host === b.host && a.path === b.path);
 }
 
+/** The whole website as one bar: each part its share of the last 4 weeks' page views, filled when counted. */
 function ShareBar({ total, rows }: { total: Found['total']; rows: Row[] }) {
   const top = rows.filter((r) => !rows.some((o) => o !== r && within(splitWhere(r.where), splitWhere(o.where))));
   const inParts = top.reduce((s, r) => s + r.views, 0);
@@ -137,6 +155,7 @@ function ShareBar({ total, rows }: { total: Found['total']; rows: Row[] }) {
   );
 }
 
+/** What we read, as four small marks. Spinning while we look, never ticked early. */
 function WhatWeRead({ read, views, looking }: { read: Found['read'] | null; views: number; looking: boolean }) {
   const wait = (what: string) => (looking ? `Reading ${what}` : 'Not read yet');
   const items: Array<[string, string, boolean | null]> = [
@@ -189,6 +208,7 @@ function WhatWeRead({ read, views, looking }: { read: Found['read'] | null; view
   );
 }
 
+/** One part of the site: the whole row is its switch. Clues, the recording switch and Remove sit above it. */
 function Part({
   r,
   i,
@@ -278,6 +298,7 @@ function Part({
   );
 }
 
+/** Find a part we missed: a quiet "+" branch that opens into two fields. */
 function AddPart({ domain, onAdd }: { domain: string; onAdd: (where: string, role: string) => boolean }) {
   const [open, setOpen] = useState(false);
   const [where, setWhere] = useState('');
@@ -341,6 +362,7 @@ function AddPart({ domain, onAdd }: { domain: string; onAdd: (where: string, rol
   );
 }
 
+/** The roles your app names, as chips you press. With none yet, the one line that sends them. */
 function Roles({
   roles,
   canChange,
@@ -404,6 +426,10 @@ function Roles({
   );
 }
 
+/**
+ * `canChange`: only an admin may choose, or send us to look at the site again; everyone else sees the choice
+ * as it stands.
+ */
 export function WatchChooser({
   base,
   domain,
@@ -450,6 +476,7 @@ export function WatchChooser({
     setLooking(false);
   };
 
+  // First open: the last look if it's recent, or a new one.
   useEffect(() => {
     if (!v.data || asked.current) return;
     asked.current = true;
@@ -461,11 +488,14 @@ export function WatchChooser({
       begin(null, v.data.choice);
       if (canChange) void look(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v.data]);
 
   const choice = v.data?.choice ?? null;
   const now = rows ? snap(rows, roles) : '';
   const dirty = !!rows && now !== start;
+  // Before the first choice Save is there at once: pressing it says "yes, count every part". Not with no part
+  // to choose, and never for someone who can't save.
   const changed =
     canChange &&
     !!rows &&

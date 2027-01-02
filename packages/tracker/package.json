@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build src/omh.ts --outfile dist/omh.js --minify --target browser --format iife"
+    "build": "bun build src/rt.ts --outfile dist/rt.js --minify --target browser --format iife"
   },
   "dependencies": {
     "@ranktape/shared": "workspace:*",

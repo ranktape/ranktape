@@ -9,13 +9,22 @@ import { Icon } from './icons';
 import { Robots, type Robot } from './Robots';
 import { Spinner } from './ui';
 
+/** The most it is tall, with a robot of many names opened in it, and the room it keeps to the edge. */
 const TALL = 436;
 
+/**
+ * The receipt under Home's numbers (apps/server/src/ingest/receipt.ts): press it and see how they were made.
+ * Hits that arrived, what was kept out and why, repeats, pings, what was counted, what never reached us, and
+ * how fresh the newest one is. It prints top to bottom like a till roll: the order is the order a hit goes
+ * through the door. When robots were kept out, the key says how many: nobody finds a guard who never speaks.
+ */
 export function ReceiptButton({ robots = 0, waiting = false }: { robots?: number; waiting?: boolean }) {
   const [at, setAt] = useState<DOMRect | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const open = at !== null;
+  // It floats above the page (the chart's card clips what sticks out), under its button, and follows it on
+  // scroll.
   useEffect(() => {
     if (!open) return;
     const place = () => button.current && setAt(button.current.getBoundingClientRect());
@@ -36,6 +45,8 @@ export function ReceiptButton({ robots = 0, waiting = false }: { robots?: number
     };
   }, [open]);
   const w = Math.min(380, window.innerWidth - 16);
+  // Under its button, and in a low window as much higher as it takes: the whole receipt is read without
+  // scrolling.
   const top = at ? Math.max(8, Math.min(at.bottom + 6, window.innerHeight - TALL)) : 0;
   return (
     <>
@@ -89,6 +100,7 @@ export function ReceiptButton({ robots = 0, waiting = false }: { robots?: number
   );
 }
 
+/** Short names for why a hit was kept out (the ledger's words are longer; ingest/ledger.ts REFUSAL_WORDS). */
 const KEPT: Record<string, string> = {
   bot: 'Robots that say so',
   posing: 'Robots posing as people',
@@ -101,7 +113,6 @@ const KEPT: Record<string, string> = {
   host: "Not your site's page",
   origin: "Sent by another site's page",
   wrong_site: 'For another site',
-  plan: 'Over the plan',
   busy: 'Too many at once',
   too_big: 'Too big to be a hit',
   bad_json: 'Not readable',
@@ -110,6 +121,7 @@ const KEPT: Record<string, string> = {
   error: 'Our error',
 };
 
+/** The receipt first, whole. Its line about one robot under many names opens that robot in the same place. */
 function Paper() {
   const { base, qs } = useApp();
   const [unmasked, setUnmasked] = useState(false);
@@ -125,6 +137,7 @@ function Paper() {
 function ReceiptPaper({ onRobots }: { onRobots?: () => void }) {
   const { base, qs, route } = useApp();
   const r = useData<HitReceipt>(`${base}/receipt?${qs}`);
+  // "Newest 12s ago" keeps time while the receipt is open.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -149,6 +162,7 @@ function ReceiptPaper({ onRobots }: { onRobots?: () => void }) {
     );
   }
   const filtered = Object.keys(route.filters).length > 0;
+  // Receipts began after these dates did: the visits before were counted before them.
   const partial = d.since > d.from;
   const lost = d.neverArrived;
   const live = d.to > now;
@@ -164,6 +178,7 @@ function ReceiptPaper({ onRobots }: { onRobots?: () => void }) {
       <span className={`tnum shrink-0 ${opts.strong ? 'font-semibold' : ''} ${opts.tone ?? ''}`}>{value}</span>
     </div>
   );
+  // Whole numbers, never "58.4K": a receipt is there to be checked, sum by sum.
   const exact = (n: number) => n.toLocaleString('en-US');
   const minus = (n: number) => `−${exact(n)}`;
   const unmask = (value: string) => (

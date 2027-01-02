@@ -2,10 +2,22 @@ import { pathOf, type SearchData } from '@ranktape/engine';
 import type { Site } from '../db/app';
 import { ours, searchFor } from './traffic';
 
+/**
+ * Ship Check: before a release, what the pages it removes or moves bring today, and one answer: go, careful
+ * or stop. The warning clipfen needed: "Stop.
+ */
+
 interface ShipPlan {
+  /** pages the release deletes: paths or addresses; "/tools/*" covers a whole section */
   removed?: string[];
+  /** pages that move to a new address (with a redirect, or not) */
   moved?: Array<{ from: string; to: string; redirect?: boolean }>;
+  /** pages whose words or layout change a lot */
   changed?: string[];
+  /**
+   * instead of removed: every page the site will have after the release; any page bringing people that isn't
+   * listed is removed
+   */
   after?: string[];
 }
 
@@ -22,10 +34,13 @@ interface PageAtRisk {
 
 interface ShipVerdict {
   verdict: 'go' | 'careful' | 'stop' | 'unknown';
+  /** the answer, in one sentence */
   say: string;
+  /** what removed pages (and moves without a redirect) carry of the whole site, 0 to 1 */
   share: { google_views: number; google_clicks: number; search_visits: number };
   sales_at_risk: number;
   pages: PageAtRisk[];
+  /** what was known: Google's numbers, our visits, both or neither */
   seen: { google: string | null; visits: boolean };
   next: string;
 }
@@ -40,11 +55,13 @@ interface PageNumbers {
 
 const MAX_PAGES = 2000;
 
+/** "/pricing/" and "https://site.com/pricing?x" are the page "/pricing". */
 function cleanPath(raw: string): string {
   const p = pathOf(raw.trim());
   return p.length > 1 ? p.replace(/\/+$/, '') : p;
 }
 
+/** A page given as "/tools/*" covers every page under /tools/. */
 function matcher(raw: string): (page: string) => boolean {
   const t = raw.trim();
   if (t.endsWith('*')) {
@@ -55,6 +72,10 @@ function matcher(raw: string): (page: string) => boolean {
   return (page) => page === exact;
 }
 
+/**
+ * Google's numbers per page: the two windows Search Console gave (the last 7 days and the 14 before), or the
+ * searches.
+ */
 function googleByPage(search: SearchData | null): Map<string, { clicks: number; views: number }> {
   const by = new Map<string, { clicks: number; views: number }>();
   const add = (page: string, clicks: number, views: number) => {
@@ -68,6 +89,7 @@ function googleByPage(search: SearchData | null): Map<string, { clicks: number; 
   return by;
 }
 
+/** "2 of every 3", "1 in 12", "almost all": a share as people say it. */
 export function asPeopleSay(share: number): string {
   if (share >= 0.95) return 'almost all';
   if (share >= 0.25) {
@@ -203,6 +225,7 @@ export function judgeShip(plan: ShipPlan, numbers: Map<string, PageNumbers>, see
   };
 }
 
+/** Ship Check for a site, from what we know of its pages today. */
 export async function shipCheck(site: Site, plan: ShipPlan): Promise<ShipVerdict> {
   const [search, signals] = await Promise.all([searchFor(site), ours.signals(site)]);
   const numbers = new Map<string, PageNumbers>();

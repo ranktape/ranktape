@@ -1,20 +1,36 @@
 import { Earth, type EarthDot } from './engine';
 
+/**
+ * RankTape Earth for a customer's website: the landscape card (the planet as its cover, live visitors beside
+ * it) and the small globe that floats in a corner. Styles stay inside a Shadow DOM, nothing runs until it's
+ * close to the screen, and it sleeps when it's out of sight, so it never slows the page it sits on.
+ */
+
 export interface EarthData {
   enabled: boolean;
   show?: boolean;
   online?: number;
   last30?: number;
+  /** people per minute, oldest first */
   minutes?: number[];
+  /** when the last minute started (ms) */
   end?: number;
+  /** the busiest countries; at is roughly where their visitors are, so the planet can turn there */
   countries?: Array<{ code: string; name: string; n: number; at?: [number, number] }>;
+  /** how far back the card counts (the owner's choice): 30m, 1d, 2d, 3d, 30d, 60d */
   range?: string;
+  /** people in that time */
   total?: number;
+  /** people per bar, oldest first */
   bars?: number[];
+  /** ms per bar */
   bucket?: number;
+  /** when the last bar started (ms) */
   barsEnd?: number;
+  /** lat, lon, people, online now (1) or earlier in the chosen time (0) */
   points?: Array<[number, number, number, number]>;
   style?: 'card' | 'globe';
+  /** where it shows on pages with no tag: nowhere, or floating in a corner */
   spot?: 'tag' | 'corner';
   theme?: 'auto' | 'light' | 'dark';
   accent?: string;
@@ -25,14 +41,20 @@ export interface EarthData {
 }
 
 export interface MountOptions {
+  /** where the live numbers come from */
   data: string;
+  /** where the map files live */
   assets: string;
+  /** where the flag pictures live */
   flags: string;
+  /** overrides the look chosen in the dashboard */
   theme?: string | null;
   credentials?: RequestCredentials;
+  /** the first answer from the server, for whoever needs to react to the settings */
   onData?: (d: EarthData) => void;
 }
 
+/** Styles through a stylesheet object: a website's security header can block a <style> tag, never this. */
 function dress(root: ShadowRoot, css: string, html: string): void {
   try {
     const sheet = new CSSStyleSheet();
@@ -44,6 +66,10 @@ function dress(root: ShadowRoot, css: string, html: string): void {
   }
 }
 
+/**
+ * A small picture as text, so it shows on websites whose security header only lets data through (flags, the
+ * flat map).
+ */
 const pictures = new Map<string, Promise<string | null>>();
 function picture(url: string): Promise<string | null> {
   let p = pictures.get(url);
@@ -74,9 +100,9 @@ const MARK = `<svg viewBox="0 0 32 32" width="15" height="15" aria-hidden="true"
 
 const BASE = `*{box-sizing:border-box}
 .dot{position:relative;flex:none;width:9px;height:9px;border-radius:50%;background:var(--ac,#16a34a)}
-.dot:after{content:"";position:absolute;inset:-4px;border-radius:50%;background:var(--ac,#16a34a);animation:omh-p 2.2s ease-out infinite}
+.dot:after{content:"";position:absolute;inset:-4px;border-radius:50%;background:var(--ac,#16a34a);animation:rt-p 2.2s ease-out infinite}
 .dot.off{background:var(--mut,#8a8f8d)}.dot.off:after{display:none}
-@keyframes omh-p{0%{transform:scale(.55);opacity:.5}100%{transform:scale(1.9);opacity:0}}
+@keyframes rt-p{0%{transform:scale(.55);opacity:.5}100%{transform:scale(1.9);opacity:0}}
 .sky{opacity:0;transition:opacity .7s ease}.sky.on{opacity:1}
 .flat{position:absolute;border-radius:50%;background-size:auto 100%;background-position:center}
 @media (prefers-reduced-motion:reduce){.dot:after{animation:none}.sky{transition:none}}`;
@@ -148,12 +174,14 @@ const SPANS: Record<string, string> = {
   '60d': 'the last 60 days',
 };
 const spanWords = (d: EarthData | null) => SPANS[d?.range ?? '30m'] ?? SPANS['30m']!;
+/** The chosen time in bars: from a server that only knows minutes, the last 30 of them. */
 const barsOf = (d: EarthData | null) => ({
   bars: d?.bars ?? d?.minutes ?? [],
   bucket: d?.bucket ?? 60_000,
   end: d?.barsEnd ?? d?.end ?? 0,
   total: d?.total ?? d?.last30 ?? 0,
 });
+/** A bar's moment, as precisely as its size: 2:41 PM, Wed 2 PM, Nov 4. */
 function when(ms: number, bucket: number): string {
   if (bucket < 3_600_000) return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   if (bucket < 86_400_000) return new Date(ms).toLocaleString([], { weekday: 'short', hour: 'numeric' });
@@ -161,13 +189,20 @@ function when(ms: number, bucket: number): string {
 }
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/**
+ * Black or white around the planet: what the page asked for, then what the owner chose, light unless they
+ * chose dark. Every visitor sees the same thing. Following each visitor's device put black cards on white
+ * websites.
+ */
 function wantsDark(o: MountOptions, d: EarthData | null): boolean {
   if (o.theme === 'auto') return window.matchMedia('(prefers-color-scheme: dark)').matches;
   return (o.theme === 'light' || o.theme === 'dark' ? o.theme : d?.theme) === 'dark';
 }
 
+/** After a failed load: most drops last a moment, so try again soon before settling into the usual pace. */
 const QUICK = [1000, 2000, 4000, 8000];
 
+/** Keeps the numbers fresh while someone can see them. */
 function feed(
   host: HTMLElement,
   o: MountOptions,
@@ -179,6 +214,7 @@ function feed(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let misses = 0;
+  /** Someone just arrived and their own visit isn't counted yet: look again soon, so it appears for them too. */
   let early = 2;
   const tick = async () => {
     clearTimeout(timer);
@@ -220,6 +256,10 @@ function dotsOf(d: EarthData): EarthDot[] {
   return (d.points ?? []).map(([lat, lon, w, live]) => ({ lat, lon, w, live: live === 1 }));
 }
 
+/**
+ * Where to look first: the place with the most people, or wherever this visitor's clock says they are. The
+ * offsets say how far the middle of what's showing sits from the planet's centre, in degrees.
+ */
 function firstView(d: EarthData | null, east: number, north: number) {
   let best: [number, number, number, number] | null = null;
   for (const p of d?.points ?? []) if (!best || p[2] > best[2]) best = p;
@@ -238,6 +278,8 @@ function flatMap(sky: HTMLElement, assets: string): HTMLElement {
   return flat;
 }
 
+// the landscape card
+
 export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
   const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
   dress(
@@ -255,6 +297,7 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
   const by = $<HTMLAnchorElement>('.by');
   const head = $('.l');
   let cols: HTMLElement[] = [];
+  /** As many bars as the chosen time has (30 minutes, 24 hours, 30 days…). */
   const columns = (n: number) => {
     if (cols.length === n) return;
     bars.textContent = '';
@@ -284,6 +327,7 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
   const drawBars = () => {
     const m = barsOf(data).bars;
     columns(m.length || 30);
+    // A quiet site keeps low, calm bars: one person is never a wall of black.
     const max = Math.max(8, ...m);
     const room = bars.clientHeight;
     cols.forEach((c, i) => {
@@ -293,6 +337,7 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
     });
   };
 
+  /** Landscape when there's room. On narrow screens the planet rises over the numbers like a horizon. */
   const fit = () => {
     const W = card.clientWidth;
     if (!W) return;
@@ -322,6 +367,10 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
     drawBars();
   };
 
+  /**
+   * The planet is offset so what we look at sits in the middle of the cover: right of its centre, or above it
+   * on narrow screens.
+   */
   const offsets = (): [number, number] => (card.classList.contains('stack') ? [0, 25] : [17, 0]);
 
   const planet = () => {
@@ -363,6 +412,7 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
     requestAnimationFrame(step);
   };
 
+  /** Press a country: the planet turns to where its people are. */
   const turnTo = (at: [number, number], li: HTMLElement) => {
     list.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
     li.classList.add('sel');
@@ -444,6 +494,7 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
     planet();
   };
 
+  // Press or point at a bar: the line under the number says when it was, and how many people.
   const peek = (e: PointerEvent) => {
     const { bars: m, bucket, end } = barsOf(data);
     if (!m.length || !end) return;
@@ -476,6 +527,8 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
     host.style.display = '';
     root.innerHTML = '';
   };
+  // Hidden (too few visitors yet, or it can't reach us): keep checking, so it appears by itself when there's
+  // something to show.
   const live = feed(
     host,
     o,
@@ -486,6 +539,7 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
   );
   const ro = new ResizeObserver(fit);
   ro.observe(card);
+  // Nothing happens until it's about to be seen: no map, no numbers, no graphics chip.
   const io = new IntersectionObserver(
     ([e]) => {
       near = Boolean(e?.isIntersecting);
@@ -501,8 +555,14 @@ export function mountCard(host: HTMLElement, o: MountOptions): Mounted {
   return { dispose };
 }
 
+// the globe
+
+/**
+ * A planet that keeps turning, with how many people are on the site. Grab it to spin it, press it for the
+ * full card. It fills the place the tag sits in (up to its size), or floats small in a corner.
+ */
 export function mountGlobe(host: HTMLElement, o: MountOptions & { float?: boolean; size?: number }): Mounted {
-  const CLOSED = 'omh_earth_closed';
+  const CLOSED = 'rt_earth_closed';
   try {
     if (o.float && sessionStorage.getItem(CLOSED)) return { dispose() {} };
   } catch {}
@@ -537,6 +597,7 @@ export function mountGlobe(host: HTMLElement, o: MountOptions & { float?: boolea
     g.classList.toggle('open', open);
     orb.setAttribute('aria-expanded', String(open));
     if (!open) return;
+    // The card opens above the planet, or below when the page has no room, and always stays on screen.
     const r = g.getBoundingClientRect();
     g.classList.toggle('below', r.top < 400);
     const w = Math.min(600, window.innerWidth - 24);
@@ -581,6 +642,7 @@ export function mountGlobe(host: HTMLElement, o: MountOptions & { float?: boolea
       return;
     }
     earth = e;
+    // A drag turns the planet; only a press opens the card.
     e.onTap = toggle;
     place();
     e.onReady = () => sky.classList.add('on');
@@ -598,6 +660,8 @@ export function mountGlobe(host: HTMLElement, o: MountOptions & { float?: boolea
     if (d.accent) g.style.setProperty('--ac', d.accent);
     const online = d.online ?? 0;
     const total = barsOf(d).total;
+    // Whoever's here now, or else how many came lately, so it says something true. With nobody, just the
+    // planet.
     const room = !o.float;
     num.textContent = online
       ? `${online.toLocaleString()}${room ? ' here now' : ''}`

@@ -3,22 +3,40 @@ import { db, getSite } from '../db/app';
 import { publish } from '../live/live';
 import { tell } from '../lib/fellback';
 
+/**
+ * What the owner's AI did on their website, in plain words, from both doors: the command line (an API key)
+ * and MCP (a connected AI app). Before this, the dashboard only knew about work an AI chose to report as a
+ * "run", so an AI that tested the site yesterday still showed "4 days ago". Now every call is written down by
+ * itself, so the screen says what really happened and when, and changes the moment it happens.
+ *
+ * Kept small: one document per site holding the newest rows, written a moment after the last call (an AI
+ * makes calls in bursts), and nothing is kept after the website is deleted.
+ */
+
 export type ActKind = 'read' | 'test' | 'map' | 'send' | 'run' | 'ship' | 'step' | 'setup';
 
 export interface AiAct {
+  /** the last time it happened */
   at: number;
+  /** the first time, when the same thing happened several times in a row */
   first: number;
+  /** how many times in a row */
   n: number;
+  /** "Claude Code", "Claude", "Cursor": the AI, never the computer's name */
   who: string;
   via: 'cli' | 'mcp';
   what: string;
   kind: ActKind;
+  /** a few words the server knows for sure ("Score 90"), or the AI's own short note */
   detail?: string;
   ok: boolean;
 }
 
+/** How many rows a site keeps. A busy day of an AI's work, not a log of everything ever. */
 export const KEEP = 150;
+/** The same thing again within this long is one row that counts up, not a new row. */
 export const SAME_MS = 3 * 60_000;
+/** Written to the database this long after the last call, so a burst of calls is one write. */
 const SAVE_AFTER_MS = 2_000;
 
 const DOC = 'activity';
@@ -44,6 +62,7 @@ function parse(raw: string | undefined): AiAct[] {
   }
 }
 
+/** The rows for a site, read from the database once and then kept, so a call costs no extra trip. */
 function entry(siteId: string): Kept {
   let e = kept.get(siteId);
   if (e) {
@@ -54,6 +73,7 @@ function entry(siteId: string): Kept {
   fresh.ready = db
     .get<{ value: string }>('SELECT value FROM grow_library WHERE site_id = ? AND doc = ?', siteId, DOC)
     .then((row) => {
+      // Rows noted while the read was on its way come after the saved ones.
       fresh.rows = merge(parse(row?.value), fresh.rows);
     })
     .catch((err) => console.error('[activity] read', (err as Error).message));
@@ -66,12 +86,14 @@ function prune(now: number): void {
   for (const [id, e] of kept) if (!e.timer && now - e.used > 60 * 60_000) kept.delete(id);
 }
 
+/** Saved rows first, then the new ones folded in the same way a live call would be. */
 function merge(saved: AiAct[], fresh: AiAct[]): AiAct[] {
   let rows = saved.slice(-KEEP);
   for (const r of fresh) rows = fold(rows, r);
   return rows;
 }
 
+/** Add one call: the same thing again soon after counts up the last row instead of adding one. */
 export function fold(rows: AiAct[], a: AiAct): AiAct[] {
   const last = rows[rows.length - 1];
   if (
@@ -91,6 +113,7 @@ async function save(siteId: string): Promise<void> {
   const e = kept.get(siteId);
   if (!e) return;
   e.timer = null;
+  // A website deleted meanwhile keeps nothing.
   const site = getSite(siteId);
   if (!site || site.id !== siteId) {
     kept.delete(siteId);
@@ -109,6 +132,10 @@ async function save(siteId: string): Promise<void> {
   }
 }
 
+/**
+ * Write one thing the AI did. Never waits and never throws: the AI's own call must not slow down or fail for
+ * it.
+ */
 export function noteAct(siteId: string, act: Omit<AiAct, 'first' | 'n' | 'at'> & { at?: number }): void {
   const at = act.at ?? Date.now();
   const row: AiAct = {
@@ -130,12 +157,14 @@ export function noteAct(siteId: string, act: Omit<AiAct, 'first' | 'n' | 'at'> &
   }, SAVE_AFTER_MS);
 }
 
+/** The newest rows, newest last. */
 export async function activityOf(siteId: string): Promise<AiAct[]> {
   const e = entry(siteId);
   await e.ready;
   return e.rows;
 }
 
+/** A website was deleted: drop what is kept and never write it again. */
 export function forgetActivity(siteId?: string): void {
   if (!siteId) {
     for (const e of kept.values()) if (e.timer) clearTimeout(e.timer);
@@ -147,6 +176,7 @@ export function forgetActivity(siteId?: string): void {
   kept.delete(siteId);
 }
 
+/** Words an AI or a stranger sent, made safe to show on one line. */
 export function clip(text: string, max: number): string {
   const one = String(text ?? '')
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
@@ -155,13 +185,22 @@ export function clip(text: string, max: number): string {
   return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
 }
 
+/** "4 areas · 12 rivals": what a saved market map holds, for the AI's line. */
 export function mapNote(p: { areas: Array<{ rivals: Array<{ name: string }> }> }): string {
   const rivals = new Set(p.areas.flatMap((a) => a.rivals.map((r) => r.name.toLowerCase()))).size;
   return `${p.areas.length} ${p.areas.length === 1 ? 'area' : 'areas'} · ${rivals} ${rivals === 1 ? 'rival' : 'rivals'}`;
 }
 
+// who is calling
+
+/** The AIs the command line knows how to name (it sends one of these, never anything else). */
 const KNOWN_AGENTS = ['Claude Code', 'Cursor', 'Codex', 'Windsurf', 'Gemini CLI', 'GitHub Copilot', 'VS Code'];
 
+/**
+ * The AI's name from a command-line key. Keys are named "<computer> · <AI>" when they are approved, and the
+ * CLI also says which AI is running it on each call, which wins (the same computer can be used by another AI
+ * later).
+ */
 export function cliAgent(keyName: string, header: string | undefined): string {
   const said = KNOWN_AGENTS.find(
     (a) =>
@@ -179,6 +218,7 @@ export function cliAgent(keyName: string, header: string | undefined): string {
 
 const clientNames = new Map<string, { name: string; at: number }>();
 
+/** A connected AI app's own name, as it gave it when it connected ("Claude", "ChatGPT", "Cursor"). */
 export async function appName(clientId: string): Promise<string> {
   const hit = clientNames.get(clientId);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.name;
@@ -187,6 +227,7 @@ export async function appName(clientId: string): Promise<string> {
     const row = await db.get<{ name: string }>('SELECT name FROM oauth_clients WHERE client_id = ?', clientId);
     if (row?.name) name = clip(row.name, 40);
   } catch (e) {
+    // The plain name stays.
     tell("[activity] the AI app's name", clientId, e);
   }
   clientNames.set(clientId, { name, at: Date.now() });
@@ -194,6 +235,9 @@ export async function appName(clientId: string): Promise<string> {
   return name;
 }
 
+// what it did, in plain words
+
+/** Every MCP tool, as an owner would say what the AI did. A tool not listed uses its own title. */
 export const TOOL_WORDS: Record<string, [string, ActKind]> = {
   list_sites: ['Opened your websites', 'read'],
   add_site: ['Added a website', 'setup'],
@@ -325,6 +369,7 @@ export const TOOL_WORDS: Record<string, [string, ActKind]> = {
   set_watch_areas: ['Chose what we watch', 'setup'],
 };
 
+/** The command line's calls, by address (after /api/sites/<site>). First match wins. */
 const ROUTE_WORDS: Array<[string, RegExp, string, ActKind]> = [
   ['POST', /^\/grow\/tests$/, 'Tested the site', 'test'],
   ['POST', /^\/grow\/test$/, 'Tested the site', 'test'],
@@ -369,6 +414,7 @@ const ROUTE_WORDS: Array<[string, RegExp, string, ActKind]> = [
   ['*', /^\/widget$/, 'Set up the Earth', 'setup'],
 ];
 
+/** Calls that say nothing about the AI's work: the dashboard's own helpers, and asking what is connected. */
 const QUIET = /^\/(agents|live\/stream|grow\/activity)(\/|$)/;
 
 export function routeWords(method: string, path: string): [string, ActKind] | null {

@@ -3,10 +3,17 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHECK_SOURCES, CLAIMS, WAITING, claimOf, counts, pageWords, quoteOnPage } from './rulebook';
 
+/**
+ * The expert exam, v1. Each expert is a section of checks. Before it may advise it must pass: every reason it
+ * gives rests on a real, in-date claim; none rests on a claim graded D; none says a D claim's words; and no
+ * new check arrives without a source.
+ */
+
 const CHECKS_DIR = join(import.meta.dir, 'checks');
 const SECTIONS = ['found', 'read', 'trusted', 'named', 'wanted', 'chosen'];
 const WAITING_MOST = 1;
 
+/** Every check the engine can give, as "section:id", read from the checks themselves. */
 function engineChecks(): Set<string> {
   const out = new Set<string>();
   for (const s of SECTIONS)
@@ -25,10 +32,12 @@ describe('the rulebook', () => {
       expect(c.says.length).toBeLessThanOrEqual(160);
       expect(c.source.url).toStartWith('https://');
       expect(c.source.publisher.length).toBeGreaterThan(2);
+      // A short quote, so we keep a claim and its link, never a copy of the page.
       expect(c.quote.length).toBeGreaterThanOrEqual(20);
       expect(c.quote.length).toBeLessThanOrEqual(300);
       expect(c.checked).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(c.expires > c.checked).toBe(true);
+      // Nothing is trusted for more than a year without reading the page again.
       expect(Date.parse(c.expires) - Date.parse(c.checked)).toBeLessThanOrEqual(366 * 86_400_000);
       expect(Boolean(c.never)).toBe(c.grade === 'D');
     }

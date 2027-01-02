@@ -1,3 +1,8 @@
+/**
+ * Google in one country and one language. The same search gives other results in India than in the United
+ * States, so a place, a rival and a monthly number only mean something together with the market they were
+ * read in. These are the markets our search data supplier covers, its biggest language first.
+ */
 const LIST: Array<[country: string, location: number, name: string, languages: string]> = [
   ['AL', 2008, 'Albania', 'sq'],
   ['DZ', 2012, 'Algeria', 'fr ar'],
@@ -145,9 +150,12 @@ const LANGUAGES: Record<string, string> = {
 };
 
 export interface Market {
+  /** two letters: IN */
   country: string;
+  /** Google's own number for the place */
   location: number;
   name: string;
+  /** two letters, sometimes more: en, zh-TW */
   language: string;
   languageName: string;
 }
@@ -165,6 +173,10 @@ export const MARKETS: MarketPlace[] = LIST.map(([country, location, name, langua
 
 const byCountry = new Map(MARKETS.map((m) => [m.country, m]));
 
+/**
+ * A country and language as a market, or null when that country isn't covered. An unknown language gives its
+ * biggest.
+ */
 export function market(country: string, language?: string): Market | null {
   const m = byCountry.get(country.toUpperCase());
   if (!m) return null;
@@ -176,5 +188,6 @@ export const US = market('US', 'en')!;
 
 const THE = new Set(['US', 'GB', 'AE', 'NL', 'PH']);
 
+/** "Google in India, in English" */
 export const marketWords = (m: Pick<Market, 'country' | 'name' | 'languageName'>): string =>
   `Google in ${THE.has(m.country) ? 'the ' : ''}${m.name}, in ${m.languageName}`;

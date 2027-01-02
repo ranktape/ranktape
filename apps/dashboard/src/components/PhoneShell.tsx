@@ -3,12 +3,19 @@ import { Icon } from './icons';
 import { goTo, PlaceIcon, PlaceLock, type Place } from './nav';
 import { Sheet, useEdgeFade } from './ui';
 
+/**
+ * RankTape on a phone is laid out like an app: who and where at the top in one line, the page, and the main
+ * places in a bar at the bottom that never moves and never covers anything (the page ends above it:
+ * styles.css, `--dock`). What the bar has no room for comes up from the bottom as pictures. Simple's bar is
+ * pictures alone; in Pro each has its word.
+ */
 export interface Tab {
   key: string;
   label: string;
   icon: string;
   on: boolean;
   go: () => void;
+  /** a finger is down on it: its code can start coming */
   warm?: () => void;
   badge?: ReactNode;
   tour?: string;
@@ -59,6 +66,7 @@ export function TabBar({
   );
 }
 
+/** Places as pictures with their names, three across. A bunch that has a name says it. */
 function PlacesSheet({ label, groups, onClose }: { label: string; groups: Place[][]; onClose: () => void }) {
   return (
     <Sheet label={label} onClose={onClose}>
@@ -95,8 +103,13 @@ function PlacesSheet({ label, groups, onClose }: { label: string; groups: Place[
   );
 }
 
+/** More than this many places don't stand in one row: the ones beside you do, and a key opens them all. */
 const ROW = 6;
 
+/**
+ * The line under the top: the places beside the one you're on, and at its end what belongs to the screen (its
+ * dates, its filter). It scrolls sideways when it has to, and the one you're on is always in sight.
+ */
 export function PhoneRow({
   label,
   groups,

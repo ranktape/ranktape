@@ -1,10 +1,26 @@
+/**
+ * The names whose answer we already know, for the weekly accuracy job (accuracy.ts). "taken" means the
+ * platform had that name; "free" means it answered "not found" (for Lovable and Framer, with their own "not
+ * found" page title).
+ *
+ * Labels can go stale: someone may register a free name tomorrow. The job prints every disagreement with its
+ * name, so a person can look and move the label; it never fixes a label by itself.
+ *
+ * Made-up names (twelve random letters and digits) are free everywhere by construction. They catch the worst
+ * mistake a check can make: a platform that answers "yes" for every name, so everyone is told their name is
+ * taken.
+ */
+
 interface Labelled {
   name: string;
   group: 'made-up' | 'famous' | 'common';
+  /** platforms (handles.ts ids) where the name was taken when checked by hand */
   taken: string[];
+  /** platforms where it was free when checked by hand */
   free: string[];
 }
 
+/** The platforms every made-up name is free on: each one we ask (handles.ts PLATFORMS with a check). */
 export const ASKED = [
   'github',
   'npm',
@@ -23,9 +39,11 @@ export const ASKED = [
   'pages',
 ];
 
+/** The same hundred names on every run and every computer: a fixed seed, so a wrong answer can be asked again. */
 export function madeUpNames(n = 100, seed = 20261222): string[] {
   let s = seed >>> 0;
   const next = () => {
+    // mulberry32
     s = (s + 0x6d2b79f5) >>> 0;
     let t = s;
     t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -43,6 +61,7 @@ export function madeUpNames(n = 100, seed = 20261222): string[] {
   return [...out];
 }
 
+/** Famous accounts and packages: taken where the hand check found them. */
 const FAMOUS: Record<string, string[]> = {
   github: [
     'google',
@@ -109,6 +128,7 @@ const FAMOUS: Record<string, string[]> = {
     'thiserror',
     'axum',
   ],
+  // Docker Hub sends a company's name to its "orgs" address (308), which answers 200.
   docker: [
     'redis',
     'mysql',
@@ -153,6 +173,10 @@ const FAMOUS: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Short common words on the hosts that give each name its own address: the hard cases, many taken and some
+ * free.
+ */
 const COMMON = [
   'nextjs',
   'swr',
@@ -270,6 +294,7 @@ const HOSTS: Record<string, { taken: string[]; free: string[] }> = {
   },
 };
 
+/** Every labelled name, each once, with all its labels. */
 export function labelledSet(): Labelled[] {
   const byName = new Map<string, Labelled>();
   const of = (name: string, group: Labelled['group']) => {

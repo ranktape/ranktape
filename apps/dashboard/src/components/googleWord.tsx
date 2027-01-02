@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 
+/** Google's letters in Google's own colours: blue, red, yellow, blue, green, red. */
 const LETTERS: Array<[string, 'b' | 'r' | 'y' | 'g']> = [
   ['G', 'b'],
   ['o', 'r'],
@@ -9,6 +10,11 @@ const LETTERS: Array<[string, 'b' | 'r' | 'y' | 'g']> = [
   ['e', 'r'],
 ];
 
+/**
+ * The word Google exactly as Google colours it, letter by letter, crisp (no blend toward the ink, no
+ * gradient). In the dark theme the letters use Google's own lighter tones, so they stay as readable as the
+ * text around them.
+ */
 export function GoogleWord() {
   return (
     <span className="brand-google">
@@ -21,6 +27,7 @@ export function GoogleWord() {
   );
 }
 
+/** Every "Google" in a line of text, in its colours. */
 export function withGoogle(text: string): ReactNode {
   const parts = text.split(/(Google)/);
   if (parts.length === 1) return text;

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-push-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-push-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -18,6 +18,7 @@ const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const call = (path: string, init: RequestInit = {}) => app.fetch(new Request('http://localhost:3300' + path, init));
 const src = (b: Uint8Array): BufferSource => b as unknown as BufferSource;
 
+/** A browser: its own keys, and the address its maker's push service gave it. */
 async function browser(name: string, host = 'fcm.googleapis.com') {
   const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const pub = new Uint8Array(await crypto.subtle.exportKey('raw', keys.publicKey));
@@ -26,6 +27,7 @@ async function browser(name: string, host = 'fcm.googleapis.com') {
     endpoint: `https://${host}/fcm/send/${name}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     keys: { p256dh: b64u(pub), auth: b64u(auth) },
   };
+  /** What the browser reads out of the bytes the push service hands it. */
   const read = async (
     body: Uint8Array,
   ): Promise<{ web_push: number; notification: { title: string; body: string; navigate: string; tag?: string } }> => {
@@ -70,6 +72,7 @@ async function browser(name: string, host = 'fcm.googleapis.com') {
   return { sub, read };
 }
 
+/** Stands in for the push services: keeps what was sent, answers what the test says. */
 function pushServices(answer: (url: string) => number = () => 201) {
   const sent: Array<{ url: string; body: Uint8Array; headers: Record<string, string> }> = [];
   usePushSender(async (url, body, headers) => {
@@ -94,7 +97,7 @@ async function person(
   const token = await createSession(user.id);
   const headers = {
     'content-type': 'application/json',
-    cookie: `omh_s=${token}`,
+    cookie: `rt_s=${token}`,
     origin: config.appOrigin,
     'user-agent': ua,
   };
@@ -149,9 +152,11 @@ describe('switching notifications on for a browser', () => {
     expect(ok.status).toBe(200);
     const list = ((await ok.json()) as { devices: Array<{ label: string; id: string }> }).devices;
     expect(list.map((d) => d.label)).toEqual(['Safari on iPhone']);
+    // The address and the keys never come back out.
     expect(JSON.stringify(list)).not.toContain('fcm.googleapis.com');
     expect(JSON.stringify(list)).not.toContain(phone.sub.keys.auth);
 
+    // The same browser again is the same device.
     await call('/api/push/devices', { method: 'POST', headers: p.headers, body: JSON.stringify(phone.sub) });
     expect((await devicesOf(p.user.id)).length).toBe(1);
   });
@@ -176,6 +181,7 @@ describe('switching notifications on for a browser', () => {
       ).status,
     ).toBe(403);
     expect(await devicesOf(p.user.id)).toEqual([]);
+    // From another website's page, a signed-in browser is refused too.
     const cross = await call('/api/push/devices', {
       method: 'POST',
       headers: { ...p.headers, origin: 'https://evil.example' },
@@ -217,6 +223,7 @@ describe('switching notifications on for a browser', () => {
     expect(note.web_push).toBe(8030);
     expect(note.notification.title).toBe('Notifications are on');
     expect(note.notification.navigate.startsWith(config.appUrl)).toBe(true);
+    // A browser that isn't switched on is told so.
     const other = await browser('stranger');
     expect(
       (
@@ -262,6 +269,7 @@ describe('switching notifications on for a browser', () => {
 
     forgetPushKeys();
     expect(await pushPublicKey()).toBe(k!);
+    // The private half is kept sealed, never as it is.
     const kept = (await db.get<{ v: string }>("SELECT v FROM kv WHERE k = 'push:vapid'"))!.v;
     expect(kept).not.toContain('"d"');
   });
@@ -329,6 +337,7 @@ describe('who is told', async () => {
       body: '$29 from Google\nPlan: Pro\nthird\nfourth',
       navigate: note.url,
     });
+    // Sealed for that phone: another device cannot read it.
     await expect(matePc.read(sent[0]!.body)).rejects.toThrow();
     expect((await devicesOf(owner.user.id))[0]!.last_ok_at).toBeGreaterThan(0);
 
@@ -356,6 +365,7 @@ describe('who is told', async () => {
     const got = await ownerPhone.read(sent[0]!.body);
     expect(got.notification.title).toBe('New payment · push-shop.example');
     expect(got.notification.navigate).toBe(`${config.appUrl}/?site=push-shop.example&view=revenue`);
+    // A payment never takes the place of the one before; a traffic spike does.
     expect(got.notification.tag).toBeUndefined();
     const { alert: spike } = await createAlert(
       site,
@@ -386,6 +396,7 @@ describe('who is told', async () => {
       expect(await deliver(site, alert, { title: 'New AI assistant', text: 'ChatGPT sent a visitor' })).toEqual([
         'device',
       ]);
+      // Nobody reached at all is said as it is: not delivered.
       usePushSender(async () => 500);
       expect(await deliver(site, alert, { title: 'New AI assistant', text: 'ChatGPT sent a visitor' })).toEqual([]);
     } finally {
@@ -410,17 +421,21 @@ describe('who is told', async () => {
     expect(await notifyPeople(team.id, [mate.user.email], note)).toBe(0);
     await db.run('UPDATE users SET suspended_at = NULL WHERE id = ?', mate.user.id);
 
+    // The sign-in ends without the browser being asked (signed out everywhere, or it ran out).
     await deleteSession(mate.token);
     sent.length = 0;
     expect(await notifyPeople(team.id, [mate.user.email], note)).toBe(0);
     expect(sent).toEqual([]);
+    // Signing in again on another browser doesn't bring the old device back.
     const again = await createSession(mate.user.id);
     expect(await notifyPeople(team.id, [mate.user.email], note)).toBe(0);
+    // Switching on there reaches the new browser only, and the device that can never be reached again is
+    // cleared away.
     expect((await devicesOf(mate.user.id)).length).toBe(1);
     const tablet = await browser('mate-tablet');
     await call('/api/push/devices', {
       method: 'POST',
-      headers: { ...mate.headers, cookie: `omh_s=${again}` },
+      headers: { ...mate.headers, cookie: `rt_s=${again}` },
       body: JSON.stringify(tablet.sub),
     });
     expect((await devicesOf(mate.user.id)).map((d) => d.endpoint)).toEqual([tablet.sub.endpoint]);
@@ -447,6 +462,7 @@ describe('who is told', async () => {
     expect((await devicesOf(gone.user.id)).map((d) => [d.endpoint, d.fails])).toEqual([[b.sub.endpoint, 1]]);
     for (let i = 0; i < 6; i++) await notifyPeople(team.id, [gone.user.email], note);
     expect((await devicesOf(gone.user.id))[0]!.fails).toBe(7);
+    // Reached again: the count starts over.
     pushServices(() => 201);
     expect(await notifyPeople(team.id, [gone.user.email], note)).toBe(1);
     expect((await devicesOf(gone.user.id))[0]!.fails).toBe(0);

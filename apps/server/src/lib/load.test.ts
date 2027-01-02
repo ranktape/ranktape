@@ -12,14 +12,17 @@ test('when one sum stops the whole server, how long and what it was doing are re
   const other = working('GET /api/me');
   const done = working('GET /api/sites/…/ai/ghosts');
   hold(1900);
+  // Finished before anyone could look: it is still named.
   done();
   await Bun.sleep(700);
   other();
+  // Only since this test began: in the whole run, another test's sums may have held it up for longer.
   const after = stoodStill(Date.now(), Date.now() - from);
   expect(after.times).toBe(1);
   expect(after.worstMs).toBeGreaterThanOrEqual(1000);
   expect(after.doing).toEqual(['GET /api/me', 'GET /api/sites/…/ai/ghosts']);
   expect(after.worstMinAgo).toBe(0);
+  // A day later it is forgotten.
   expect(stoodStill(Date.now() + 25 * 3_600_000)).toEqual({ times: 0, worstMs: 0, worstMinAgo: null, doing: [] });
 }, 10_000);
 

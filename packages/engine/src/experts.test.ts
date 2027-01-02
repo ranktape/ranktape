@@ -25,6 +25,7 @@ describe('the experts', () => {
   test('an expert with too few sources says it is waiting, never advises on thin ground', () => {
     const now = expertsNow(TODAY);
     for (const s of now) expect(s.status).toBe(s.sources >= MIN_SOURCES ? 'advises' : 'waiting');
+    // Nothing in the rulebook yet on bringing customers back: it must wait, not guess.
     expect(now.find((s) => s.id === 'keeping')).toMatchObject({ sources: 0, status: 'waiting' });
     expect(now.filter((s) => s.status === 'advises').length).toBeGreaterThanOrEqual(8);
   });
@@ -126,6 +127,7 @@ describe('finding the sources for a question', () => {
     expect(got[0]!.id).toBe('g-url-hyphens');
     const ai = sourcesFor('ai-answers', 'Does an llms.txt file help?', 6, TODAY).map((c) => c.id);
     expect(ai).toContain('llms-md-copy');
+    // Myths are never handed out as sources.
     expect(ai).not.toContain('d-llms-for-google');
   });
 

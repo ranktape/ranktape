@@ -16,6 +16,7 @@ interface DomainRow {
   registrar: string;
   record: boolean;
   title: string;
+  /** registered in the last two weeks */
   fresh: boolean;
   mark: 'mine' | 'hide' | null;
 }
@@ -32,6 +33,7 @@ interface DomainsData {
   free: number;
 }
 
+/** What each kind is, in a few words, most worth a look first. */
 const KINDS: Array<{ kind: Kind; say: string }> = [
   { kind: 'script', say: 'Runs your script' },
   { kind: 'sale', say: 'For sale' },
@@ -43,6 +45,7 @@ const KINDS: Array<{ kind: Kind; say: string }> = [
 ];
 const SAY = Object.fromEntries(KINDS.map((k) => [k.kind, k.say])) as Record<Kind, string>;
 const ORDER = Object.fromEntries(KINDS.map((k, i) => [k.kind, i])) as Record<Kind, number>;
+/** Someone else holds it: these get a row each. */
 const OTHERS: Kind[] = ['script', 'sale', 'live', 'empty'];
 
 function sentence(d: DomainsData): string {
@@ -60,6 +63,12 @@ function sentence(d: DomainsData): string {
   return parts.join(' · ') + '.';
 }
 
+/**
+ * Your name on other domains: every ending (.com, .io, .ai…) and the look-alikes people buy (getname.com,
+ * nameapp.com), each checked in its registry and opened, so you see who holds your name and what they do with
+ * it. The strip is the picture: one chip per domain, colored by what it is. Rows below are only the ones
+ * someone else holds, each with its exact address.
+ */
 export function DomainsCard() {
   const { base, canEdit } = useApp();
   const [live, setLive] = useState(true);
@@ -82,6 +91,8 @@ export function DomainsCard() {
       setSending(null);
     }
   };
+  // Free endings are the quiet majority: once the check is done they fold into one chip, so the eye lands on
+  // the domains someone holds. While it runs, every chip shows, so you watch the strip fill.
   const fold = !looking && !allFree;
   const shown = (rows: DomainRow[]) => (fold ? rows.filter((r) => r.kind !== 'free' || open === r.domain) : rows);
   const freeCount = d.rows.filter((r) => r.kind === 'free').length;
@@ -249,6 +260,7 @@ function Marks({
   );
 }
 
+/** One domain pressed in the strip: what we know, in a line, and the link. */
 function Detail({
   row,
   canEdit,

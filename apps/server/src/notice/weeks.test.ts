@@ -6,6 +6,8 @@ import { titleOf, thenOf, type Why } from '../gsc/whyread';
 import { addDays } from './data';
 import { fourWeeks, weeksInsight } from './weeks';
 
+/** The slow change: two clicks a day less, week after week, is told once a week with where it went. */
+
 const SUNDAY = '2026-12-20';
 const site = { id: 's1', domain: 'a.example', timezone: 'Asia/Kolkata' } as Site;
 const SAYS = {
@@ -17,6 +19,7 @@ const SAYS = {
   small: 'Small searches that come and go',
 };
 
+/** 56 days ending on `to`; one search, seen `i` times a day at place `p`, pressed `c` times. */
 function why(before: { c: number; i: number; p: number }, now: { c: number; i: number; p: number }, to = SUNDAY): Why {
   const from = addDays(to, -27);
   const days = Array.from({ length: 56 }, (_, n) => ({ date: addDays(to, n - 55), clicks: n < 28 ? before.c : now.c }));

@@ -6,19 +6,37 @@ import { bareDomain } from './project';
 import { planReads } from './reads';
 import { tell } from '@ranktape/engine';
 
+/**
+ * What `ranktape setup` would do in this folder, worked out before signing in. The owner sees it on the
+ * approval screen and chooses what their AI may do, once, instead of being asked again at every step.
+ */
 export interface ProjectScan {
   framework?: string;
+  /** pages the tag would go into */
   pages?: number;
+  /** pages that already have it */
   already?: number;
+  /** pages left alone on purpose: sealed by their security header */
   sealed?: number;
+  /** files with a security header that has to let RankTape through */
   csp?: string[];
   payments?: Array<{ id: string; key: boolean; checkout?: string }>;
+  /** how this project deploys, when it says so */
   deploy?: string;
   manual?: boolean;
+  /**
+   * the small file that would show AI reads ("middleware.js"), "already" when it's there; missing where the
+   * host can't
+   */
   reads?: string;
+  /** what the AI asked for: it can suggest, the owner decides */
   ask?: Partial<Record<'tag' | 'csp' | 'payments' | 'sale' | 'deploy' | 'reads', boolean>>;
 }
 
+/**
+ * Reads the project, changes nothing. `src` is where the tag will load from (it decides which address the
+ * security header needs).
+ */
 export function scanProject(cwd: string, src: string, domain = 'example.com'): ProjectScan {
   const scan: ProjectScan = {};
   try {
@@ -31,6 +49,7 @@ export function scanProject(cwd: string, src: string, domain = 'example.com'): P
     scan.csp = [...new Set(plan.changes.filter((c) => !c.what.includes('tag')).map((c) => c.file))].slice(0, 10);
     scan.manual = Boolean(plan.manual);
   } catch (e) {
+    // A project we can't read: the owner still gets the choices, just without the details.
     tell('[setup] reading the project', cwd, e);
   }
   const env = { ...projectEnv(cwd), ...process.env };
@@ -46,11 +65,15 @@ export function scanProject(cwd: string, src: string, domain = 'example.com'): P
     const reads = planReads(cwd, { server: new URL(src).origin, domain });
     scan.reads = reads.already ? 'already' : reads.file && reads.content ? reads.file : undefined;
   } catch (e) {
+    // No file to offer: the switch isn't shown.
     tell('[setup] finding where AI reads can be reported', cwd, e);
   }
   return scan;
 }
 
+// how this project deploys
+
+/** Commands that deploy something, as people write them in their docs. */
 const RUNNER =
   /^(node|npm|pnpm|yarn|bun|bunx|npx|deno|vercel|netlify|wrangler|fly|flyctl|firebase|make|bash|sh|\.\/)\b/;
 const DEPLOYS = /deploy|vercel|netlify|wrangler|\bfly\b|flyctl|firebase|release|publish|--prod/i;
@@ -113,6 +136,8 @@ export function findDeployCommand(cwd: string): string | undefined {
   return undefined;
 }
 
+// which website this is
+
 const NOT_A_SITE = /^(localhost|127\.|0\.0\.0\.0|example\.(com|org)|.*\.local$|.*\.test$|.*\.example$)/;
 
 function clean(raw: string | undefined | null): string | undefined {
@@ -121,6 +146,11 @@ function clean(raw: string | undefined | null): string | undefined {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(d) && !NOT_A_SITE.test(d) ? d : undefined;
 }
 
+/**
+ * Which website this folder is, from what the project already says: a CNAME file, the homepage in
+ * package.json, the site address in its config or .env, or the canonical address in its home page. Undefined
+ * when it doesn't say; then the owner picks it on the approval screen.
+ */
 export function guessDomain(cwd: string): string | undefined {
   for (const f of ['CNAME', 'public/CNAME', 'static/CNAME', 'site/CNAME', 'docs/CNAME']) {
     const d = clean(readText(join(cwd, f))?.trim().split('\n')[0]);

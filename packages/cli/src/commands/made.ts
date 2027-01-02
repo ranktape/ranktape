@@ -4,6 +4,11 @@ import { bold, CliError, dim, flag, green, has, note, onOneLine, red, say, yello
 
 const MOST = 1_000;
 
+/**
+ * ranktape made <site> [--pages 200] [--json] Pages that are one page with a word swapped. Google calls them
+ * scaled content or doorways, whoever made them. Exits with an error when a big part of the site is copies,
+ * so a script stops by itself.
+ */
 export async function madeCommand(a: Args, fetcher: Fetcher = defaultFetcher): Promise<void> {
   const site = a._[0] ?? readProject().url;
   if (!site) throw new CliError('Which site? Run: ranktape made your-site.com');

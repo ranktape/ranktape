@@ -23,6 +23,7 @@ import {
   Toggle,
 } from '../components/ui';
 
+/** `pending`: an AI added this place, and nothing is sent there until the owner allows it. */
 type Channel =
   | { type: 'email'; to: string[] }
   | { type: 'slack' | 'discord' | 'webhook'; url: string; pending?: boolean };
@@ -81,6 +82,7 @@ const DEFAULTS: Record<string, Record<string, unknown>> = {
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`;
 const CHANNEL_LABEL = { email: 'Email', slack: 'Slack', discord: 'Discord', webhook: 'Webhook' } as const;
+/** How something sent is named under "Recently sent". `device`: a notification on someone's phone or computer. */
 const SENT_BY: Record<string, string> = {
   email: 'email',
   slack: 'Slack',
@@ -134,6 +136,7 @@ function describe(
   }
 }
 
+/** An owner's own spike numbers, as they typed them. */
 function SpikeOwn({
   c,
   num,
@@ -349,7 +352,7 @@ function ConfigFields({
               ))}
             </Select>
           </Field>
-          <p className="pb-2 text-[15px] text-muted">A one-page PDF by email. On paid plans.</p>
+          <p className="pb-2 text-[15px] text-muted">A one-page PDF by email.</p>
         </div>
       );
     default:
@@ -559,10 +562,12 @@ function AlertEditor({
   );
 }
 
+/** One switch: alerts sent to this person also arrive on the phone or computer they are holding. */
 function ThisDevice() {
   const { me } = useApp();
   const p = usePush(me?.user?.id);
   const [sending, setSending] = useState(false);
+  // Nothing to offer in a browser that can't show notifications.
   if (p.state === 'checking' || p.state === 'unsupported') return null;
   const here = /Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) ? 'phone' : 'computer';
   const line =
@@ -664,6 +669,7 @@ export default function Alerts() {
       <Card
         title="Alerts"
         right={
+          // With none yet, the one button is in the middle of the card.
           isAdmin &&
           d.alerts.length > 0 && (
             <IconButton

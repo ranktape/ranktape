@@ -7,6 +7,7 @@ const NOW = Date.UTC(2026, 11, 21);
 const DAY = 86_400_000;
 let site: Site;
 
+/** One paying customer, the way revenue/attribution.ts keeps them. */
 async function customer(
   id: string,
   first: Record<string, string>,
@@ -76,6 +77,7 @@ describe('who stays', () => {
   });
 
   test('a customer is judged only once their first payment is 35 days old', async () => {
+    // 36 days later, the new ChatGPT customer can be judged too.
     const later = await whoStays(site, NOW + 36 * DAY);
     expect(later.sources.find((s) => s.source === 'ChatGPT')!.judged).toBe(3);
   });

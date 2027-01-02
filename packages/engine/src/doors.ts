@@ -1,5 +1,11 @@
+/**
+ * Big places where a product gets its own page, and with it a link, by publishing something there. Nobody has
+ * to be written to: there is a door, and a way in that is the same for everybody.
+ */
 export interface Door {
+  /** what to do there, as a button says it */
   act: string;
+  /** how products come to stand there, in one plain sentence */
   how: string;
   href: string;
 }

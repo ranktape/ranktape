@@ -9,6 +9,10 @@ const KEEP = 30;
 
 const keyOf = (trial: boolean) => (trial ? 'starts:trial' : 'starts:live');
 
+/**
+ * Called once at start (index.ts). Each kind of copy writes only its own list, so the two never overwrite
+ * each other.
+ */
 export async function noteStart(
   trial: boolean,
   version = config.build || config.version,

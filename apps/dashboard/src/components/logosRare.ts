@@ -131,10 +131,16 @@ import yandexPng from '../assets/brands/yandex.png';
 import youPng from '../assets/brands/you.png';
 import type { Brand } from './logos';
 
+/**
+ * The logos most screens never show, in a file of their own: logos.tsx asks for it the first time one of them
+ * is needed, so nobody waits for WeChat's mark to see today's visitors. The names stand in logos.tsx
+ * (RARE_NAMES), and brands.test.ts fails when the two lists differ.
+ */
 const g = (glyph: { hex: string; path: string }): Brand => ({ glyph });
 const img = (src: string): Brand => ({ img: src });
 
 export const RARE: Record<string, Brand> = {
+  // social and communities
   Pinterest: g(siPinterest),
   Threads: g(siThreads),
   Bluesky: g(siBluesky),
@@ -170,6 +176,7 @@ export const RARE: Record<string, Brand> = {
   Feedly: g(siFeedly),
   Flipboard: g(siFlipboard),
   Linktree: g(siLinktree),
+  // ads (also named by the click id on the link)
   'Google Display': g(siGoogleads),
   'Microsoft Ads': img(bingPng),
   'Yandex Ads': img(yandexPng),
@@ -180,6 +187,7 @@ export const RARE: Record<string, Brand> = {
   'Pinterest Ads': g(siPinterest),
   'Reddit Ads': g(siReddit),
   'Quora Ads': g(siQuora),
+  // search
   'Google News': g(siGooglenews),
   'Google Scholar': g(siGooglescholar),
   Yahoo: img(yahooPng),
@@ -191,6 +199,7 @@ export const RARE: Record<string, Brand> = {
   Startpage: g(siStartpage),
   Qwant: g(siQwant),
   Kagi: g(siKagi),
+  // AI assistants
   'Meta AI': g(siMeta),
   Grok: img(grokPng),
   DeepSeek: g(siDeepseek),
@@ -200,6 +209,7 @@ export const RARE: Record<string, Brand> = {
   'Duck.ai': g(siDuckduckgo),
   Kimi: g(siKimi),
   Qwen: g(siQwen),
+  // Google's other products
   'Google Docs': g(siGoogledocs),
   'Google Drive': g(siGoogledrive),
   'Google Classroom': g(siGoogleclassroom),
@@ -214,6 +224,7 @@ export const RARE: Record<string, Brand> = {
   'Google Business Profile': g(siGoogle),
   'Google Sites': g(siGoogle),
   'Google Groups': g(siGoogle),
+  // email
   'Proton Mail': g(siProtonmail),
   'Zoho Mail': g(siZoho),
   'Yahoo Mail': img(yahooPng),
@@ -225,6 +236,7 @@ export const RARE: Record<string, Brand> = {
   Mailchimp: g(siMailchimp),
   Kit: g(siKit),
   Buttondown: img(buttondownPng),
+  // tools people link from
   Wikipedia: g(siWikipedia),
   Trustpilot: g(siTrustpilot),
   G2: g(siG2),
@@ -253,10 +265,13 @@ export const RARE: Record<string, Brand> = {
   'VS Code': img(vscodePng),
   Shopify: g(siShopify),
   WordPress: g(siWordpress),
+  // browsers
   Opera: g(siOpera),
   Vivaldi: g(siVivaldi),
   Brave: g(siBrave),
+  // operating systems
   Ubuntu: g(siUbuntu),
+  // where customers keep their domain
   Cloudflare: g(siCloudflare),
   GoDaddy: g(siGodaddy),
   Namecheap: g(siNamecheap),
@@ -272,6 +287,7 @@ export const RARE: Record<string, Brand> = {
   Matomo: g(siMatomo),
 };
 
+/** Companies behind bots and crawlers (OrgIcon). */
 export const RARE_ORGS: Record<string, Brand> = {
   Anthropic: g(siAnthropic),
   'You.com': img(youPng),

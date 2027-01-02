@@ -1,8 +1,19 @@
+/**
+ * Who links to a new website first.
+ *
+ * Left out: the ones that only take money, the ones that had closed their door, the ones without a new launch
+ * since July, and 34 directories that link to nearly the same websites as each other and use the same words:
+ * one owner, 34 names.
+ *
+ * `cost` is what the place's own page said that day: 'free', or 'back' when it is free for a link or a badge
+ * on your site. Without it the page didn't say, or asks robots to stay out and we did.
+ */
 export type FirstKind = 'any' | 'ai' | 'mcp' | 'dev' | 'open' | 'game' | 'mac';
 
 export interface FirstPlace {
   host: string;
   name: string;
+  /** where you add yourself */
   add: string;
   for: FirstKind;
   since: number;
@@ -10,11 +21,19 @@ export interface FirstPlace {
   cost?: 'free' | 'back';
 }
 
+/** One website against the list. */
 export interface FirstLinks {
   host: string;
+  /** websites that link to it on the map */
   links: number;
+  /** of 100 launches, how many have fewer */
   ahead: number;
+  /** a free address (mine.vercel.app): the map only knows its host */
   shared?: true;
+  /**
+   * a giant: more websites link to it than we could look through, so a place without `there` may link to it
+   * all the same
+   */
   partly?: true;
   places: Array<FirstPlace & { there?: 'map' | 'seen' | 'came'; people?: number; state?: 'done' | 'skip' | 'ai' }>;
 }
@@ -28,17 +47,25 @@ export const FIRST_KINDS: Record<Exclude<FirstKind, 'any'>, string> = {
   mac: 'Mac apps',
 };
 
+/** What was counted, for the sentences that quote it. */
 export const FIRST_COUNT = {
   map: 'October to December 2026',
   looked: '2027-01-01',
   launches: 20_107,
   since: 7_398,
+  /** in none of the places below, in one, in 2 to 4, in 5 to 9, in ten or more */
   places: [11_303, 4_700, 3_242, 712, 150] as const,
+  /** the most of these places any one launch is in */
   most: 24,
+  /** launches with 0, 1, 2 … 19 websites linking to them, and with 20 or more */
   linked: [
     1198, 4335, 2842, 1955, 1445, 1067, 791, 602, 498, 467, 390, 332, 292, 254, 227, 166, 183, 161, 138, 135, 2629,
   ] as const,
   middle: 3,
+  /**
+   * the websites that copy Hacker News by themselves: how many of the 146 link to a launch, by its points
+   * (the middle one)
+   */
   followers: 146,
   byPoints: [
     { from: 1, launches: 11_502, follow: 0 },
@@ -49,6 +76,7 @@ export const FIRST_COUNT = {
   ] as const,
 };
 
+/** Most new launches since July first. */
 export const FIRST_PLACES: FirstPlace[] = [
   { host: 'comingup.io', name: 'ComingUp', add: 'https://www.comingup.io/submit', for: 'any', since: 1462, all: 2132 },
   {

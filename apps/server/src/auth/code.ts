@@ -2,6 +2,20 @@ import { randomInt } from 'node:crypto';
 import { db } from '../db/app';
 import { randomToken, safeEqual, sha256Hex } from '../lib/crypto';
 
+/**
+ * One mail, two ways in: six numbers to type where you are, and a button for people who read the mail on the
+ * same computer. Whichever comes first uses up both.
+ *
+ * The numbers only work in the browser that asked for them: it holds a secret of its own (the "ask", in a
+ * cookie no script can read), and the numbers are kept only as a fingerprint made with that secret. So a copy
+ * of our database opens nothing, and nobody can guess numbers from another computer. Five wrong tries end a
+ * code.
+ *
+ * The button never signs anyone in by being opened. Virus scanners in company inboxes open every link before
+ * the person does, and a link that works by being opened is used up by them. The page it opens asks, and then
+ * it is used.
+ */
+
 export type Purpose = 'sign_in' | 'reset';
 export interface AskData {
   purpose: Purpose;
@@ -17,6 +31,10 @@ const parse = (data: string | null): AskData => ({
   ...(data ? (JSON.parse(data) as Partial<AskData>) : {}),
 });
 
+/**
+ * `ask`: the browser's secret from an earlier press. Asking again for the same address keeps it, so an older
+ * mail's numbers still work.
+ */
 export async function askCode(
   o: { email: string; ask?: string } & AskData,
 ): Promise<{ ask: string; code: string; link: string }> {
@@ -46,6 +64,7 @@ export async function askCode(
   return { ask, code, link };
 }
 
+/** Who this browser asked a code for, and when it last did. */
 export async function askedFor(ask: string | undefined): Promise<{ email: string; at: number } | null> {
   if (!ask) return null;
   const r = await db.get<{ email: string; created_at: number }>(
@@ -59,8 +78,10 @@ export async function askedFor(ask: string | undefined): Promise<{ email: string
 export interface Proven extends AskData {
   email: string;
 }
+/** `gone`: asked too long ago, used already, tried too often, or asked in another browser. */
 export type Checked = { state: 'right'; who: Proven } | { state: 'wrong'; left: number } | { state: 'gone' };
 
+/** All the codes one browser asked for end together. True for the one caller that got there first. */
 async function useUp(tokenHash: string, askHash: string | null): Promise<boolean> {
   const now = Date.now();
   const mine = await db.run(
@@ -76,6 +97,7 @@ async function useUp(tokenHash: string, askHash: string | null): Promise<boolean
 export async function checkCode(ask: string | undefined, typed: string): Promise<Checked> {
   const code = String(typed ?? '').replace(/\D/g, '');
   if (!ask) return { state: 'gone' };
+  // The try is counted in the same step that reads the code, so a hundred at once are still five.
   const rows = await db.all<{
     token_hash: string;
     code_hash: string;
@@ -111,6 +133,10 @@ const linkRow = (link: string) =>
     Date.now(),
   );
 
+/**
+ * What a mail's button is for, without using it. `here`: this is the browser that asked, so there is nothing
+ * to ask again.
+ */
 export async function peekLink(link: string, ask: string | undefined): Promise<(Proven & { here: boolean }) | null> {
   const r = await linkRow(link);
   if (!r) return null;

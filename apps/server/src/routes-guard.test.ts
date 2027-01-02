@@ -3,13 +3,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-guard-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-guard-'));
 
 const { createApp } = await import('./app');
 const { createSite, db } = await import('./db/app');
 const { createApiKey, createSession, createTeam, createUser } = await import('./auth/accounts');
 const { config } = await import('./config');
 
+/**
+ * Every address of the API, asked by a stranger: no cookie, no key. Only the addresses below may answer, each
+ * for the reason given. A new address that answers a stranger fails this test until it is added here on
+ * purpose, so a missing sign-in check can't ship by accident. Site and workspace addresses are asked with a
+ * real site and workspace, so a "not found" can't hide a missing check.
+ */
 const PUBLIC: Record<string, string> = {
   'POST /api/event': "visits from the tag on customers' sites",
   'OPTIONS /api/event': 'the browser asks before sending a visit',
@@ -39,9 +45,6 @@ const PUBLIC: Record<string, string> = {
   'POST /api/auth/passkey/start':
     'a random question for a passkey to sign; says nothing about who has one (rate-limited per address)',
   'POST /api/auth/forgot': 'always says "sent", so nobody can learn who has an account',
-  'GET /api/letters/off': 'the page an "no more letters" link opens; opening it changes nothing',
-  'POST /api/letters/off': "no more letters, by a key only that person's mail has; the same answer for a wrong one",
-  'POST /api/letters/heard': 'our mail service telling what became of a mail; anything it did not sign is refused',
   'GET /api/auth/code/mail':
     'what became of the code this very browser asked for (its own cookie); nothing for anyone else',
   'GET /api/auth/today':
@@ -50,15 +53,6 @@ const PUBLIC: Record<string, string> = {
     'tells anyone how a website was built, from public old copies of the web (rate-limited, whole domains only); it holds nothing of ours or of a customer',
   'GET /api/rewind/today':
     'opens the first page of a public website, as any browser could, and says which questions it answers (rate-limited by who asks and by website); it holds nothing of ours or of a customer',
-  'GET /api/human': 'how many robots were sent to the test shop and what became of them: seven numbers, nobody named',
-  'GET /api/human/me': 'tells whoever asks what our door sees of them, as any website could; nothing is kept',
-  'POST /api/human':
-    'opens a test shop for a day, for anyone (rate-limited, 5,000 at once); it holds nothing of ours or of a customer',
-  'GET /api/human/room/:key': 'who came to one test shop, for whoever holds its long random key; no addresses in it',
-  'POST /api/human/room/:key': 'the holder of that key says what a visitor to their test shop really was',
-  'POST /api/human/hit/:id':
-    'our tag inside a test shop (rate-limited per address and in all, 64 KB at most); kept in memory for a day',
-  'GET /h/:id/:page?': 'the test shop itself: three small pages for robots, and everybody else is sent to ranktape.com',
   'GET /api/google-file':
     "a website's WordPress plugin asks whether a file name it was asked for is the one Google gave for that website; whoever asks must have the name already, and it is made to be published (rate-limited by who asks)",
   'GET /api/gaps':
@@ -71,17 +65,10 @@ const PUBLIC: Record<string, string> = {
     'says which public directories link to any website on the public map of the web, for anyone, with the limits of the strength below; it holds nothing of ours or of a customer',
   'GET /api/strength':
     'says where any website stands on the public map of the web and who links to it, for anyone (rate-limited by who asks and in all); it holds nothing of ours or of a customer',
-  'GET /api/peek':
-    'opens a public web page for anyone and says what a reader without JavaScript gets (rate-limited, private addresses refused); it holds nothing of ours or of a customer',
   'GET /api/move/:token':
     'a whole website on its way to another RankTape: the long random link its owner made is the key, it is good for a day and for that website alone, only its print is kept, and a wrong one gets a 404',
   'POST /api/report/:token/reply':
     "a client's answer on their report: the long secret in the link is the key, and a wrong one gets a 404",
-  'POST /api/waitlist': 'anyone may ask for a place on the waitlist (rate-limited); the answer never says who is on it',
-  'POST /api/waitlist/leave': "off the list, by a key only that person's mail has; the same answer for a wrong one",
-  'OPTIONS /api/waitlist': 'the browser asks before our website sends an email address',
-  'OPTIONS /api/waitlist/confirm': 'the same',
-  'OPTIONS /api/waitlist/leave': 'the same',
   'POST /api/cli/device': 'the CLI starts a sign-in the person approves in their browser',
   'POST /oauth/revoke': 'ending a token always answers OK (RFC 7009)',
   'GET /oauth/ranktape.json':
@@ -132,6 +119,8 @@ test('a stranger gets nothing from any address that is not public on purpose', a
       .replace(/(\/api\/teams\/):[a-zA-Z_]+/, `$1${team.id}`)
       .replace(/\/:(keyId|key)\b/, `/${key.apiKey.id}`)
       .replace(/:[a-zA-Z_]+(\{[^}]*\})?/g, 'x1y2z3');
+    // A body that passes the usual checks, so a route that reads the body first still reaches its sign-in
+    // check.
     const body = JSON.stringify({
       domain: `guard-${stamp}.example`,
       teamId: team.id,
@@ -146,6 +135,7 @@ test('a stranger gets nothing from any address that is not public on purpose', a
       });
       const shown = `${method} ${r.path}`;
       if (res.status < 300 && !PUBLIC[shown]) answered.push(`${res.status} ${shown}`);
+      // A site's or a workspace's own addresses must ask who you are.
       if (/^\/api\/(sites|teams)\/:/.test(r.path) && res.status !== 401 && res.status !== 403)
         unguarded.push(`${res.status} ${shown}`);
       if (shown === 'GET /api/auth/me') expect((await res.json()).user ?? null).toBeNull();
@@ -156,6 +146,11 @@ test('a stranger gets nothing from any address that is not public on purpose', a
   expect(unguarded).toEqual([]);
 });
 
+/**
+ * Signed in, but somewhere else: a write key from another workspace asks every address of a site that isn't
+ * its own. Nothing may answer, and no answer may carry the site's id. (The test above only proves a sign-in
+ * is asked for.)
+ */
 test("a key from another workspace gets nothing from any of a site's addresses", async () => {
   const stamp = Date.now().toString(36) + 'w';
   const owner = await createUser({
@@ -201,6 +196,7 @@ test("a key from another workspace gets nothing from any of a site's addresses",
   expect(answered).toEqual([]);
 });
 
+/** What somebody who may only look may still send: each one reads, or changes only what is their own. */
 const LOOKING: Record<string, string> = {
   'POST /api/sites/:site/funnels/run': 'counts a funnel and gives the numbers back; nothing is saved',
   'POST /api/sites/:site/links/suggest': 'proposes the words of a link; making one needs a member',
@@ -221,7 +217,7 @@ test('somebody from another workspace, and somebody who may only look, can chang
       verified: true,
     });
     made.users.push(user.id);
-    return { id: user.id, cookie: `omh_s=${await createSession(user.id)}` };
+    return { id: user.id, cookie: `rt_s=${await createSession(user.id)}` };
   };
   const [owner, looks, other] = [await person('boss'), await person('looks'), await person('elsewhere')];
   const team = await createTeam('Boss team', owner.id);

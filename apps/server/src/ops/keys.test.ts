@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-keys-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-keys-'));
 delete process.env.OWNER_EMAILS;
 
 const { db } = await import('../db/app');
@@ -12,6 +12,7 @@ const { isOwner, loadServerKeys } = await import('./keys');
 
 describe('who runs this server', () => {
   test('its first real account, written down once, so it can never pass to a customer', async () => {
+    // Other tests share this database, so the ages are set here rather than left to the order things ran in.
     await db.run("DELETE FROM server_keys WHERE name = 'owner'");
     const check = await createUser({ email: 'check@example.com', password: 'a long enough password', verified: true });
     const founder = await createUser({

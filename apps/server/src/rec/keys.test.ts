@@ -17,6 +17,12 @@ import { config } from '../config';
 import { createSite, db, updateSite } from '../db/app';
 import { purgeAppData } from '../sites/purge';
 
+/**
+ * Recording keys kept with passkeys, end to end through the real routes and the real lock. A passkey's secret
+ * is what WebAuthn's PRF extension would hand the browser; here it is made up, and it never goes to the
+ * server.
+ */
+
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const RP = new URL(config.appOrigin).hostname;
@@ -24,7 +30,7 @@ let n = 0;
 
 async function person(tag: string) {
   const user = await createUser({ email: `${tag}-${stamp}-${++n}@example.com`, password: 'a long test password' });
-  const cookie = `omh_s=${await createSession(user.id)}`;
+  const cookie = `rt_s=${await createSession(user.id)}`;
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await app.request(path, {
       method,
@@ -33,6 +39,7 @@ async function person(tag: string) {
     });
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, any> };
   };
+  /** Keep a key with a made-up passkey: the browser's half of the work, then the one call to the server. */
   const passkey = async (fill: number) => {
     const secret = new Uint8Array(32).fill(fill);
     const mine = await personalKey(secret);
@@ -74,8 +81,10 @@ describe('a person keeps a key with their passkey', () => {
     expect(k.status).toBe(201);
     const list = await p.call('GET', '/api/keys');
     expect(list.body.keys.map((x: { public_key: string }) => x.public_key)).toEqual([k.mine.publicKey]);
+    // The same passkey asked again gives the same key: nothing new is kept.
     expect((await p.passkey(1)).status).toBe(200);
     expect((await p.call('GET', '/api/keys')).body.keys.length).toBe(1);
+    // The same passkey claiming another key is refused.
     const other = await personalKey(new Uint8Array(32).fill(9));
     expect(
       (
@@ -146,6 +155,7 @@ describe('shares: the site key locked to a person', () => {
     const got = await w.owner.call('GET', `/api/sites/${w.site.id}/keys`);
     expect(got.body.lock).toBe(w.lock);
     expect(got.body.mine.length).toBe(1);
+    // Another device: the synced passkey gives the same secret, so the same key, which opens the share.
     const opened = await openShare(
       await personalKey(k.secret),
       got.body.mine[0].box,
@@ -161,10 +171,12 @@ describe('shares: the site key locked to a person', () => {
     const viewer = await w.join('viewer');
     const vk = await viewer.passkey(5);
     const ok = await w.owner.passkey(6);
+    // The viewer sees no team list; the admin sees the viewer's passkey, not yet holding the key.
     expect((await viewer.call('GET', `/api/sites/${w.site.id}/keys`)).body.team).toEqual([]);
     const before = await w.owner.call('GET', `/api/sites/${w.site.id}/keys`);
     const theirs = before.body.team.find((m: { user_id: string }) => m.user_id === viewer.user.id);
     expect(theirs.keys.map((x: { id: string; holds: boolean }) => [x.id, x.holds])).toEqual([[vk.id, false]]);
+    // A viewer can't give the key to the owner's passkey.
     const toOwner = await shareCode(w.code, w.site.id, w.lock, ok.mine.publicKey);
     expect(
       (
@@ -175,6 +187,7 @@ describe('shares: the site key locked to a person', () => {
         })
       ).status,
     ).toBe(403);
+    // The owner gives it to the viewer; the viewer opens it with their own passkey.
     const toViewer = await shareCode(w.code, w.site.id, w.lock, theirs.keys[0].public_key);
     expect(
       (
@@ -221,6 +234,7 @@ describe('shares: the site key locked to a person', () => {
         })
       ).status,
     ).toBe(404);
+    // and the stranger can't read the site's shares at all
     expect((await stranger.call('GET', `/api/sites/${w.site.id}/keys`)).status).toBe(404);
     const bare = await createSite({ domain: `bare-${stamp}.example.com`, teamId: w.team.id });
     expect(
@@ -257,6 +271,7 @@ describe('shares: the site key locked to a person', () => {
     await deleteAccount(leaver.user);
     expect((await db.all('SELECT id FROM passkey_keys WHERE user_id = ?', leaver.user.id)).length).toBe(0);
 
+    // A deleted site's shares go with it.
     const sk = await w.owner.passkey(18);
     await w.owner.call('POST', `/api/sites/${w.site.id}/keys/shares`, {
       key_id: sk.id,
@@ -280,6 +295,7 @@ test('a copy of our whole key store opens nothing: no code, no secret, no privat
       box: await shareCode(w.code, w.site.id, w.lock, k.mine.publicKey),
     });
   const dump = JSON.stringify([await db.all('SELECT * FROM passkey_keys'), await db.all('SELECT * FROM key_shares')]);
+  // The code, written or as bytes, and the passkeys' secrets are nowhere in it.
   for (const needle of [
     w.code,
     w.code.replace(/-/g, ''),
@@ -287,6 +303,7 @@ test('a copy of our whole key store opens nothing: no code, no secret, no privat
     ...keys.map((k) => toB64(k.secret)),
   ])
     expect(dump.includes(needle)).toBe(false);
+  // Everything stored, tried as a passkey secret, opens no share.
   const shares = await db.all<{ box: string; lock_key: string; site_id: string }>(
     'SELECT box, lock_key, site_id FROM key_shares WHERE site_id = ?',
     w.site.id,

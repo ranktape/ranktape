@@ -22,11 +22,13 @@ interface RevenueReport {
   renewals: { n: number; amount: number };
   refunds: { n: number; amount: number };
   net: number;
+  /** the same in the days these are held against; missing when nobody was counting for all of them */
   before?: { net: number; new: number; renewals: number; refunds: number };
   subscriptions30d: { amount: number; customers: number };
   bySource: Array<{ channel: string; source: string; payments: number; amount: number }>;
   byProduct?: Array<{ name: string; payments: number; renewals?: number; refunded?: number; amount: number }>;
   ltvByFirstChannel: Array<{ channel: string; customers: number; revenue: number; avg_ltv: number }>;
+  /** which places bring customers who pay again (server: revenue/stay.ts) */
   stay?: { stay_days: number; sources: StaySource[] };
   attribution: { payments: number; matchedPct: number; how: Array<{ attributed: string; n: number }> };
   recent: Array<{
@@ -42,6 +44,7 @@ interface RevenueReport {
     attributed: string;
   }>;
   source: 'client' | 'server';
+  /** each payment company set up here, and what has really arrived from it */
   connected: Array<{
     provider: string;
     name?: string;
@@ -69,6 +72,7 @@ const MATCH: Record<string, string> = {
 
 export default function Revenue() {
   const { route, isShare } = useApp();
+  // Outside the team only the totals open, whatever the address says.
   const tab = isShare ? 'overview' : (route.params.tab as 'overview' | 'payments' | 'connect') || 'overview';
   return (
     <div className="space-y-4">
@@ -79,6 +83,11 @@ export default function Revenue() {
   );
 }
 
+/**
+ * No money in these dates. Why matters: a payment company that is sending (and nobody bought), one that has
+ * never sent anything since it was set up, one that is failing, or none set up at all. Each says only what we
+ * really know.
+ */
 function NoMoney({ connected }: { connected: RevenueReport['connected'] }) {
   const name = (c: RevenueReport['connected'][number]) => c.name ?? c.provider;
   const check = (provider: string) => setParams({ tab: 'connect', pay: provider });
@@ -149,6 +158,7 @@ function RevenueOverview() {
         </Empty>
       </Card>
     );
+  // Still coming: the shape of the page, quietly breathing, never a blank screen.
   if (!d)
     return (
       <div className="space-y-4" aria-busy="true" aria-label="Loading">
@@ -171,6 +181,7 @@ function RevenueOverview() {
   const was = d.before;
   const sign = (now: number, before: number | undefined, n: number, upIsGood = true) =>
     before !== undefined && <Sign now={now} before={before} sure={n >= 10} format={short} upIsGood={upIsGood} />;
+  /** Every payment tied to the visit that brought it, or what to do about the rest. */
   const matched = (
     <ul className="space-y-3 text-[16px]">
       {[...d.attribution.how]
@@ -305,6 +316,8 @@ function RevenueOverview() {
                                   <DimIcon dim="source" value={s.source} size={17} />
                                 )
                               }
+                              // "Direct Direct" said nothing twice: the kind shows only where two rows share
+                              // a name.
                               name={
                                 s.source === 'Unattributed'
                                   ? 'Not tied to a visit'
@@ -406,6 +419,7 @@ function RevenueOverview() {
 
 const None = () => <p className="py-6 text-center text-sm text-muted">No payments in these dates.</p>;
 
+/** A name over its bar, how many payments, and the money. */
 function MoneyRow({
   icon,
   name,
@@ -447,6 +461,10 @@ function MoneyRow({
   );
 }
 
+/**
+ * Names that appear on more than one row ("Google" from search and from ads): those rows say which kind they
+ * are.
+ */
 const repeated = (rows: Array<{ source: string }>) =>
   new Set(rows.map((s) => s.source).filter((x, i, all) => all.indexOf(x) !== i));
 
@@ -460,9 +478,15 @@ interface StaySource {
   revenue: number;
 }
 
+/**
+ * Who stays: for each place customers first came from, one bar of its customers. Blue: paid again. Red: paid
+ * once and went. Grey: too new to tell. The question RankTape exists to answer, so it gets the full width and
+ * a plain sentence.
+ */
 function WhoStays({ stay }: { stay: { stay_days: number; sources: StaySource[] } }) {
   const rows = stay.sources.filter((s) => s.customers > 0).slice(0, 8);
   const most = Math.max(...rows.map((s) => s.customers), 1);
+  // Two rows both called "Google" (search and ads) read as a mistake: name the kind when a name repeats.
   const twice = repeated(rows);
   return (
     <Card
@@ -536,8 +560,10 @@ function WhoStays({ stay }: { stay: { stay_days: number; sources: StaySource[] }
   );
 }
 
+/** Every payment as one row: who paid, how much, and where they came from. Press one for the whole story. */
 function Payments() {
   const { base, route, site } = useApp();
+  // Half as many on a phone: two thumbs of scrolling, then the next page.
   const page = usePhone() ? 25 : 50;
   const [offset, setOffset] = useState(0);
   const q = statsQuery(route, { limit: String(page), offset: String(offset) });
@@ -597,12 +623,14 @@ function Payments() {
   );
 }
 
+/** The latest payments on the Money page: who paid and where from, one row each. */
 function WhoPaid({ paid }: { paid: number }) {
   const { base, route, site, canEdit } = useApp();
   const list = useData<{ payments: Payment[] }>(
     canEdit ? `${base}/payments?${statsQuery(route, { limit: '6' })}` : null,
   );
   const rows = list.data?.payments ?? [];
+  // Their room is kept while they come, so the chart under them never jumps.
   const coming = canEdit && paid > 0 && !list.data && !list.error ? Math.min(6, paid) : 0;
   if (!rows.length && !coming) return null;
   return (

@@ -2,6 +2,10 @@ import { memo } from 'react';
 import { faceInner } from '@ranktape/shared/src/face';
 import { DimIcon } from './logos';
 
+/**
+ * Each visitor's face, by their anonymous id (packages/shared/src/face.ts), as a round picture `size` pixels
+ * wide.
+ */
 export const Face = memo(function Face({
   seed,
   size = 40,
@@ -23,6 +27,7 @@ export const Face = memo(function Face({
   );
 });
 
+/** A face with where they came from in its corner (the source's logo on a white disc). */
 export function FaceBadge({
   seed,
   source,

@@ -6,6 +6,7 @@ afterEach(() => {
   changes.run = real;
 });
 
+/** A database stand-in that notes how many commands it works on at once, per table. */
 function watch(ms = 15) {
   const now = new Map<string, number>();
   const most = new Map<string, number>();
@@ -30,6 +31,7 @@ describe('changes to saved rows take turns', () => {
     expect(changedTable('  delete from ranktape.recordings WHERE 1')).toBe('ranktape.recordings');
     expect(changedTable('ALTER TABLE ranktape.gsc DELETE WHERE site_id = {site:String}')).toBe('ranktape.gsc');
     expect(changedTable("ALTER TABLE ranktape.events UPDATE user_id = '' WHERE 1")).toBe('ranktape.events');
+    // Adding a column or a setting changes no saved row.
     expect(
       changedTable("ALTER TABLE ranktape.events ADD COLUMN IF NOT EXISTS lang LowCardinality(String) DEFAULT ''"),
     ).toBeNull();
@@ -52,6 +54,7 @@ describe('changes to saved rows take turns', () => {
       command('DELETE FROM ranktape.signals WHERE n = 1'),
       command("ALTER TABLE ranktape.events ADD COLUMN IF NOT EXISTS x String DEFAULT ''"),
     ]);
+    // All three started before any ended.
     expect(w.order.slice(0, 3).every((s) => s.startsWith('start'))).toBe(true);
   });
 

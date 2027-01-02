@@ -78,6 +78,7 @@ describe('what people type', () => {
     ];
     expect(alike(typed[0]!, typed[1]!)).toBe(true);
     expect(readPicks('1, 2, 3, 4, 5, 6, 99', typed)).toEqual([typed[0], typed[2], typed[4], typed[5]] as string[]);
+    // Three at least, or there would be nothing to compare.
     expect(readPicks('1,2,4', typed)).toHaveLength(3);
     expect(readPicks('none of them', typed)).toEqual([]);
   });
@@ -94,6 +95,7 @@ describe('what the asker needs', () => {
       { ask: 'Where do bank details go?', like: 'At the bottom.' },
       { ask: 'Is it safe to email it?', like: 'Yes.' },
     ]);
+    // The example answer written out where "answer" should stand is no need.
     expect(got[1]!.map((n) => n.ask)).toEqual(['what is a late fee', 'How much may I charge?']);
     expect(got[1]![0]!.like).toContain('Charge 2% a month.');
   });

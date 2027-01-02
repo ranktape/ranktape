@@ -6,6 +6,11 @@ import { Icon } from './icons';
 import { BrandIcon, LogoTile, SiteIcon, hasBrand, knownDomainFor } from './logos';
 import { Button, CodeBlock, Confirm, LiveDot, Spinner, useCopy } from './ui';
 
+/**
+ * A site's own tracking domain: add one record at the domain provider and ad blockers that block analytics
+ * services stop hiding visitors. Everything else happens by itself, and this card watches it.
+ */
+
 interface OwnDomain {
   hostname: string;
   status: 'dns' | 'ssl' | 'active' | 'error';
@@ -31,6 +36,7 @@ export interface ProxyView {
   domain: OwnDomain | null;
 }
 
+/** Where to add the record, for the providers most people use. */
 const PROVIDERS: Array<[string, string]> = [
   [
     'Cloudflare',
@@ -62,6 +68,7 @@ export function TrackingDomainCard({ attribution = false }: { attribution?: bool
 
   useEffect(() => setFast(waiting), [waiting]);
 
+  // While someone is setting this up, keep looking so the status flips as soon as the record is seen.
   useEffect(() => {
     if (!waiting || !isAdmin) return;
     const t = setInterval(() => {
@@ -90,6 +97,8 @@ export function TrackingDomainCard({ attribution = false }: { attribution?: bool
     </section>
   );
 }
+
+// before: pick a name
 
 function Start({ view, onChange, canChange }: { view: ProxyView; onChange: () => void; canChange: boolean }) {
   const { base } = useApp();
@@ -147,6 +156,7 @@ function Start({ view, onChange, canChange }: { view: ProxyView; onChange: () =>
   );
 }
 
+/** The whole idea, as a picture: block lists know our address, but not one on your own domain. */
 function Blocked({ host }: { host: string }) {
   return (
     <div className="mt-3 space-y-1.5 text-[15px]">
@@ -167,6 +177,8 @@ function Blocked({ host }: { host: string }) {
     </div>
   );
 }
+
+// after: the record, the steps, the result
 
 const STEPS = ['Add record', 'Secure', 'Working'];
 

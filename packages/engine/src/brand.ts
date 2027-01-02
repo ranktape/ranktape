@@ -14,8 +14,10 @@ function jsonLdName(home: PageFacts, types: string[]): string {
   return '';
 }
 
+/** What is this site called? Your word first, then what the site says, then the address. */
 export function detectBrand(ctx: SiteContext, home: PageFacts | null, host: string): string {
   if (ctx.brand) return ctx.brand;
+  // A local copy has no name in its address, so go by what the page calls itself.
   if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])|\.local(:\d+)?$/.test(host)) {
     const named =
       home?.ogSiteName ||
@@ -48,12 +50,16 @@ export function detectBrand(ctx: SiteContext, home: PageFacts | null, host: stri
   return titleCaseName(label);
 }
 
+/** Every way the site itself writes its name. */
 function writtenForms(name: string, pages: PageFacts[]): string[] {
   const letters = compactName(name).split('');
   if (letters.length < 3) return [name];
   const escaped = letters.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // Not inside an address or an email: "clipfen.com" says nothing about how you spell your name.
   const re = new RegExp(`(?<![\\p{L}\\p{N}@/.-])${escaped.join('[ -]?')}(?![\\p{L}\\p{N}@]|\\.[a-z]{2,})`, 'giu');
   const seen = new Map<string, number>();
+  // pocketbase.io: "Pocket<span>Base</span>" in the footer is one word on the screen; the space in it is
+  // ours.
   const ours = new Set(
     pages.flatMap((p) => p.apart ?? []).map((x) => x.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')),
   );
@@ -61,6 +67,7 @@ function writtenForms(name: string, pages: PageFacts[]): string[] {
     const haystack = [p.title, ...p.h1, p.ogSiteName, p.text.slice(0, 12_000)].join(' \n ');
     for (const m of haystack.match(re) ?? []) {
       const form = m.trim();
+      // All caps in a heading is styling. It doesn't count as a second spelling.
       if (form === form.toUpperCase() && form.length > 3) continue;
       if (ours.has(form)) continue;
       seen.set(form, (seen.get(form) ?? 0) + 1);
@@ -68,17 +75,22 @@ function writtenForms(name: string, pages: PageFacts[]): string[] {
   }
   const ranked = [...seen.entries()].sort((a, b) => b[1] - a[1]);
   const total = ranked.reduce((a, [, n]) => a + n, 0);
+  // Saying "ClipFen, sometimes written Clip Fen" once is good practice, not inconsistency. A spelling only
+  // counts as a second spelling if it's used often enough to confuse.
   const forms = ranked.filter(([, n], i) => i === 0 || n / total >= 0.1).map(([f]) => f);
   return forms.length ? forms : [name];
 }
 
+/** Where does the search box lead someone who typed this? */
 function leadsTo(all: string[], typed: string, brand: string): string {
   const t = typed.toLowerCase();
   const startsTyped = all.filter((s) => s === t || s.startsWith(`${t} `));
+  // Several searches begin with exactly this word: it's already the name of something.
   if (!t.includes(' ') && startsTyped.filter((s) => s !== t).length >= 2 && compactName(typed) !== brand) return typed;
   const firstWords = new Map<string, number>();
   for (const s of all) {
     const w = s.split(/\s+/)[0] ?? '';
+    // Part of your own name ("clip" for "clipfen") isn't somewhere else. It's just a shorter search.
     if (w.length < 3 || /^\d/.test(w) || w === t || brand.includes(compactName(w)) || compactName(w) === brand)
       continue;
     firstWords.set(w, (firstWords.get(w) ?? 0) + 1);
@@ -167,9 +179,14 @@ export interface BrandOptions {
   fetcher: Fetcher;
   resolve: ((domain: string) => Promise<boolean | null>) | null;
   variants?: number;
+  /** what exactName() answered, when it was already asked */
   exact?: SpellingResult | null;
 }
 
+/**
+ * What search boxes do with your exact name. Asked before anything else about it: the rest of the test builds
+ * on the answer.
+ */
 export async function exactName(
   o: Pick<BrandOptions, 'name' | 'host' | 'suggest' | 'search'>,
 ): Promise<SpellingResult | null> {
@@ -192,9 +209,11 @@ export async function brandReport(o: BrandOptions): Promise<BrandReport> {
   const exact = o.exact !== undefined ? o.exact : await exactName(o);
 
   const limit = o.variants ?? 14;
+  // "Acme Invoices" written as two words is just the name: it's already tested as your exact name.
   const picked = variants.filter((v) => v.text !== o.name.toLowerCase()).slice(0, limit);
   const tested: SpellingResult[] = [];
   for (const [i, v] of picked.entries()) {
+    // Rank lookups can cost money, so only the likeliest few.
     tested.push(
       await testSpelling(
         v.text,
@@ -238,6 +257,7 @@ export async function brandReport(o: BrandOptions): Promise<BrandReport> {
     }
   }
 
+  // Worth listing only if it reads as a name someone might really use: spacing and numbers, not typos.
   const same = (a: string) =>
     a.toLowerCase().replace(/\s+/g, ' ').trim() === o.name.toLowerCase().replace(/\s+/g, ' ').trim();
   const alts = new Set<string>();

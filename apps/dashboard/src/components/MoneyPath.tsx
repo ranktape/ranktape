@@ -4,6 +4,7 @@ import type { Checklist } from '../api';
 
 const STOPS = ['Came', 'Signed up', 'Checkout', 'Paid'] as const;
 
+/** Which of the four RankTape has already seen happen on this site. */
 export function pathDone(c: Pick<Checklist, 'tracking' | 'paid' | 'found'> | null | undefined): boolean[] {
   const saw = (is: (name: string) => boolean) => (c?.found ?? []).some((f) => is(f.name));
   return [
@@ -14,6 +15,11 @@ export function pathDone(c: Pick<Checklist, 'tracking' | 'paid' | 'found'> | nul
   ];
 }
 
+/**
+ * One visitor's way to a payment, which nobody has to set up: each stop fills the first time it happens on
+ * the site. While all four are empty a dot walks the way once in a while, so it is clear what is being waited
+ * for.
+ */
 export function MoneyPath({ done, className = '' }: { done: boolean[]; className?: string }) {
   const last = done.lastIndexOf(true);
   return (

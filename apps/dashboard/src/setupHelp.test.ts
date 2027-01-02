@@ -14,19 +14,21 @@ import {
   type WhyFacts,
 } from './setupHelp';
 
-const TAG = '<script defer src="https://omh.example.com/js/omh.js" data-site="clipfen.com"></script>';
-const LINE = 'npx --yes --prefer-offline https://omh.example.com/cli/ranktape-0123abcd99.tgz setup clipfen.com';
+const TAG = '<script defer src="https://rt.example.com/js/rt.js" data-site="clipfen.com"></script>';
+const LINE = 'npx --yes --prefer-offline https://rt.example.com/cli/ranktape-0123abcd99.tgz setup clipfen.com';
 const ctx = (platform: string | null = null): AskContext => ({
   domain: 'clipfen.com',
   tag: TAG,
   line: LINE,
   statusLine:
-    'npx --yes --prefer-offline https://omh.example.com/cli/ranktape-0123abcd99.tgz status clipfen.com --wait 90',
+    'npx --yes --prefer-offline https://rt.example.com/cli/ranktape-0123abcd99.tgz status clipfen.com --wait 90',
   platform,
-  app: 'https://omh.example.com',
+  app: 'https://rt.example.com',
 });
 
 describe('what ChatGPT (or Claude in a browser) is handed', () => {
+  // The friend stuck for 30 minutes was handed a terminal line for ChatGPT, which can't run one on their
+  // computer.
   test('never a command to run: a chat AI can only guide', () => {
     for (const p of [null, 'lovable', 'bolt', 'wordpress', 'webflow', 'nextjs']) {
       const ask = chatAsk(ctx(p));
@@ -43,7 +45,7 @@ describe('what ChatGPT (or Claude in a browser) is handed', () => {
     expect(lovable).toContain('Press Publish');
     expect(lovable).toContain(TAG);
     const wp = chatAsk(ctx('wordpress'));
-    expect(wp).toContain('https://omh.example.com/downloads/ranktape-wordpress.zip');
+    expect(wp).toContain('https://rt.example.com/downloads/ranktape-wordpress.zip');
     expect(wp).not.toContain(TAG);
     expect(chatAsk(ctx('webflow'))).toContain('Site settings → Custom code');
   });
@@ -158,7 +160,7 @@ describe("why a test visit didn't arrive", () => {
   const base: WhyFacts = {
     domain: 'clipfen.com',
     page: { online: true, has_tag: true, platform: null, blocked: false },
-    origin: 'https://omh.example.com',
+    origin: 'https://rt.example.com',
     local: false,
     last: null,
   };
@@ -182,7 +184,7 @@ describe("why a test visit didn't arrive", () => {
 
   test('then what the live page shows, with the fix in its platform words', () => {
     expect(whyNoVisit({ ...base, page: { ...base.page!, online: false } })[0]).toContain("couldn't open clipfen.com");
-    expect(whyNoVisit({ ...base, page: { ...base.page!, blocked: true } })[0]).toContain('https://omh.example.com');
+    expect(whyNoVisit({ ...base, page: { ...base.page!, blocked: true } })[0]).toContain('https://rt.example.com');
     expect(whyNoVisit({ ...base, page: { ...base.page!, has_tag: false, platform: 'lovable' } })[0]).toContain(
       'Press Publish in Lovable',
     );

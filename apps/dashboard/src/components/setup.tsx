@@ -33,14 +33,24 @@ import {
 } from '@ranktape/shared/src/install-guides';
 import { REF_CODE } from '@ranktape/shared/src/payment-code';
 
+/**
+ * Getting a site connected: the tag and the payment company. Used by onboarding and by Settings, so they
+ * can't drift. Everything here answers to the live line: when someone's AI finishes a step, it shows the same
+ * second.
+ */
+
+// what's connected
+
 export interface Integration {
   id: string;
   provider: string;
   name: string;
   status: string;
   connected: boolean;
+  /** a sale or a test event really arrived since the secret was saved */
   receiving?: boolean;
   has_secret: boolean;
+  /** when the secret was saved: since then we've been waiting to hear from the payment company */
   waiting_since?: number | null;
   webhook_url: string;
   last_attempt_at?: number | null;
@@ -50,11 +60,17 @@ export interface Integration {
   last_error: string | null;
   last_error_at: number | null;
   created_at: number;
+  /** a second secret, for the company's test-mode webhook */
   has_test_secret?: boolean;
+  /** only the test webhook is set up so far */
   test_only?: boolean;
+  /** the last test event, and what it would have been (never counted) */
   last_test?: { at: number; event: string | null; amount: number | null; currency: string | null } | null;
+  /** a signed event that isn't a sale arrived, and what to tick instead */
   ignored?: { event: string; at: number; fix: string } | null;
+  /** we made the secret, so it can be shown again here */
   secret_we_made?: boolean;
+  /** a WooCommerce store linked in one click: we made its webhooks ourselves */
   store?: StoreLink | null;
 }
 
@@ -73,6 +89,7 @@ export interface Provider {
   secretLabel: string;
   refHow: string;
   weCanGenerateSecret: boolean;
+  /** the company keeps a separate webhook for test mode, with its own secret (Razorpay) */
   testWebhook?: boolean;
 }
 
@@ -88,6 +105,7 @@ export interface SetupStatus {
   site: { id: string; domain: string; timezone: string; currency: string };
   tag: string;
   tracker_origin: string;
+  /** broken: it worked once, but the tag left the home page (or its security header now shuts RankTape out) */
   tracking: {
     receiving: boolean;
     ever?: boolean;
@@ -107,13 +125,18 @@ export interface SetupStatus {
   payments: Integration[];
   server_is_public: boolean;
   next: 'install' | 'payments' | 'done';
+  /** the link that sends a test visit, and what happened to the last one (newer servers) */
   test_visit?: { url: string; last: TestVisitResult | null };
+  /** what's left, until it's really done */
   todo?: SetupTodo[];
+  /** what the owner lets their AI do here */
   options?: SetupOptions;
+  /** the AIs connected to this site, most recent first */
   agents?: Agent[];
   steps: SetupStep[];
 }
 
+/** What the owner lets their AI do while it sets the site up. The AI can do less, never more. */
 export interface SetupOptions {
   tag: boolean;
   csp: boolean;
@@ -121,12 +144,15 @@ export interface SetupOptions {
   skipPay: string[];
   sale: boolean;
   deploy: boolean;
+  /** one small file on the site's own server, so reads by ChatGPT, Claude and other AI apps show */
   reads?: boolean;
+  /** the one deploy command that was shown and allowed */
   deployCommand?: string;
   by?: string;
   at?: number;
 }
 
+/** What the CLI found in the project before asking, shown so the owner knows what each choice means. */
 export interface SetupPlan {
   framework?: string;
   pages?: number;
@@ -136,18 +162,23 @@ export interface SetupPlan {
   payments?: Array<{ id: string; name: string; key?: boolean; checkout?: string }>;
   deploy?: string;
   manual?: boolean;
+  /** the small file that shows AI reads ("middleware.js"), or "already" */
   reads?: string;
 }
 
 interface SetupTodo {
   key: string;
+  /** who has to act */
   who: 'owner' | 'ai';
   text: string;
+  /** a line to copy into a terminal, or an address to open */
   action?: string;
+  /** the same job, worded for an AI */
   ai?: string;
   at: number;
 }
 
+/** The site's setup, kept fresh by the live line. The slow refresh is only there for a dropped connection. */
 export function useSetup(base: string | null) {
   const q = useData<SetupStatus>(base ? `${base}/setup` : null, 20_000);
   const [checking, setChecking] = useState(false);
@@ -158,8 +189,13 @@ export function useSetup(base: string | null) {
     q.reload();
   });
   useLiveEvent(base, 'open', () => q.reload());
+  // The first visit is the moment people wait for, so don't make them wait for a timer too.
   useLiveEvent(base, 'feed', () => waiting && q.reload());
   useLiveEvent(base, 'visitors', () => waiting && q.reload());
+  /**
+   * Read the live site again now. Gives back what it read (null if that failed), so a caller can act on it at
+   * once.
+   */
   const check = async (): Promise<SetupStatus | null> => {
     if (!base) return null;
     setChecking(true);
@@ -176,11 +212,17 @@ export function useSetup(base: string | null) {
   return { status: q.data, error: q.error, reload: q.reload, check, checking, steps: merged };
 }
 
+/** The line that does it through the customer's own AI (or terminal). */
 export function agentLine(features: Me['features'] | undefined, args: string): string {
   const cli = features?.cli || `npx --yes ${window.location.origin}/cli/ranktape.tgz`;
+  // A copy downloaded from an https address knows its server (lib/cli.ts needsAppFlag): only a local http one
+  // is told.
   return `${cli} ${args}${cli.includes('.tgz') && features?.appUrl && !features.appUrl.startsWith('https://') ? ` --app ${features.appUrl}` : ''}`;
 }
 
+// pieces
+
+/** This thing, talking to RankTape. The whole idea of a connection, without a word of text. */
 export function Wire({
   left,
   state,
@@ -206,8 +248,13 @@ export function Wire({
   );
 }
 
+/**
+ * AIs that can run a line on your computer. Not ChatGPT in a browser: it can't, and showing it here sent
+ * people astray.
+ */
 const AI_APPS = ['Claude', 'Cursor', 'VS Code', 'Windsurf'];
 
+/** One line to copy. The AI does the rest, and this screen updates by itself when it's done. */
 export function AskYourAi({ line, hint, wrap = false }: { line: string; hint?: string; wrap?: boolean }) {
   const [copied, copy] = useCopy();
   return (
@@ -241,6 +288,7 @@ export function AskYourAi({ line, hint, wrap = false }: { line: string; hint?: s
   );
 }
 
+/** One button: copies a plain request for the owner's AI, so the screen itself never has to show code. */
 export function AskAiButton({
   request,
   quiet = false,
@@ -276,6 +324,8 @@ export function AskAiButton({
       </button>
     );
   }
+  // Their AI is connected: the job goes onto its list, and it does it the next time they talk to it. No
+  // copying.
   if (name)
     return (
       <Button
@@ -302,6 +352,10 @@ export function AskAiButton({
   );
 }
 
+/**
+ * What's left before everything works: the few things only the owner can do (deploy, a payment key) and what
+ * their AI still has to finish. Each one disappears the moment it's really done, whoever did it.
+ */
 function WhatsLeft({ todo }: { todo: SetupTodo[] }) {
   const [copied, copy] = useCopy();
   if (!todo.length) return null;
@@ -361,6 +415,7 @@ function WhatsLeft({ todo }: { todo: SetupTodo[] }) {
 }
 
 function StepList({ steps }: { steps: SetupStep[] }) {
+  // A step that has since finished ("Deploying…" then "Deployed") shows once, as finished.
   const shown = steps.filter(
     (s, i) => s.status !== 'start' || !steps.slice(i + 1).some((x) => x.step === s.step && x.status !== 'start'),
   );
@@ -390,6 +445,8 @@ function StepList({ steps }: { steps: SetupStep[] }) {
   );
 }
 
+// what the AI may do
+
 type ChoiceProps = {
   title: ReactNode;
   short?: ReactNode;
@@ -402,6 +459,10 @@ type ChoiceProps = {
   tight?: boolean;
 };
 
+/**
+ * For the approval screen: an icon, a few words and a switch. A command that would run is the one thing
+ * spelled out.
+ */
 function QuietChoice({ title, short, icon, detail, logo, checked, onChange, disabled }: ChoiceProps) {
   const showsCommand = checked && typeof detail === 'object' && detail !== null;
   return (
@@ -432,6 +493,10 @@ function FullChoice({ title, detail, logo, checked, onChange, disabled, tight }:
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+/**
+ * The choices, as switches. On the approval screen they describe what the computer found; in Settings they're
+ * the standing rules for this site.
+ */
 export function AiChoices({
   value,
   onChange,
@@ -460,6 +525,8 @@ export function AiChoices({
           ? `Already on ${plural(plan.already, 'page')}${sealedNote}`
           : plan.framework
     : 'In the layout every page shares';
+  // On the approval screen: the switches and nothing else. A command that would run is the one thing shown
+  // once it's on.
   const Choice = quiet ? QuietChoice : FullChoice;
   return (
     <ul>
@@ -552,6 +619,7 @@ export function AiChoices({
   );
 }
 
+/** Settings → Install: the same choices, for the next time an AI sets this site up. */
 export function AiChoicesCard({
   base,
   status,
@@ -600,12 +668,16 @@ export function AiChoicesCard({
   );
 }
 
+// the tag
+
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono text-[15px]">{children}</span>;
 
+/** A guide step's words, with `code` in a code font. */
 export function StepText({ text }: { text: string }) {
   return <>{text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <Mono key={i}>{part}</Mono> : part))}</>;
 }
 
+/** A platform's logo, or a plain tile with its first letter when we have no logo for it (Lovable, Bolt). */
 export function PlatformMark({ logo, name, size = 24 }: { logo: string; name: string; size?: number }) {
   if (logo === 'HTML') return <Icon name="code" size={size - 2} />;
   if (hasBrand(logo)) return <BrandIcon name={logo} size={size} />;
@@ -620,14 +692,24 @@ export function PlatformMark({ logo, name, size = 24 }: { logo: string; name: st
   );
 }
 
+/**
+ * "Send a test visit": opens the owner's own site in a new tab with a mark the server listens for
+ * (setup/first-visit.ts). The screen turns green the moment the visit arrives; if it doesn't within a few
+ * seconds, it says why, in plain words. The tab opens in the same breath as the press, or the browser would
+ * block it.
+ */
 export function useTestVisit(setup: ReturnType<typeof useSetup>) {
   const s = setup.status;
   const [pressed, setPressed] = useState<{ at: number; before: number } | null>(null);
+  // The fresh look taken when the wait ran out: the reason given rests on it, never on a look from before the
+  // press. Set once the wait ran out (even when that look failed: then the last one we have stands in).
   const [late, setLate] = useState<{ look: SetupStatus | null | undefined } | null>(null);
   const view = late?.look ?? s;
   const seen = [late?.look?.test_visit?.last, s?.test_visit?.last].filter((x): x is TestVisitResult => Boolean(x));
   const last = seen.sort((a, b) => b.at - a.at)[0] ?? null;
+  // A result is about this press when it's newer than what was there before the press: no clocks to compare.
   const fresh = pressed && last && last.at !== pressed.before ? last : null;
+  // Counted is green at once: the visit itself may still be on its way into the numbers.
   const arrived = fresh?.outcome === 'counted';
   const receiving = arrived || Boolean(s?.tracking.receiving || (s?.tracking.ever && !s.tracking.broken));
   const latest = useRef(s);
@@ -636,6 +718,7 @@ export function useTestVisit(setup: ReturnType<typeof useSetup>) {
     if (!pressed) return;
     setLate(null);
     let live = true;
+    // Read the live page again first, so the reason given is about the site as it is now, not a minute ago.
     const t = setTimeout(
       () => void setup.check().then((got) => live && setLate({ look: got ?? latest.current })),
       TEST_WAIT_MS,
@@ -644,6 +727,7 @@ export function useTestVisit(setup: ReturnType<typeof useSetup>) {
       live = false;
       clearTimeout(t);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pressed]);
   const state: TestState =
     !pressed || receiving ? 'idle' : (fresh && fresh.outcome !== 'counted') || late ? 'failed' : 'waiting';
@@ -673,6 +757,7 @@ export function useTestVisit(setup: ReturnType<typeof useSetup>) {
   return { state, send, reasons, arrived, pressed: Boolean(pressed) };
 }
 
+/** Is it working? The one thing people want to know on this screen. */
 export function InstallStatus({
   setup,
   domain,
@@ -685,17 +770,23 @@ export function InstallStatus({
   const s = setup.status;
   const own = useTestVisit(setup);
   const test = given ?? own;
+  // It works once a visit has ever arrived, and a quiet day doesn't change that. A tag that has gone from the
+  // website does: then nothing more can arrive, however many visits came before.
   const broken = Boolean(s?.tracking.broken);
   const receiving = test.arrived || Boolean(s?.tracking.receiving || (s?.tracking.ever && !broken));
+  // A local copy can't be reached by a real website anyway, so its address being "blocked" means nothing yet.
   const blocked = s?.server_is_public ? s.page?.blocked_by_security_header : null;
   const onSite = Boolean(s?.page?.has_tag) && !blocked;
   const known = Boolean(s) || test.arrived;
   const state = receiving ? 'live' : blocked || broken || test.state === 'failed' ? 'bad' : 'waiting';
   const farSite = Boolean(s && !s.server_is_public && !localAddress(domain));
+  // The little red light comes on once the tag is on the page, and stays to greet the first visitor.
   const [watching, setWatching] = useState(false);
   useEffect(() => {
     if ((onSite || test.state === 'waiting') && !receiving) setWatching(true);
   }, [onSite, receiving, test.state]);
+  // The test visit button says the same as "open your site once"; after a press, its reasons replace the
+  // server's.
   const todo = (s?.todo ?? []).filter((t) => t.key !== 'visit' && !(t.key === 'test' && test.pressed));
   return (
     <section className="card p-6 sm:p-7" aria-label="Is it working">
@@ -791,6 +882,11 @@ export function InstallStatus({
   );
 }
 
+/**
+ * The tag is on the website and we're waiting for the first person to arrive: a small note at the bottom of
+ * the screen with a red light, like a camera that's recording. When someone arrives it says so, then leaves
+ * by itself.
+ */
 function WaitNote({ domain, arrived, onOpen }: { domain: string; arrived: boolean; onOpen: () => void }) {
   const [leaving, setLeaving] = useState(false);
   const [gone, setGone] = useState(false);
@@ -838,6 +934,7 @@ function WaitNote({ domain, arrived, onOpen }: { domain: string; arrived: boolea
   );
 }
 
+/** Something already done, shown softly: blurred, with what's true on top. One tap shows it again. */
 function DoneCover({ done, label, children }: { done: boolean; label: ReactNode; children: ReactNode }) {
   const [shown, setShown] = useState(false);
   const covered = done && !shown;
@@ -892,6 +989,7 @@ export function GuideStepRows({ steps }: { steps: GuideStep[] }) {
   ));
 }
 
+/** One platform's way: what to paste (or the plugin, or the request for its AI), and its steps. */
 function GuideBody({
   guide,
   tag,
@@ -909,6 +1007,7 @@ function GuideBody({
 }) {
   const [how, setHow] = useState(false);
   const steps = guide.steps(site);
+  // A platform where the steps are the whole point (a plugin, an AI's chat) shows them at once.
   const showSteps = open || how || Boolean(guide.plugin || guide.builder);
   return (
     <div>
@@ -960,6 +1059,10 @@ function GuideBody({
   );
 }
 
+/**
+ * The tag, for people doing it themselves: their platform's logo, one thing to copy, and the steps folded
+ * away until they want them. Once the tag is on the website, the line stays visible but blurred, saying so.
+ */
 export function InstallByHand({
   status,
   attribution = false,
@@ -979,6 +1082,8 @@ export function InstallByHand({
   const detected = GUIDES.find((g) => g.id === status?.page?.platform);
   const [picked, setPicked] = useState<InstallPlatform | null>(null);
   const active = GUIDES.find((g) => g.id === picked) ?? detected ?? GUIDES[0]!;
+  // The server's line can take a few seconds (it also reads the website). The plain line is right for a new
+  // site, so a tap shows it at once.
   const tag = status?.tag ?? fallback;
   const installed = Boolean(status?.page?.has_tag || status?.tracking.ever || status?.tracking.receiving);
   const body = (
@@ -1019,6 +1124,10 @@ export function InstallByHand({
   );
 }
 
+/**
+ * For sites with strict security rules: a tag that loads exactly one build, with its fingerprint (server:
+ * ingest/pins.ts).
+ */
 function PinnedTag({ site }: { site: string }) {
   const [open, setOpen] = useState(false);
   const [tag, setTag] = useState<string | null>(null);
@@ -1026,7 +1135,7 @@ function PinnedTag({ site }: { site: string }) {
   useEffect(() => {
     if (!open || tag) return;
     const origin = window.location.origin.replace(':5173', ':3300');
-    fetch(`${origin}/js/omh-versions.json`)
+    fetch(`${origin}/js/rt-versions.json`)
       .then((r) =>
         r.ok
           ? (r.json() as Promise<{ newest: { url: string; integrity: string } | null }>)
@@ -1073,6 +1182,9 @@ function PinnedTag({ site }: { site: string }) {
   );
 }
 
+// who helps: the one way that works for each kind of AI
+
+/** The owner's helpers, as logos to press. One question, answered once and remembered for this site. */
 export function HelperPicker({ value, onChange }: { value: Helper | null; onChange: (h: Helper) => void }) {
   return (
     <div className="grid grid-cols-4 gap-1" role="group" aria-label="Who helps you">
@@ -1102,8 +1214,12 @@ export function HelperPicker({ value, onChange }: { value: Helper | null; onChan
   );
 }
 
-const helperKey = (siteId: string) => `omh_helper:${siteId}`;
+const helperKey = (siteId: string) => `rt_helper:${siteId}`;
 
+/**
+ * Who helps with this site: what the owner picked here before, or what we can tell, or nothing yet (then we
+ * ask).
+ */
 export function useHelper(siteId: string, guess: Helper | null): [Helper | null, (h: Helper) => void] {
   const [picked, setPicked] = useState<Helper | null>(() => {
     try {
@@ -1122,9 +1238,11 @@ export function useHelper(siteId: string, guess: Helper | null): [Helper | null,
   return [picked ?? guess, choose];
 }
 
+/** The one press that hands the request to the helper's app, opening it with the words typed in where it can. */
 function OpenWith({ app, ask, label }: { app: AiApp; ask: string; label?: string }) {
   const w = startWay(app, ask);
   const press = () => {
+    // Not waited for: a new tab must open in the same breath as the press, or the browser blocks it.
     if (w.copy)
       void navigator.clipboard?.writeText(w.copy).then(
         () => toast('Request copied'),
@@ -1156,6 +1274,7 @@ function OpenWith({ app, ask, label }: { app: AiApp; ask: string; label?: string
   );
 }
 
+/** The request itself, folded: copy it whole, or read what it says first. */
 function TheRequest({ text }: { text: string }) {
   const [shown, setShown] = useState(false);
   const [copied, copy] = useCopy();
@@ -1181,6 +1300,7 @@ function TheRequest({ text }: { text: string }) {
         </button>
       </div>
       {shown && (
+        // Words, not code: wrapped at spaces, so a long request reads like a message.
         <pre className="step-in scroll-thin mt-3 max-h-[360px] overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--field)] p-4 font-sans text-[16px] leading-relaxed">
           {text}
         </pre>
@@ -1189,6 +1309,7 @@ function TheRequest({ text }: { text: string }) {
   );
 }
 
+/** Connecting RankTape to the helper's own app (MCP), folded: useful, never in the way of the first visit. */
 function ConnectFold({ app, url, label, note }: { app: AiApp; url: string; label: string; note?: string }) {
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<AiApp>(app);
@@ -1286,6 +1407,8 @@ export function HelpPanel({
   );
 }
 
+// payments
+
 const WHERE: Record<string, string> = {
   stripe: 'Stripe → Developers → Webhooks → Add endpoint',
   razorpay: 'Razorpay → Accounts & Settings → Webhooks → + Add New Webhook',
@@ -1298,6 +1421,7 @@ const WHERE: Record<string, string> = {
   woocommerce: 'WordPress → Settings → RankTape (the plugin creates the webhooks for you)',
 };
 
+/** Where to start, one click from here. */
 const OPEN: Record<string, string> = {
   stripe: 'https://dashboard.stripe.com/webhooks',
   razorpay: 'https://dashboard.razorpay.com/app/webhooks',
@@ -1324,6 +1448,7 @@ interface PaymentData {
   revenueSource: string;
 }
 
+/** Every company, as its logo and its name. Nothing else until you pick one. */
 export function PaymentGrid({
   base,
   me,
@@ -1338,6 +1463,7 @@ export function PaymentGrid({
   readOnly?: boolean;
 }) {
   const q = useData<PaymentData>(`${base}/integrations`);
+  // "Finish here" links open the right company straight away.
   const [open, setOpen] = useState<string | null>(() =>
     readOnly ? null : new URLSearchParams(window.location.search).get('pay'),
   );
@@ -1378,6 +1504,8 @@ export function PaymentGrid({
               </span>
             </>
           );
+          // People who can look but not change anything (the demo, some teammates) see the same logos, just
+          // not as buttons.
           return readOnly ? (
             <div
               key={p.id}
@@ -1425,6 +1553,11 @@ export function PaymentGrid({
   );
 }
 
+/**
+ * Our half is ready, and nothing has come from the payment company yet: no sale and no test. We can't see
+ * their side, so this says only what we know, since when, and after a couple of quiet days what the silence
+ * may mean.
+ */
 function Silent({
   provider,
   since,
@@ -1437,6 +1570,7 @@ function Silent({
   testButton?: boolean;
 }) {
   const days = Math.floor((Date.now() - since) / 86_400_000);
+  // A payment it sent before this was set up was turned away, and is sent again on the company's next try.
   const retrying = tried && Date.now() - tried < 3 * 86_400_000 ? tried : null;
   return (
     <div>
@@ -1465,6 +1599,10 @@ function Silent({
   );
 }
 
+/**
+ * Connecting a payment company, all of it right here. An owner needs no terminal and no key: they add our
+ * address at the company, paste back one value, and we check it on the spot.
+ */
 function PaymentSheet({
   base,
   me,
@@ -1488,6 +1626,7 @@ function PaymentSheet({
   const [generatedTest, setGeneratedTest] = useState<string | null>(null);
   const woo = provider.id === 'woocommerce';
   const linked = Boolean(i?.store);
+  // Back from pressing Approve (or Deny) on the store: WooCommerce adds success=1 or 0 to our address.
   const [back] = useState<'1' | '0' | null>(() => {
     const q = new URLSearchParams(window.location.search);
     return woo && q.get('wc') === 'back' ? (q.get('success') === '1' ? '1' : '0') : null;
@@ -1504,6 +1643,7 @@ function PaymentSheet({
     if (back === null) return;
     setParams({ wc: null, success: null, user_id: null });
     if (back === '1') void finish();
+    // Once, on the way back from the store. eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const connected = i?.status === 'ok';
   const failing = i?.status === 'error';
@@ -1518,6 +1658,8 @@ function PaymentSheet({
 
   const start = async () => {
     setStarting(true);
+    // The address only exists once there's a connection, so it's made when someone asks, not for looking at
+    // this sheet.
     await attempt(async () => {
       const r = await send<{ secret?: string; testSecret?: string }>(
         'POST',
@@ -1612,6 +1754,8 @@ function PaymentSheet({
           )}
 
           {provider.testWebhook ? (
+            // Razorpay: no API to make the webhook and no test button, so the steps stay open until a payment
+            // proves it.
             !connected || failing || generated || i.test_only ? (
               <div className="mt-5">
                 <ModeSteps
@@ -1649,6 +1793,7 @@ function PaymentSheet({
               </>
             )
           ) : linked ? (
+            // Made by us in the store, with the key it gave us: nothing to copy, so only where to find them.
             i.store && (
               <p className="mt-4 text-sm text-muted">
                 RankTape made its webhooks in {new URL(i.store.url).host}: WooCommerce → Settings → Advanced → Webhooks.
@@ -1782,6 +1927,7 @@ function PaymentSheet({
   );
 }
 
+/** What has arrived, in a few words: sales, or the last test and what it would have been. */
 function arrivedLine(i: Integration): string {
   if (i.events_received > 0)
     return `${compact(i.events_received)} ${i.events_received === 1 ? 'payment' : 'payments'} · last ${timeAgo(i.last_event_at)}`;
@@ -1792,6 +1938,10 @@ function arrivedLine(i: Integration): string {
   return `Reaching RankTape · no sale yet`;
 }
 
+/**
+ * WooCommerce in one click: the owner types the store's address, presses Approve on their own store, and
+ * comes back connected.
+ */
 function WooConnect({ base, store: typed = '' }: { base: string; store?: string }) {
   const [store, setStore] = useState(typed);
   const [busy, setBusy] = useState(false);
@@ -1801,6 +1951,7 @@ function WooConnect({ base, store: typed = '' }: { base: string; store?: string 
     setProblem('');
     try {
       const r = await send<{ approve_url: string }>('POST', `${base}/integrations/woocommerce/start`, { store });
+      // The button stays busy while the store opens.
       window.location.assign(r.approve_url);
       return;
     } catch (e) {
@@ -1844,6 +1995,7 @@ function WooConnect({ base, store: typed = '' }: { base: string; store?: string 
   );
 }
 
+/** After Approve: the three things that make a store connected, ticked off as they happen, or the one fix. */
 function StoreSteps({
   base,
   link,
@@ -1913,8 +2065,14 @@ function StoreSteps({
 const TEST_PAY: Record<string, string> = {
   razorpay: 'Card 4100 2800 0000 1007, any future date, any CVV.',
 };
+/** The code a company asks for when a webhook is saved in test mode. */
 const TEST_OTP: Record<string, string> = { razorpay: '754081' };
 
+/**
+ * A company that keeps one webhook for Test mode and another for Live mode, with its own secret each
+ * (Razorpay). The steps follow its form, box by box, for the mode chosen here, so the secret pasted is the
+ * one for that mode: what the test webhook sends is shown as a test and never counts.
+ */
 function ModeSteps({
   base,
   provider,
@@ -1932,6 +2090,7 @@ function ModeSteps({
   const [kept, setKept] = useState<{ secret: string | null; testSecret: string | null } | null>(null);
   const [problem, setProblem] = useState('');
   useEffect(() => {
+    // Shown again here, to the person signed in, so closing this page never means starting over.
     if (made.live || made.test || !i.secret_we_made) return;
     let gone = false;
     getJSON<{ secret: string | null; testSecret: string | null }>(`${base}/integrations/${i.id}/secret`)
@@ -2002,6 +2161,7 @@ function ModeSteps({
               ) : i.secret_we_made && !kept && !problem ? (
                 <span className="text-[15px] text-muted">Loading…</span>
               ) : kept && (mode === 'live' ? i.has_secret : i.has_test_secret) ? (
+                // A secret the owner pasted themselves is theirs: we don't show it back.
                 <span className="text-[15px] text-ink-2">Saved. It's the one you chose, so only you have it.</span>
               ) : (
                 <>
@@ -2062,6 +2222,10 @@ function ModeSteps({
   );
 }
 
+/**
+ * The tag sees which of their checkouts somebody leaves for, or the store names the visit itself: no line of
+ * code.
+ */
 const NOTHING_TO_ADD = new Set(['stripe', 'dodo', 'polar', 'lemonsqueezy']);
 
 function ConnectSteps({
@@ -2148,6 +2312,8 @@ function ConnectSteps({
               <p className="mt-2 text-sm text-muted">Already saved here. You can see it again here any time.</p>
             </>
           ) : provider.weCanGenerateSecret && i.secret_we_made ? (
+            // Closing this page never means starting over: the secret we made is shown again, to the person
+            // signed in.
             <Button
               size="sm"
               variant="secondary"
@@ -2244,7 +2410,7 @@ function OwnBackendSheet({
     <Modal open onClose={onClose} title="Your own backend" width={620}>
       <CodeBlock
         code={`curl -X POST ${app}${base}/payments \\
-  -H "Authorization: Bearer omh_YOUR_WRITE_KEY" \\
+  -H "Authorization: Bearer rt_YOUR_WRITE_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"txId":"order_1001","amount":29,"currency":"${currency}","ref":"<ranktape.ref() from the browser>"}'`}
       />

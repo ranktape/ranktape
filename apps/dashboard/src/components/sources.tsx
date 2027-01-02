@@ -15,6 +15,8 @@ import {
 } from './logos';
 import { Sign } from './Sign';
 
+/** Every platform, website and link that sent visitors: one row per place, with its real logo. */
+
 export type SourceKind = 'tracked' | 'page' | 'short' | 'site' | 'app' | 'in_app' | 'tag' | 'click' | 'direct';
 
 export interface SourceRow {
@@ -33,6 +35,7 @@ export interface SourceRow {
   first_seen: number;
   last_seen: number;
   new: boolean;
+  /** people in the days these are held against; missing when nobody was counting for all of them */
   before?: number;
 }
 
@@ -53,8 +56,10 @@ export interface SourcesData {
   rows: SourceRow[];
 }
 
+/** Shorter names on small labels. */
 export const shortName = (s: string) => s.replace(' (Twitter)', '').replace(/^Affiliate · /, '');
 
+/** The real logo of a platform or website. Anything we can't name shows what kind of traffic it is. */
 export function SourceLogo({
   source,
   host = '',
@@ -73,6 +78,8 @@ export function SourceLogo({
       </span>
     );
   if (hasBrand(source)) return <BrandIcon name={source} size={size} />;
+  // A place we know by name beats the family its address belongs to: NotebookLM is on google.com but isn't
+  // Google.
   const known = knownDomainFor(source);
   if (known) return <SiteIcon domain={known} size={size} />;
   const brand = brandForHost(host) ?? brandForHost(source);
@@ -86,6 +93,7 @@ export function SourceLogo({
   );
 }
 
+/** What a row is, in the fewest words. */
 export function describeRow(r: SourceRow): { title: ReactNode; note?: ReactNode; hint?: string } {
   const name = shortName(r.source);
   switch (r.kind) {
@@ -111,6 +119,8 @@ export function describeRow(r: SourceRow): { title: ReactNode; note?: ReactNode;
         hint: 'One specific post or message. Each one gets its own short address.',
       };
     case 'site':
+      // That the page is hidden is true of nearly every one: said on each line, it is noise. The hint tells
+      // who asks.
       return {
         title: name,
         note: r.campaign || undefined,
@@ -145,6 +155,10 @@ function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-[15px]">{children}</span>;
 }
 
+/**
+ * One place: logo, what it is, how many people it sent and how that moved, and what they paid. Opens the link
+ * when there is one.
+ */
 export function PlaceRow({
   r,
   max,
@@ -162,6 +176,7 @@ export function PlaceRow({
 }) {
   const { title, note, hint } = describeRow(r);
   const Tag = r.url ? 'a' : 'div';
+  // Landing on the home page says nothing. One thing beside the name: what it is, or where it led.
   const beside = note ?? (r.landing && r.landing !== '/' ? <Mono>→ {r.landing}</Mono> : null);
   return (
     <li style={{ '--i': i } as CSSProperties}>

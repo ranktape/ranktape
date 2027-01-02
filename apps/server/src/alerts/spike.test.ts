@@ -21,6 +21,7 @@ import {
   type History,
 } from './spike';
 
+/** A history of `days` days after a week of level, every block's busiest 15 minutes from `top(i)`. */
 const history = (days: number, top: (i: number) => number): History => {
   const tops = Array.from({ length: LEVEL_BLOCKS + days * BLOCKS_PER_DAY }, (_, i) => top(i));
   return { from: 1000, to: 1000 + tops.length, since: 1000, tops };
@@ -29,6 +30,7 @@ const history = (days: number, top: (i: number) => number): History => {
 describe('the learned line', () => {
   test('the rank keeps the expected false alarms at or under 1 a month: none under 30 days, 3 of 90 days', () => {
     expect([rankFor(238), rankFor(239), rankFor(479), rankFor(HISTORY_BLOCKS)]).toEqual([0, 1, 2, 3]);
+    // 240 blocks a month × r / (n + 1) ≤ 1
     for (const n of [239, 300, 500, 720]) expect((240 * rankFor(n)) / (n + 1)).toBeLessThanOrEqual(1);
   });
 
@@ -40,6 +42,7 @@ describe('the learned line', () => {
   });
 
   test("it is the 3rd highest of 90 days' blocks, for the week's level", () => {
+    // Every block's busiest 15 minutes is 2, except four: 9, 8, 7 and 6 visits.
     const odd: Record<number, number> = { 100: 9, 200: 8, 300: 7, 400: 6 };
     const h = history(90, (i) =>
       i >= LEVEL_BLOCKS && odd[i - LEVEL_BLOCKS] !== undefined ? odd[i - LEVEL_BLOCKS]! : 2,
@@ -47,8 +50,10 @@ describe('the learned line', () => {
     const l = learn(h);
     expect(l.scores.length).toBe(HISTORY_BLOCKS);
     expect(l.rank).toBe(3);
+    // the week before each odd block was all 2s: level 2, so 7 visits score 8 / 3
     expect(l.bar).toBeCloseTo(scoreFor(7, 2), 10);
     expect(l.level).toBe(2);
+    // Now (level 2), 7 visits are not above it, 8 are.
     expect([overLine(l, 7), overLine(l, 8), needs(l)]).toEqual([false, true, 8]);
   });
 
@@ -62,6 +67,8 @@ describe('the learned line', () => {
   });
 
   test('a site that grew is judged by its own level now, not by its quieter past', () => {
+    // 83 days at 10 (three blocks of 14), then a last week at 20. Counted in visits alone, the line would be
+    // 20 and 25 visits would set it off every busy hour; for the level now, 25 is only 25% over and doesn't.
     const h = history(90, (i) => (i >= LEVEL_BLOCKS + 83 * BLOCKS_PER_DAY ? 20 : 10));
     h.tops[LEVEL_BLOCKS + 40] = 14;
     h.tops[LEVEL_BLOCKS + 41] = 14;
@@ -141,13 +148,16 @@ describe("the owner's own numbers", () => {
     ).alert;
     expect(own.config).toEqual({ own: true, factor: 2, minVisitors: 7 });
     expect(alertView(own).config).toEqual({ own: true, factor: 2, minVisitors: 7 });
+    // Back to the learned line from the screen.
     expect((await updateAlert(site, own.id, { config: { own: false } })).alert.config).toEqual({});
+    // An alert the old form saved: 3× and 20, never chosen.
     await db.run(
       'UPDATE alerts SET config = ? WHERE id = ?',
       JSON.stringify({ factor: 3, minVisitors: 20 }),
       learned.id,
     );
     expect(alertView((await getAlert(site.id, learned.id))!).config).toEqual({ own: false });
+    // One the owner changed then: kept.
     await db.run(
       'UPDATE alerts SET config = ? WHERE id = ?',
       JSON.stringify({ factor: 5, minVisitors: 20 }),

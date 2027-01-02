@@ -27,8 +27,10 @@ describe('an AI app finds us by itself', () => {
     ]);
     const said = (await card.json()) as ReturnType<typeof serverCard>;
     expect(said.remotes[0]!.url).toBe(`${config.appUrl}/mcp`);
+    // The standard's own limits.
     expect(said.name).toMatch(/^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/);
     expect(said.description.length).toBeLessThanOrEqual(100);
+    // A card never lists the tools: an app asks for those once it is let in.
     expect(Object.keys(said).sort()).toEqual([
       '$schema',
       'description',
@@ -87,6 +89,7 @@ describe('an AI app finds us by itself', () => {
       const res = await get(path);
       expect([path, res.status, res.headers.get('content-type')?.startsWith('text/plain')]).toEqual([path, 404, true]);
     }
+    // Where a password manager sends somebody who wants a new password, and where a hole is reported.
     const to = async (path: string) => {
       const r = await get(path);
       return [r.status, r.headers.get('location')];
@@ -95,6 +98,7 @@ describe('an AI app finds us by itself', () => {
     expect(await to('/.well-known/security.txt')).toEqual([302, 'https://ranktape.com/.well-known/security.txt']);
     for (const path of ['/openapi.json', '/sitemap.xml', '/.env', '/.git/config', '/wp-login.php', '/a/b.yaml'])
       expect([path, askedForFile(path)]).toEqual([path, true]);
+    // The app's own addresses, a share or a client's report among them, are pages.
     for (const path of ['/', '/login', '/share/shop.zip', '/r/a.b', '/admin/people', '/signup'])
       expect([path, askedForFile(path)]).toEqual([path, false]);
   });

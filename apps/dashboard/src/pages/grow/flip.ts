@@ -1,5 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
 
+/**
+ * One thing that moves from one place to another, instead of vanishing here and appearing there: a button
+ * that goes up into the question, and back. Everything with a `data-flip` name inside `box` slides from where
+ * it was seen last, even when it was still on its way.
+ */
 export function useFlip<T extends HTMLElement>(when: string): [React.RefObject<T | null>, remember: () => void] {
   const box = useRef<T | null>(null);
   const was = useRef(new Map<string, DOMRect>());
@@ -29,6 +34,7 @@ export function useFlip<T extends HTMLElement>(when: string): [React.RefObject<T
       }
       const [dx, dy] = [from.left - to.left, from.top - to.top];
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      // What goes from one row to the other passes over the rest.
       const far = Math.abs(dy) > 20;
       el.animate(
         [

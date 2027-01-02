@@ -188,6 +188,7 @@ describe('reading a real site', () => {
     expect(readCoverage('URL is unknown to Google')).toBe('unknown');
     expect(readCoverage('Page with redirect')).toBe('moved');
     expect(readCoverage('Excluded by noindex tag')).toBe('hidden');
+    // "not indexed" must never read as listed
     expect(readCoverage('Discovered - currently not indexed', '')).not.toBe('listed');
   });
 
@@ -256,6 +257,7 @@ describe('reading a real site', () => {
       NAMES,
       [],
     );
+    // Every search was read again for every page: seconds, with every website on the server waiting.
     expect(took()).toBeLessThan(400);
     expect([m.up.length, m.up[0]!.change]).toEqual([6, 15]);
   });
@@ -314,6 +316,7 @@ describe('the ladder', () => {
     expect(row('/where-is-the-clipboard').rung).toBe('have');
     expect(row('/copy-paste-not-working').rung).toBe('have');
     expect(row('/copy-and-paste-shortcut-keys').rung).toBe('shown');
+    // brand clicks on the home page don't make it "clicked by a stranger"
     expect(row('/').rung).toBe('shown');
   });
 
@@ -373,6 +376,7 @@ describe('searches', () => {
       };
       return findChances({ search: { ...search, queries: [row] }, checks: [], names: NAMES, serps: [] })[0]!.zone;
     };
+    // The list said "3" beside it while the count above said "Top 3: 0".
     expect([3, 3.3, 3.4].map(at)).toEqual(['winning', 'winning', 'winning']);
     expect([3.6, 20.4].map(at)).toEqual(['almost', 'almost']);
     expect([20.6, 40.4, 40.6].map(at)).toEqual(['reach', 'reach', 'far']);
@@ -531,6 +535,8 @@ describe('only you can do this', () => {
   };
 
   test('the product is said in one breath, whatever way its line was written', () => {
+    // The first is what our demo shop's message said wrong: "I make Acme Invoices an invoicing app … in
+    // India.. It might".
     expect(
       pitchOf('Acme Invoices', 'An invoicing app for freelancers and small agencies in India.', 'acme.example'),
     ).toBe('Acme Invoices, an invoicing app for freelancers and small agencies in India');
@@ -566,6 +572,7 @@ describe('only you can do this', () => {
       states: { 'map:plain.example': 'skip' },
     });
     const places = r.filter((x) => x.kind === 'map');
+    // zapier.com is above already, with its own page.
     expect(places.map((x) => x.id)).toEqual(['map:lists.example', 'map:plain.example']);
     expect(places[0]).toMatchObject({
       where: 'Lists',
@@ -693,12 +700,15 @@ describe('AI answers', () => {
     }).map((x) => x.question);
     expect(q).toContain('What is the best clipboard manager for windows?');
     expect(q).toContain('Which clipboard manager should I use, and why?');
+    // A search that doesn't name the kind of product, and a plural name, still read as questions.
     expect(q).toContain('What is the best launcher?');
     expect(q).toContain('What are the best pdf tools?');
+    // Each area's main rival, not just the first two of one list.
     expect(q).toContain('What are the best alternatives to Ditto?');
     expect(q).toContain('What are the best alternatives to Raycast?');
     expect(q).toContain('Acme vs Ditto: which is better?');
     expect(q).not.toContain('What are the best alternatives to Maccy?');
+    // A run asks only the first few: every area is among them.
     expect(q.slice(0, 3)).toEqual([
       'What is the best clipboard manager for windows?',
       'What is the best launcher?',
@@ -758,6 +768,8 @@ describe('AI answers', () => {
       ],
       'ClipFen',
     );
+    // Newest per question per AI: 4 of them, 3 named, 1 recommended. One rose and one fell, so nothing moved
+    // overall.
     expect(s.now).toMatchObject({ asked: 4, named: 3, recommended: 1, moved: 0, lastAt: 8 * day });
     expect(s.now.engines.sort()).toEqual(['ChatGPT', 'Claude']);
     const best = s.questions.find((q) => q.question === 'Best app?')!;
@@ -831,6 +843,7 @@ describe('AI answers', () => {
       linksYou: true,
       rivals: [],
     });
+    // a word inside another word is not a mention
     expect(readMentions('we love pasteboards', [], ['Paste'], 'p.com', ['Paste']).rivals).toEqual([]);
   });
 });
@@ -886,6 +899,7 @@ describe('a writing brief', () => {
       evidence: null,
       yours: null,
     });
+    // With no source found, the rule says where to look, and never offers one.
     expect(b.rules.join(' ')).toContain('Go to the original');
     expect(b.rules.join(' ')).not.toContain('sources listed here');
   });
@@ -1163,6 +1177,7 @@ describe('opening a page', () => {
       answer(200, 'https://clipfen.com/copy', html)) as Fetcher);
     expect(c).toMatchObject({ page: '/copy', title: 'Copy Paste', h1: 'Copy', hidden: false });
     expect(c.links).toEqual(['/guide']);
+    // The menu and the footer are kept apart: a page only they lead to is found, and weighs little.
     expect(c.menu).toEqual(['/menu', '/foot']);
   });
 

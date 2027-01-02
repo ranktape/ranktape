@@ -4,27 +4,48 @@ import { config } from '../config';
 import { randomToken } from '../lib/crypto';
 import { integrationFor, integrationHidden, saveIntegration, setIntegrationStatus } from '../revenue/integrations';
 
+/**
+ * One press on Connect, for every company that lets another app ask its own sign-in page (OAuth 2.1). The
+ * owner signs in there, says yes there, and comes back; no password and no key passes through here.
+ *
+ * What keeps it safe, in the order it happens:
+ * - the addresses are written in this repo, one set per company: nothing the browser brings can change where a code or
+ *   a key is sent, and each company has its own way back, so one company's answer can't be played at another's;
+ * - the state is ours, random, used once, and names the person: only the person who pressed Connect can finish it;
+ * - PKCE (S256): a code somebody copied on its way back is worth nothing without a word that never left this server;
+ * - a company's token address may not redirect, and what it answers is never written to a log;
+ * - what we keep is sealed (integrations, a name ending in Enc) and given back to the company on Disconnect.
+ */
+
 export interface App {
   id: string;
   name: string;
   authorize: string;
   token: string;
+  /** what we ask to see; empty when the company fixes it on the app itself (Supabase, GitHub) */
   scopes: string[];
+  /** how we say who we are: in the form, in a header, or not at all (an app with no secret) */
   says: 'form' | 'basic' | 'nothing';
+  /** null: this server has no app at that company yet */
   client: () => { id: string; secret?: string } | null;
+  /** give the lasting key back when the owner disconnects */
   giveBack?: (grant: Grant, client: { id: string; secret?: string }) => { url: string; init: RequestInit };
 }
 
 export interface Grant {
   access: string;
   refresh: string | null;
+  /** when the access key stops working (ms) */
   until: number;
 }
 
+/** The company no longer knows this sign-in: the owner took it back there, or it ran out. */
 export class SignedOut extends Error {}
 
+/** How this file reaches a company (tests put a stand-in here). */
 export const signinNet = { fetch: (input: string, init?: RequestInit): Promise<Response> => fetch(input, init) };
 
+/** Each company's own way back, so an answer meant for one can never be used for another. */
 export const backUrl = (app: App): string => `${config.appUrl}/api/auth/apps/${app.id}/back`;
 
 export interface Started {
@@ -42,6 +63,7 @@ export function startState(app: App, siteId: string, userId: string, verifier: s
   return createToken('oauth_state', STATE_MS, { data });
 }
 
+/** The company's own page, where the owner says yes. */
 export async function signInUrl(app: App, siteId: string, userId: string): Promise<string> {
   const client = app.client();
   if (!client) throw new Error(`${app.name} is not switched on for this server yet.`);
@@ -86,6 +108,7 @@ async function askToken(app: App, fields: Record<string, string>, now: number): 
     expires_in?: unknown;
     error?: unknown;
   };
+  // GitHub says its errors with a 200.
   const error = typeof said.error === 'string' ? said.error.replace(/[^a-z_]/gi, '').slice(0, 40) : '';
   if (error === 'invalid_grant' || error === 'bad_refresh_token' || error === 'bad_verification_code')
     throw new SignedOut(`${app.name} no longer knows this sign-in.`);
@@ -99,6 +122,7 @@ async function askToken(app: App, fields: Record<string, string>, now: number): 
   };
 }
 
+/** The code the owner came back with, swapped once for a sign-in. */
 export const swapCode = (app: App, code: string, verifier: string, now = Date.now()): Promise<Grant> =>
   askToken(app, { grant_type: 'authorization_code', code, redirect_uri: backUrl(app), code_verifier: verifier }, now);
 
@@ -126,10 +150,13 @@ async function renew(
   try {
     if (!had.refresh) throw new SignedOut(`${app.name} signed us out.`);
     const next = await askToken(app, { grant_type: 'refresh_token', refresh_token: had.refresh }, now);
+    // A company that doesn't send a new lasting key means the old one goes on working.
     await saveIntegration(siteId, app.id, { hidden: sealGrant({ ...next, refresh: next.refresh ?? had.refresh }) });
     return next.access;
   } catch (e) {
     if (!(e instanceof SignedOut)) throw e;
+    // A lasting key works once. The other copy of this server may have just used it: what it saved is the
+    // good one.
     await Bun.sleep(wait);
     const saved = await openGrant(integrationId);
     if (saved && saved.refresh !== had.refresh && saved.until - now > MARGIN_MS) return saved.access;
@@ -140,6 +167,7 @@ async function renew(
 
 const MARGIN_MS = 2 * 60_000;
 
+/** A key that works now for this site's sign-in, renewed when it's about to end, by one asker at a time. */
 export async function accessFor(app: App, siteId: string, now = Date.now(), wait = 2000): Promise<string> {
   const i = await integrationFor(siteId, app.id);
   const grant = i ? await openGrant(i.id) : null;
@@ -153,6 +181,7 @@ export async function accessFor(app: App, siteId: string, now = Date.now(), wait
   return p;
 }
 
+/** Hand the sign-in back to the company. False when it couldn't be told (it runs out there by itself). */
 export async function giveBack(app: App, siteId: string): Promise<boolean> {
   const i = await integrationFor(siteId, app.id);
   const grant = i ? await openGrant(i.id) : null;
@@ -173,6 +202,7 @@ export async function giveBackGrant(app: App, grant: Grant): Promise<boolean> {
   }
 }
 
+/** The host of an address or a bare domain, as people compare them: small letters, no www. */
 export function hostOf(raw: unknown): string {
   const text = typeof raw === 'string' ? raw.trim() : '';
   if (!text) return '';

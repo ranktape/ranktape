@@ -11,14 +11,26 @@ import { addTools, toolArgs, ToolError } from '../mcp/server';
 import { startWebTest, testJob } from './jobs';
 import { library } from './traffic';
 
+/**
+ * What a site offers, area by area. One product is often several markets: a clipboard app that is also a
+ * launcher, a dictation tool and a PDF tool competes in each, with its own searches and its own rivals. The
+ * owner's AI writes this after reading every page of the site; every part of Grow then works per area (the
+ * rivals a test opens, the questions put to AIs, the searches a run looks up). It is never guessed by us, and
+ * it is the same for every site: a site with one product simply has one area.
+ */
+
 interface ProfileRival {
   name: string;
+  /** the rival's own site, as the AI found it: "https://maccy.app/", not a guess from its name */
   url: string;
 }
 
 interface ProductArea {
+  /** the kind of product, the way a buyer would say it: "clipboard manager" */
   name: string;
+  /** what people type to find a product like this one: "clipboard manager for windows" */
   searches: string[];
+  /** the site's own pages about this area, as paths */
   pages: string[];
   rivals: ProfileRival[];
 }
@@ -27,12 +39,16 @@ export interface ProductProfile {
   at: number;
   by: 'ai' | 'person';
   agent?: string;
+  /** one line: what the site offers */
   oneLine: string;
   audience: string;
+  /** what the site does that its rivals don't, in a few words each */
   unique: string[];
+  /** most important first: the first area is what the site is mainly known for */
   areas: ProductArea[];
 }
 
+/** After this long the site has likely changed: a run asks the AI to read it again. */
 export const PROFILE_STALE_MS = 60 * 86_400_000;
 const MAX_AREAS = 10;
 
@@ -47,6 +63,7 @@ const unique = <T>(items: T[], key: (t: T) => string) => {
   });
 };
 
+/** A page of this site as a path. Another site's address, or anything that isn't an address, is left out. */
 function pathOn(site: Site, raw: string): string | null {
   const t = raw.trim();
   if (t.startsWith('/')) {
@@ -64,6 +81,7 @@ function pathOn(site: Site, raw: string): string | null {
   }
 }
 
+/** A rival's own address. The site itself, or something that isn't a web address, is left out. */
 function rivalUrl(site: Site, raw: string): string | null {
   try {
     const u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`);
@@ -83,6 +101,10 @@ interface ProfileInput {
   areas: Array<{ name: string; searches?: string[]; pages?: string[]; rivals?: Array<{ name: string; url: string }> }>;
 }
 
+/**
+ * What is kept of what an AI sent: trimmed, duplicates removed, only this site's pages and only real
+ * addresses.
+ */
 export function normalizeProfile(
   site: Site,
   input: ProfileInput,
@@ -135,13 +157,28 @@ export async function getProfile(siteId: string): Promise<ProductProfile | null>
   return p && Array.isArray(p.areas) && p.areas.length ? p : null;
 }
 
+/**
+ * What happens once a map is saved (an open run adds the areas, the rivals screen looks at the new rivals),
+ * kept here so nothing imports in a circle. A save waits for each, so the AI's next call already sees what
+ * changed.
+ */
 type AfterSave = (site: Site, profile: ProductProfile) => void | Promise<void>;
 const afterSave: AfterSave[] = [];
+/**
+ * Call it from the top of a file this one doesn't load (run.ts, checkout.ts): traffic.ts and jobs.ts run
+ * before it.
+ */
 export const onProfileSaved = (fn: AfterSave): void => void afterSave.push(fn);
 
+/**
+ * A new map changes what a test compares and fills in (each area's rivals, their prices, the words only this
+ * site says, the sentence): the next test starts at once, so every card on Rivals uses the map within a
+ * minute. It counts against the same few tests an hour as the owner's own presses.
+ */
 onProfileSaved((site) => {
   if (process.env.NODE_ENV === 'test' || site.domain.endsWith('.local')) return;
   void (async () => {
+    // A test already waiting or running picks up the new map when it starts; asking again adds nothing.
     if ((await testJob(site.id)) || !limits.growTest.take(site.id)) return;
     await startWebTest(site);
   })().catch((e: Error) => console.error('[grow] test after a new map', site.domain, e.message));
@@ -169,6 +206,10 @@ export async function saveProfile(
   return profile;
 }
 
+/**
+ * Every rival in the profile, the first of each area before anyone's second: a test opens only a few, and
+ * each area should have its main rival among them.
+ */
 export function profileRivals(p: ProductProfile): ProfileRival[] {
   const out: ProfileRival[] = [];
   const longest = Math.max(0, ...p.areas.map((a) => a.rivals.length));
@@ -176,6 +217,7 @@ export function profileRivals(p: ProductProfile): ProfileRival[] {
   return unique(out, (r) => r.name.toLowerCase());
 }
 
+/** The test's context with the profile in it. */
 export function contextWith(ctx: SiteContext, p: ProductProfile | null): SiteContext {
   if (!p) return ctx;
   const theirs = (ctx.rivals ?? []).map((r) => (typeof r === 'string' ? { name: r } : r));
@@ -189,6 +231,7 @@ export function contextWith(ctx: SiteContext, p: ProductProfile | null): SiteCon
   };
 }
 
+/** Which area each rival belongs to, by name, for screens that list rivals. */
 export function areaOfRival(p: ProductProfile | null): Map<string, string> {
   const m = new Map<string, string>();
   for (const a of p?.areas ?? [])
@@ -196,6 +239,7 @@ export function areaOfRival(p: ProductProfile | null): Map<string, string> {
   return m;
 }
 
+/** How to make the map, for an AI with RankTape's tools (mcp) or in a terminal (cli). */
 export const profileHow = (via: 'mcp' | 'cli'): string =>
   `Read every page of the site first: its sitemap (sitemap.xml) lists them, and ${via === 'mcp' ? "get_site_test has each page's title and heading" : "when you work in the site's code, every page is there too"}. ${MAP_STEPS}`;
 
@@ -204,6 +248,7 @@ const MAP_STEPS =
 
 const PROFILE_HOW = profileHow('mcp');
 
+/** What a map is made of: the same for RankTape's tools and for a terminal. */
 const profileFields = {
   agent: z.string().max(60).optional().describe('Your name, like "Claude"'),
   oneLine: z.string().max(240).optional().describe('What the site offers, in one line'),
@@ -240,8 +285,10 @@ const profileFields = {
 };
 const profileBody = z.object(profileFields);
 
+/** Saving starts work (an open run adds the areas, the rivals are looked at): a few times a minute is plenty. */
 const SAVES_TOO_OFTEN = 'The map was saved moments ago. Wait a minute, then send it again.';
 
+/** For a terminal: `ranktape grow map` reads the map, `ranktape grow map save` sends one. */
 export const profileRoutes = new Hono<AppEnv>();
 
 profileRoutes.get('/:site/grow/profile', async (c) => {

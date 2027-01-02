@@ -1,17 +1,32 @@
 import { Database } from 'bun:sqlite';
 import { deflateSync, inflateSync } from 'node:zlib';
 
+/**
+ * Where every website sits in every old copy of the web.
+ *
+ * Common Crawl keeps about 130 copies of the web, 2008 to last month (https://commoncrawl.org). Each has a
+ * sorted index of the pages it holds, cut into blocks of 3,000 lines, and one file (`cluster.idx`, about 120
+ * MB) that names the first line of every block. We read that file once per copy, whole, and keep only what
+ * finds a block again: about 15 MB. From then on, one website's lines in one copy cost one small read,
+ * instead of a search with a dozen.
+ *
+ * Old copies never change, so nothing here is ever read twice.
+ */
+
 export const copyNo = (id: string): number => Number(id.replace(/^CC-MAIN-(\d{4})-(\d{2})$/, '$1$2'));
 export const copyId = (no: number): string => `CC-MAIN-${Math.floor(no / 100)}-${String(no % 100).padStart(2, '0')}`;
 
 export interface Block {
+  /** the first line's address, turned round ("com,example)/blog"), which is how the index is sorted */
   key: string;
   file: string;
   from: number;
   long: number;
 }
 
+/** Blocks kept together. One lookup unpacks one or two of these. */
 const TOGETHER = 256;
+/** An address longer than this is cut: only the start is ever compared. */
 const KEY = 100;
 
 export function openCatalogue(path: string): Database {
@@ -25,9 +40,14 @@ export function openCatalogue(path: string): Database {
   return db;
 }
 
+/** The copies that can be looked in, oldest first. */
 export const copiesIn = (db: Database): number[] =>
   (db.query('SELECT no FROM copy ORDER BY no').all() as { no: number }[]).map((r) => r.no);
 
+/**
+ * Keep one copy's catalogue from its `cluster.idx`, read as it streams in. A copy that broke off halfway
+ * leaves nothing.
+ */
 export async function addCopy(db: Database, no: number, index: AsyncIterable<Uint8Array>): Promise<number> {
   db.query('DELETE FROM part WHERE no = ?').run(no);
   const put = db.query('INSERT INTO part (no, first, body) VALUES (?, ?, ?)');
@@ -48,6 +68,7 @@ export async function addCopy(db: Database, no: number, index: AsyncIterable<Uin
     if (ready.length >= 200) save();
   };
   const one = (line: string) => {
+    // "com,example)/blog 20241201120000<TAB>cdx-00012.gz<TAB>offset<TAB>length<TAB>number"
     const [head, name, from, long] = line.split('\t');
     if (!name || !long) throw new Error(`the index of ${no} has a line we can't read: ${line.slice(0, 80)}`);
     const key = head!.slice(0, head!.lastIndexOf(' ')).slice(0, KEY);
@@ -88,8 +109,17 @@ function unpack(body: Uint8Array): Block[] {
   });
 }
 
+/**
+ * Parts read for one site in one copy: about 2,000 blocks, 6 million pages. A bigger site is counted, not
+ * listed.
+ */
 const PARTS = 8;
 
+/**
+ * The blocks that can hold addresses from `lo` up to, not including, `hi`: the one that starts just before
+ * `lo`, and all that start in between. `more` says how many blocks were left out because the site is
+ * enormous.
+ */
 export function find(db: Database, no: number, lo: string, hi: string): { blocks: Block[]; more: number } {
   const before = db
     .query('SELECT body FROM part WHERE no = ? AND first < ? ORDER BY first DESC LIMIT 1')

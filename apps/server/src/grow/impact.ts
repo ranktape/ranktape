@@ -4,6 +4,11 @@ import { NET_REVENUE } from '../analytics/money';
 import { OPENED_PAGE } from '../analytics/counted';
 import { addDays, daysFrom } from '../gsc/fresh';
 
+/**
+ * Did traffic actually move? The same number of days before and after a moment (a test, or a deploy), from
+ * real visits. Search engines and AI tools take time to react, so this says "too early" for the first week,
+ * and it never claims the change caused the difference: many things can move traffic.
+ */
 export interface ImpactSide {
   visitors: number;
   google: number;
@@ -20,6 +25,10 @@ export interface Impact {
   before: ImpactSide;
   after: ImpactSide;
   hasSearchConsole: boolean;
+  /**
+   * the days of Google's numbers compared on each side: only days Google called final, so it can be fewer
+   * than `days`
+   */
   searchDays: number;
 }
 
@@ -47,6 +56,12 @@ async function side(site: Site, from: number, to: number): Promise<Omit<ImpactSi
 
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 
+/**
+ * Google's days to compare: the after side stops at the last day Google called final, and the before side has
+ * the same number of days. Google's newest days are still being counted (2-3 days behind), so comparing whole
+ * windows would set a part-counted end against a whole beginning: a drop that isn't there. `lastFinal` null:
+ * no final day yet.
+ */
 export function searchSides(
   since: number,
   days: number,

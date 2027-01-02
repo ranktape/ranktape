@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react';
 import { compact, money } from '../format';
 
+/**
+ * When people come: a week as 7 rows × 24 hours. Brighter = more visits (one hue, light → dark, so it reads
+ * at a glance). Point at or tap a square for the number; the best hour carries a small lit LED.
+ */
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STEPS = ['var(--q1)', 'var(--q2)', 'var(--q3)', 'var(--q4)', 'var(--q5)', 'var(--q6)', 'var(--q7)'];
 
@@ -49,6 +53,7 @@ export function Rhythm({
                   {DAYS[d]}
                 </div>
                 {row.map((c, h) => {
+                  // Square-root scale: one launch-day spike shouldn't make every other hour look empty.
                   const k = c.visits ? Math.min(6, Math.floor(Math.sqrt(c.visits / max) * 6.999)) : -1;
                   const isBest = best && best.d - 1 === d && best.h === h;
                   const isPick = pick?.d === d && pick.h === h;

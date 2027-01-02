@@ -15,6 +15,16 @@ import { Sign } from './Sign';
 import { openGroup } from './open';
 import { CardBody } from './ui';
 
+/**
+ * Where the site stands, as two pictures anyone can read:
+ *
+ *   the climb      Google. Four rings (how healthy the site is, how much of it Google and AI can use), then every search
+ *                  as a ball on the stairs to first place, moving from where it stood before to where it stands now.
+ *   the platforms  AI. One cell per app: people it sent, how that changed, and how many pages they came to.
+ *
+ * The numbers: apps/server/src/analytics/standing.ts. What we don't know is said, never drawn as a zero.
+ */
+
 export type StepId = 'back' | 'two' | 'one' | 'three' | 'first';
 export interface Dot {
   q: string;
@@ -37,6 +47,7 @@ interface Rings {
   score: { value: number; before: number | null; fixes: number } | null;
   pages: { listed: number; of: number } | null;
   doors: { open: number; of: number } | null;
+  /** the last test never got in */
   shut?: boolean;
 }
 interface Platform {
@@ -53,6 +64,12 @@ export interface Platforms {
   google: { clicks: number; before: number | null; shown: number; pages: number; pagesBefore: number | null } | null;
 }
 
+// small pieces
+
+/**
+ * How many more or fewer than before, as a number: "+2" searches on page one, "+3" points of health. Nothing
+ * when nothing moved.
+ */
 function Plus({ now, before }: { now: number; before: number | null }) {
   if (before === null || now === before) return null;
   return (
@@ -66,6 +83,10 @@ function Plus({ now, before }: { now: number; before: number | null }) {
   );
 }
 
+/**
+ * One ring: a number out of a whole and what it counts. Its colour says how good that is. Press it for the
+ * page behind it.
+ */
 function Gauge({
   value,
   text,
@@ -106,6 +127,8 @@ function Gauge({
   );
 }
 
+// the climb
+
 const STEP_WORDS: Record<StepId, [string, string]> = {
   back: ['Page 3+', '3+'],
   two: ['Page two', 'Page 2'],
@@ -114,6 +137,10 @@ const STEP_WORDS: Record<StepId, [string, string]> = {
   first: ['First', '#1'],
 };
 
+/**
+ * `part`: on a phone, and in Simple, its two halves stand apart: the rings are the website's own state, the
+ * road is its searches.
+ */
 export function ClimbCard({ i = 2, part, bare = false }: { i?: number; part?: 'rings' | 'road'; bare?: boolean }) {
   const { base, qs, isShare, canEdit } = useApp();
   const near = useOnscreen<HTMLElement>(part ? `climb-${part}` : 'climb');
@@ -124,6 +151,7 @@ export function ClimbCard({ i = 2, part, bare = false }: { i?: number; part?: 'r
   const topBefore = c ? c.steps.first.before + c.steps.three.before + c.steps.one.before : 0;
   const go = (tab: string) => (isShare ? undefined : () => navigate({ view: 'grow', params: { tab } }));
   const rings = Boolean(r || c) && part !== 'road';
+  // A share link has no way to connect anything, and an empty road says nothing to it.
   if (isShare && d.data && !c) return null;
   if (part === 'rings' && d.data && !rings) return null;
   const title = part === 'rings' ? 'Your website' : 'Your climb to #1';
@@ -229,6 +257,7 @@ const Whole = ({ n }: { n: number }) => (
   </>
 );
 
+/** Quiet balls on the stairs before Google is connected: a picture of what will be here, never a number. */
 const SOON: Dot[] = [
   [28, 5],
   [18, 9],
@@ -242,6 +271,7 @@ const SOON: Dot[] = [
   [1, 9],
 ].map(([place, shown], i) => ({ q: String(i), place: place!, was: place!, shown: shown! ** 2, clicks: 0, page: '' }));
 
+/** Room kept free over the two lowest steps for the search to work on next. */
 const SKY = 92;
 
 function Road({ c, onNext, flush = false }: { c: Climb | null; onNext?: () => void; flush?: boolean }) {
@@ -251,12 +281,14 @@ function Road({ c, onNext, flush = false }: { c: Climb | null; onNext?: () => vo
   const h = phone ? 236 : 316;
   useLayoutEffect(() => {
     const el = box.current!;
-    const measure = () => setW(el.clientWidth);
+    const measure = () => el.clientWidth && setW(el.clientWidth);
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // The balls start where each search stood before, and roll to where it stands now: the change is seen, not
+  // read.
   const [arrived, setArrived] = useState(false);
   useEffect(() => {
     if (!w || arrived) return;
@@ -265,6 +297,8 @@ function Road({ c, onNext, flush = false }: { c: Climb | null; onNext?: () => vo
   }, [w, arrived]);
   const [on, setOn] = useState<string | null>(null);
   const next = c ? nextWords(c) : null;
+  // The words stand in the empty sky over the lowest steps; on a narrow screen there is no sky to spare, so
+  // under it.
   const sky = Boolean(next) && w >= 760;
   const steps = stairs(w, h);
   const skyWide = (steps[2]?.x ?? 0) - 20;
@@ -272,6 +306,7 @@ function Road({ c, onNext, flush = false }: { c: Climb | null; onNext?: () => vo
     () => (w ? balls((c?.dots ?? SOON).slice(0, phone ? 26 : 60), w, h, phone ? 17 : 31, sky ? SKY : 0) : []),
     [c, w, h, phone, sky],
   );
+  // On a phone the top step is narrow: a smaller flag at its far edge leaves the balls their room.
   const flag = { x: w - (phone ? 7 : 30), y: steps.at(-1)!.y, tall: phone ? 30 : 46, wide: phone ? 13 : 28 };
   const said = useMemo(
     () =>
@@ -405,6 +440,10 @@ function Road({ c, onNext, flush = false }: { c: Climb | null; onNext?: () => vo
   );
 }
 
+/**
+ * The one search to work on now, and how far it has to go. Its ball wears the same ring; pointing at the
+ * words points at the ball.
+ */
 function NextStep({
   title,
   q,
@@ -441,6 +480,7 @@ function NextStep({
   );
 }
 
+/** What the climb is for: a flag on the top step. */
 function Flag({ x, y, tall, wide }: { x: number; y: number; tall: number; wide: number }) {
   const top = y - tall;
   return (
@@ -454,15 +494,18 @@ function Flag({ x, y, tall, wide }: { x: number; y: number; tall: number; wide: 
   );
 }
 
+/** One step: round where it stands free, square where the next one begins. */
 function stairPath(x: number, y: number, w: number, h: number, i: number, n: number): string {
   const r = 10;
   const l = i === 0 ? r : 0;
   const right = i === n - 1 ? r : 0;
+  // The top left corner is always free (the step before is lower); the top right only at the summit.
   return `M${x} ${y + r}a${r} ${r} 0 0 1 ${r} ${-r}H${x + w - right}${right ? `a${r} ${r} 0 0 1 ${r} ${r}` : ''}V${h - right}${right ? `a${r} ${r} 0 0 1 ${-r} ${r}` : ''}H${x + l}${l ? `a${r} ${r} 0 0 1 ${-r} ${-r}` : ''}Z`;
 }
 
 const RUNGS: StepId[] = ['back', 'two', 'one', 'three', 'first'];
 
+/** A place on Google with the same five steps beside it, small: how far up the stairs this search stands. */
 export function PlaceMark({ place }: { place: number }) {
   const at = ROAD.findIndex((s) => place >= s.to && (place < s.from || s.id === 'back'));
   const lit = at < 0 ? RUNGS.length - 1 : at;
@@ -478,24 +521,33 @@ export function PlaceMark({ place }: { place: number }) {
   );
 }
 
+// the platforms
+
 const ALWAYS = ['ChatGPT', 'Gemini', 'Perplexity', 'Claude', 'Copilot', 'Grok'];
 const GOOGLE_SAYS =
   "Clicks from Google's own AI answers, as Search Console counts them. Google shares them two days late.";
 
+/** `earned`: a line of money under each app, for the AI page, once any of them has brought some. */
 export function PlatformsCard({ i = 3, earned = false }: { i?: number; earned?: boolean }) {
   const { base, site, route, isShare, canEdit } = useApp();
   const near = useOnscreen<HTMLElement>(earned ? 'platforms-paid' : 'platforms');
   const d = useData<Platforms>(`${base}/platforms?${statsQuery(route, {})}`, undefined, near.where);
   const p = d.data;
+  // Before the first visit from any AI there is nothing to compare with, and "+126" would only repeat the
+  // number.
   const than = (n: number) => (p && p.all.before > 0 ? n : null);
   const see = (name: string) =>
     isShare ? navigate({ filters: { ...route.filters, ai_engine: name } }) : openGroup('ai_engine', name);
   const sent = new Map((p?.each ?? []).map((x) => [x.name, x]));
+  // Google's AI answers are counted by Google itself, so the few of its visitors we can tell apart are not
+  // shown twice.
   const own = sent.get('Google AI');
   const list = [
     ...(p?.each ?? []).filter((x) => x.name !== 'Google AI').map((x) => x.name),
     ...ALWAYS.filter((n) => !sent.has(n)),
   ].slice(0, 6);
+  // One nobody has come from yet is a dash. Several are one place together, and each gets its own when
+  // somebody does.
   const came = (name: string) => Boolean(sent.get(name)?.people || sent.get(name)?.before);
   const quiet = list.filter((n) => !came(n));
   const cells = quiet.length > 1 ? list.filter(came) : list;
@@ -594,6 +646,7 @@ export function PlatformsCard({ i = 3, earned = false }: { i?: number; earned?: 
   );
 }
 
+/** The apps nobody has come from yet, in the room that is left beside the others. */
 function Quiet({ names: of, beside }: { names: string[]; beside: number }) {
   return (
     <div
@@ -614,6 +667,10 @@ function Quiet({ names: of, beside }: { names: string[]; beside: number }) {
   );
 }
 
+/**
+ * One app or platform: its mark, how many people, and how that moved. What else is known says itself to
+ * whoever points at it.
+ */
 export function Cell({
   name,
   icon,

@@ -4,6 +4,7 @@ import { PLATFORMS, askHandle } from './handles';
 import { forgetHidden, verdict, type Score } from './hidden';
 import { labelledSet, madeUpNames } from './labelled-names';
 
+/** Made-up names asked each week, a different slice of the hundred each time. */
 const MADE_UP_PER_WEEK = 20;
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -15,8 +16,13 @@ export interface Question {
   name: string;
   label: State;
 }
+/**
+ * clear: answers that said taken or free; correct: those that matched the label; wrong: each that didn't, so
+ * a person can look (the label may be the one that's stale).
+ */
 type SourceScore = Score;
 
+/** This week's questions for one platform: every hand label for it, and twenty of the made-up names. */
 export function questionsFor(platform: string, week: number): Question[] {
   const p = PLATFORMS.find((x) => x.id === platform);
   if (!p?.check) return [];
@@ -40,6 +46,7 @@ export function score(source: string, answers: Array<Question & { got: State | n
   return { source, asked: answers.length, clear: clear.length, correct: clear.length - wrong.length, wrong };
 }
 
+/** Asks one platform its questions, one at a time with its usual pause. */
 export async function measure(platform: string, week: number): Promise<SourceScore> {
   const answers: Array<Question & { got: State | null }> = [];
   for (const q of questionsFor(platform, week))
@@ -47,6 +54,7 @@ export async function measure(platform: string, week: number): Promise<SourceSco
   return score(platform, answers);
 }
 
+/** Every platform we ask, side by side (each has its own line, so they don't wait on each other). */
 export function measureAll(week: number, only?: string[]): Promise<SourceScore[]> {
   return Promise.all(
     PLATFORMS.filter((p) => p.check && (!only || only.includes(p.id))).map((p) => measure(p.id, week)),
@@ -74,6 +82,7 @@ export async function saveScores(scores: SourceScore[], now = Date.now()): Promi
   forgetHidden();
 }
 
+// GitHub without a key is asked once a minute: its 35 questions take about 35 minutes.
 defineJob('name-accuracy', {
   run: async () => saveScores(await measureAll(weekOf(Date.now()))),
   concurrency: 1,
@@ -82,6 +91,7 @@ defineJob('name-accuracy', {
   timeoutMs: 90 * 60_000,
 });
 
+/** Once a week: the job's name is the week, so however many servers ask, it runs once. */
 export async function planAccuracy(now = Date.now()): Promise<boolean> {
   const last = await db.get<{ at: number | null }>('SELECT max(measured_at) AS at FROM source_accuracy');
   if (last?.at && now - Number(last.at) < WEEK) return false;

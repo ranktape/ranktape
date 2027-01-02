@@ -22,10 +22,17 @@ import { reach } from './tapeMarks';
 import { Item, useItems } from './TrafficOutside';
 import { BTN, ShowAll } from './trafficKit';
 
+/**
+ * The domain: how many people it brings (Performance.tsx), and how strong it is. One tape measure of the
+ * whole web says where it stands and what each next link would do; under it the next links to get, and by
+ * name who makes it strong today.
+ */
+
 type Next = NextLink & { item: Recommend };
 
 const at = (place: number) => `#${place.toLocaleString('en-US')}`;
 const websites = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'website links' : 'websites link'}`;
+/** wikipedia.org goes by its name. */
 const KNOWN: Record<string, string> = {
   'wikipedia.org': 'Wikipedia',
   'producthunt.com': 'Product Hunt',
@@ -42,6 +49,10 @@ function What({ d }: { d: KeptDomain }) {
   );
 }
 
+/**
+ * How many places it gained or lost: in a week, or by what came after the map while it has been watched for
+ * less.
+ */
 function Moved({ d, week }: { d: KeptDomain; week: number | null }) {
   const now = d.now.place;
   if (now === null) return null;
@@ -53,6 +64,7 @@ function Moved({ d, week }: { d: KeptDomain; week: number | null }) {
   if (young && d.base.place === null) return <span className="badge badge-good">Your first place</span>;
   if (young && d.base.place !== null && d.base.place > now)
     return places(d.base.place, young === 1 ? 'places, from 1 new link' : `places, from ${young} new links`);
+  // Every website moves a little when the map is drawn again: only more than the others did is said.
   const map = d.past.find((p) => p.place !== null);
   return map && (d.move === 'up' || d.move === 'down') ? places(map.place!, 'places since the last map') : null;
 }
@@ -65,6 +77,7 @@ interface Maker {
   since?: number;
   gone?: boolean;
 }
+/** Who gives it its strength: each one's part, and who came from there. */
 function Makers({ d, currency }: { d: KeptDomain; currency: string }) {
   const { from, rest } = d.now;
   const rows: Maker[] = [
@@ -137,6 +150,7 @@ function Makers({ d, currency }: { d: KeptDomain; currency: string }) {
   );
 }
 
+/** What the tape is told about a link that was asked about, and what is said of it here. */
 function verdict(l: OneLink): string {
   if (l.is === 'new') return `It would bring you to ${at(l.then!.place)}.`;
   if (l.is === 'there')
@@ -146,6 +160,10 @@ function verdict(l: OneLink): string {
   return "The map hasn't met this website, so its link would change nothing we could count.";
 }
 
+/**
+ * Somebody offers a link, or the owner wonders: the website is typed, and the tape goes to where its link
+ * would bring them.
+ */
 function AnyLink({ base, onAnswer }: { base: string; onAnswer: (l: OneLink | null) => void }) {
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -200,6 +218,7 @@ function AnyLink({ base, onAnswer }: { base: string; onAnswer: (l: OneLink | nul
   );
 }
 
+/** What to get next. Each row pulls the tape out to where its link would bring this domain. */
 function GetNext({
   v,
   base,
@@ -287,6 +306,10 @@ function GetNext({
   );
 }
 
+/**
+ * `linksFirst`: somebody who pressed "Backlinks" on the price page came for the links, and the growth stands
+ * under them.
+ */
 export function DomainTab({ linksFirst = false }: { linksFirst?: boolean }) {
   const place = usePlace();
   const people: PaneDef = { key: 'people', label: 'Performance', icon: 'lineChart', body: <PerformanceCard /> };
@@ -297,6 +320,10 @@ export function DomainTab({ linksFirst = false }: { linksFirst?: boolean }) {
   );
 }
 
+/**
+ * Its place among all websites, and the links that make it: one part on a computer, three beside each other
+ * on a phone.
+ */
 function usePlace(): PaneDef[] {
   const { base, site, canEdit, isDemo } = useApp();
   const phone = usePhone();
@@ -304,6 +331,8 @@ function usePlace(): PaneDef[] {
   const reload = q.reload;
   const [look, setLook] = useState<string | null>(null);
   const [asked, setAsked] = useState<OneLink | null>(null);
+  // A fresh answer is what the tape says next, whatever was pressed on it before: a finger never leaves a
+  // mark as a mouse does.
   const answered = (l: OneLink | null) => {
     setLook(null);
     setAsked(l);
@@ -313,6 +342,7 @@ function usePlace(): PaneDef[] {
   useLiveEvent<{ type: string }>(base, 'grow', (m) => {
     if (m.type === 'domain' || m.type === 'linkmap' || m.type === 'traffic') reload();
   });
+  // Without the live stream (a proxy that buffers) it still arrives.
   const waiting = v?.state === 'working' || v?.looking;
   useEffect(() => {
     if (!waiting) return;
@@ -379,6 +409,7 @@ function usePlace(): PaneDef[] {
       at: strength(r.place),
       says: facts(r),
     })),
+    // With nobody named yet, three everybody knows say what a place means.
     ...(rivals.length < 2
       ? (d.known ?? []).map((k) => ({
           key: `known:${k.host}`,
@@ -493,6 +524,7 @@ function usePlace(): PaneDef[] {
           </>
         ),
       },
+      // The tape says what each of them would do, so it stands over them here too.
       {
         key: 'next',
         label: 'Get next',

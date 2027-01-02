@@ -35,11 +35,16 @@ import {
 } from './passkeys';
 import { askOf, forgetAsk, login, onboard, PAUSED, redirectTo, type How } from './routes';
 
+/**
+ * The doors that don't need a password: a code or a button from the inbox, a face or a finger. And who came
+ * through them.
+ */
 export const signInRoutes = new Hono<AppEnv>();
 
 const TRIES = 'Too many tries. Wait a minute, then try again.';
 const GONE = 'That code has run out. We can send a new one.';
 
+/** Someone proved an inbox is theirs. Signs them in, makes their account, or lets them choose a new password. */
 async function comeIn(c: Ctx, who: Proven, how: How) {
   let user = await findUserByEmail(who.email);
   const isNew = !user;
@@ -49,9 +54,11 @@ async function comeIn(c: Ctx, who: Proven, how: How) {
     await markVerified(user.id);
     if (who.purpose === 'reset')
       return { choose: await createToken('reset', CODE_MINUTES * 60_000, { userId: user.id }), email: user.email };
+    // An expired or used invite still signs them in, just without joining the team.
     if (who.invite)
       await acceptInvite(who.invite, user).catch(orElse(undefined, '[auth] accepting an invite', user.id));
   } else {
+    // The doors may have shut since the code was sent.
     if (!(await mayJoin({ email: who.email, invite: who.invite, proven: true, c })))
       throw new HttpError(403, NOT_YET, 'not_open');
     user = await createUser({ email: who.email, verified: true });
@@ -72,6 +79,7 @@ signInRoutes.post('/code', async (c) => {
   return c.json(await comeIn(c, r.who, 'email code'));
 });
 
+/** What a mail's button is for. Asking uses nothing up, so a virus scanner that opens every link does no harm. */
 signInRoutes.get('/link', async (c) => {
   const seen = await peekLink(c.req.query('in') || '', askOf(c));
   if (!seen) throw new HttpError(410, 'That link has run out, or was used already.', 'gone');
@@ -87,6 +95,7 @@ signInRoutes.post('/link', async (c) => {
   return c.json(await comeIn(c, who, 'email link'));
 });
 
+// passkeys
 const PK_COOKIE = 'rt_pk';
 const holdAsk = (c: Ctx, ask: string) =>
   setCookie(c, PK_COOKIE, ask, {
@@ -159,6 +168,7 @@ signInRoutes.delete('/passkeys/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// where someone is signed in
 signInRoutes.get('/doors', async (c) => {
   const user = asPerson(c);
   const p = c.get('principal');
@@ -175,6 +185,7 @@ signInRoutes.delete('/doors/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+/** Every browser but this one. */
 signInRoutes.delete('/doors', async (c) => {
   const user = asPerson(c);
   const p = c.get('principal');
@@ -182,6 +193,7 @@ signInRoutes.delete('/doors', async (c) => {
   return c.json({ ok: true });
 });
 
+/** "It wasn't me", from a letter: everyone out, and only the inbox gets in (browsers.ts). */
 signInRoutes.post('/not-me', async (c) => {
   if (!limits.login.take(clientIp(c))) throw new HttpError(429, TRIES);
   const body = await readJson<{ token: string }>(c);
@@ -196,6 +208,7 @@ signInRoutes.post('/not-me', async (c) => {
   return c.json({ ok: true, email: done.email });
 });
 
+/** Beside the sign-in form: what Google Search is doing today. Public facts, the same for everyone. */
 signInRoutes.get('/today', async (c) => {
   c.header('Cache-Control', 'public, max-age=600');
   return c.json({ google: await googleToday() });

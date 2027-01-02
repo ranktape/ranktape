@@ -15,6 +15,7 @@ export function siteKind(home: PageFacts | null, pages: PageFacts[]): SiteKind {
   if (!home) return 'product';
   const paths = pages.flatMap((p) => p.links.filter((l) => l.internal).map((l) => l.href)).join(' ');
   const text = `${home.title} ${home.description} ${home.text.slice(0, 5000)}`.toLowerCase();
+  // A checkout page alone says nothing: software sells through one too. A store has things to put in a cart.
   const store =
     (/\/(cart|collections|shop|products?)\b/.test(paths) ? 1 : 0) +
     (/\b(add to cart|add to bag|in stock|out of stock|free shipping)\b/.test(text) ? 1 : 0) +
@@ -173,15 +174,18 @@ function proofIn(home: PageFacts, pages: PageFacts[]): string[] {
   return [...proof];
 }
 
+/** Kinds nobody counts: one tool is "scheduling software" and "website analytics", never "a software". */
 const UNCOUNTED =
   /(software|analytics|hosting|photography|automation|insurance|delivery|catering|tuition|[a-z]{3,}ing)$/i;
 
+/** "an invoice app", "a clipboard manager", but "GST-ready invoices" and "website analytics" stay as they are. */
 export function aThing(category: string): string {
   const last = category.split(' ').pop() ?? '';
   if (UNCOUNTED.test(last) || (/[^s]s$/i.test(last) && !/(ss|us|is)$/i.test(last))) return category;
   return `${/^([aeiou]|(?:seo|sms|hr|mcp|nft)\b)/i.test(category) ? 'an' : 'a'} ${category}`;
 }
 
+/** The category with your own capital letters ("GST-ready invoices", not "Gst-Ready Invoices"). */
 export function writtenAs(category: string, texts: string[]): string {
   const re = new RegExp(category.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'i');
   for (const t of texts) {
@@ -196,6 +200,8 @@ function list(a: string[]): string {
   return `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
 }
 
+/** A plain review, in the voice of a person looking at the site for the first time. Facts only. */
+/** Where a small team answers people: its issue list, its chat room, its forum. */
 const ASK_THERE =
   /^https?:\/\/(?:(?:www\.)?github\.com\/[^/]+\/[^/]+\/(?:issues|discussions)|(?:www\.)?(?:discord\.gg|discord\.com\/invite|t\.me|wa\.me|cal\.com|calendly\.com)\/\w|(?:community|forum|support|help|discord|slack)\.[a-z0-9-]+\.)/i;
 
@@ -226,11 +232,14 @@ export function humanReview(o: {
   const firstLines = `${headline}. ${subhead}`;
   const seen = `${home?.title ?? ''} ${firstLines}`;
 
+  // "Newsletter software", "newsletter platform" and "newsletter tool" say the same: the telling word is
+  // "newsletter".
   const allCat = words(category).filter((w) => !STOP.has(w));
   const telling = allCat.filter((w) => !KIND.test(w));
   const catWords = telling.length ? telling : allCat;
   const firstLineWords = new Set(words(firstLines));
   const seenWords = new Set(words(seen));
+  // "invoicing" and "invoices" are the same idea to a reader.
   const stem = (w: string) => w.replace(/(ing|es|s|e)$/, '');
   const stems = (set: Set<string>) => new Set([...set].map(stem));
   const firstStems = stems(firstLineWords);
@@ -291,6 +300,7 @@ export function humanReview(o: {
   if (!home) {
     review.push(`We could not read this site, so there is nothing to review yet.`);
   } else {
+    // Don't double up the punctuation when the quote already ends a sentence.
     const quote = (t: string) => (/[.!?…]$/.test(t) ? `"${t}"` : `"${t}".`);
     let first = headline
       ? `Someone lands on your home page and reads: ${quote(headline)}`
@@ -350,6 +360,7 @@ export function humanReview(o: {
     review.push(fourth);
   }
 
+  // Starting points in the site's own words. Your agent should make these better, not copy them.
   const taglines: string[] = [];
   const asWritten = category
     ? writtenAs(category, [
@@ -366,6 +377,7 @@ export function humanReview(o: {
     const a = context.audience ?? (whoItsFor.word || '');
     if (a) taglines.push(`${capCat} for ${a}.`);
     if (u) taglines.push(`The ${asWritten} that ${u}.`);
+    // We won't invent what makes you special. These are the shapes that work, with the blanks left for you.
     if (!a) taglines.push(`${capCat} for [the people you serve best].`);
     if (!u) taglines.push(`The ${asWritten} that [does what the others can't].`);
     taglines.push(`${capCat}, without [the thing people hate about the others].`);

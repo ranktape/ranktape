@@ -10,6 +10,11 @@ import { stepsOf } from '../steps';
 import { Icon } from './icons';
 import { Sign } from './Sign';
 
+/**
+ * The domain, week after week: a green step up or a red one down, from where the last week ended
+ * (../steps.ts). Over it, its place among all websites and how far the next round mark is. A website too
+ * young for steps sees the road to that mark.
+ */
 export function DomainSteps({ v, height, bare = false }: { v: Performance; height: number; bare?: boolean }) {
   const phone = usePhone();
   const box = useRef<HTMLDivElement>(null);
@@ -95,6 +100,7 @@ export function DomainSteps({ v, height, bare = false }: { v: Performance; heigh
   );
 }
 
+/** Its place among all websites, and how many it passed in a week. */
 function Place() {
   const { base } = useApp();
   const d = useData<DomainView>(`${base}/grow/domain`).data;
@@ -111,6 +117,7 @@ function Place() {
   );
 }
 
+/** How far the next round mark is: people now, of the people it takes. */
 export function NextMark({ v }: { v: Performance }) {
   return (
     <span className="steps-fact" title={`${v.next.people.toLocaleString('en-US')} people are ${v.next.dp}`}>
@@ -123,6 +130,7 @@ export function NextMark({ v }: { v: Performance }) {
   );
 }
 
+/** Too young for steps: every person who came by themselves, on the way to the first round mark. */
 function Road({ v }: { v: Performance }) {
   return (
     <div className="steps-road">

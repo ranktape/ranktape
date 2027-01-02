@@ -4,9 +4,17 @@ import { tzLiteral } from '../api/stats';
 import { PERSON, withKnown } from './person';
 import { mondayOf, whoCameBack } from './whoback';
 
+/**
+ * Retention: of the people who first came in a given week, how many came back in later weeks. Only people we
+ * can recognise across days count: identified users (ranktape.identify) and visitors from sites using
+ * attribution mode. Cookieless visitors can't be followed across days by design. Somebody who looked around
+ * first and signed up later came the day they first looked (person.ts).
+ */
 export async function retention(site: Site, weeks = 8, now = new Date()) {
   const w = Math.min(16, Math.max(2, weeks));
   const from = new Date(now.getTime() - w * 7 * 86_400_000);
+  // Look further back for each person's real first visit, so people who first came before the window are not
+  // counted as new in its first week.
   const lookback = new Date(from.getTime() - 52 * 7 * 86_400_000);
   const tz = tzLiteral(site.timezone || 'UTC');
   const params = { site: site.id, from: chTime(from), lookback: chTime(lookback) };

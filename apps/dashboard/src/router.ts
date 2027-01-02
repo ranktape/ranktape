@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
+/**
+ * Everything you see is in the URL (?site=…&view=…&period=…&f.channel=…), so any screen can be bookmarked or
+ * shared, and the browser's back button works.
+ */
 export const VIEWS = [
   'sites',
   'overview',
@@ -46,12 +50,22 @@ export interface Route {
   from?: string;
   to?: string;
   filters: Record<string, string>;
+  /** page-specific state: tab, open link, open visit… */
   params: Record<string, string>;
 }
 
 const RESERVED = new Set(['site', 'view', 'period', 'from', 'to', 'share']);
 
-const startDates = (view: View): Period => (view === 'overview' ? '7d' : '30d');
+/**
+ * The dates an address without any means. The dashboard opens on the week, beside the week before it: that is
+ * what somebody looks at every day. Every other screen keeps 30 days. From screen to screen the dates go
+ * along, so one number stays one number.
+ */
+export const startDates = (view: View): Period => (view === 'overview' ? '7d' : '30d');
+/**
+ * A longer look somebody chose for their dashboard is there the next time too. A day isn't: it is empty every
+ * morning.
+ */
 const KEPT = 'rt-dates';
 const KEEP: ReadonlySet<Period> = new Set(['7d', '30d', '90d', '12m']);
 const shared = (): boolean => window.location.pathname.startsWith('/share/');
@@ -109,17 +123,31 @@ function toSearch(r: Route): string {
   const s = q.toString();
   return s ? `?${s}` : '';
 }
+/**
+ * The address of a route. With nothing to say about it that is the page alone: "//" would be another
+ * website's, and a browser refuses to go there.
+ */
 const addressOf = (r: Route): string => window.location.pathname + toSearch(r);
 
 let current = parse();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
+/**
+ * A screen whose code hasn't arrived yet is waited for with the old screen still up, so moving between tabs
+ * never blanks the page for a spinner. `held` is where a press asked to go meanwhile (the tabs show it at
+ * once).
+ */
 type History = 'push' | 'replace' | 'none';
 let held: { route: Route; history: History } | null = null;
 let heldFor = 0;
+/** Given a screen, the promise of its code when that isn't ready yet (App.tsx says which). */
 let gate: ((view: View) => Promise<unknown> | null) | null = null;
-const HOLD_MAX_MS = 4000;
+/**
+ * Never wait longer than this: on a broken connection the screen comes, with its own spinner, rather than
+ * nothing.
+ */
+export const HOLD_MAX_MS = 4000;
 
 export function holdUntilReady(g: typeof gate): void {
   gate = g;
@@ -135,6 +163,7 @@ function apply(next: Route, history: History): void {
   emit();
 }
 
+/** Go to `next`, or, if its screen's code is still on its way, keep this screen up until it's there. */
 function arrive(next: Route, history: History, viewChange: boolean): void {
   const code = viewChange ? (gate?.(next.view) ?? null) : null;
   if (code) {
@@ -150,6 +179,7 @@ function arrive(next: Route, history: History, viewChange: boolean): void {
     return;
   }
   if (held && !viewChange) {
+    // Still waiting for the same screen: this change goes with it.
     held = { route: next, history: history === 'none' ? 'none' : held.history === 'push' ? 'push' : history };
     emit();
     return;
@@ -160,6 +190,7 @@ function arrive(next: Route, history: History, viewChange: boolean): void {
 }
 
 window.addEventListener('popstate', () => {
+  // The address already changed: only the screen waits.
   const next = parse();
   arrive(next, 'none', next.view !== (held?.route ?? current).view);
 });
@@ -168,6 +199,10 @@ export function getRoute(): Route {
   return current;
 }
 
+/**
+ * Change the route. Switching view starts a new history entry (back button works) and clears page-specific
+ * params unless given; other changes replace the current entry.
+ */
 export function navigate(patch: Partial<Route>, opts: { replace?: boolean } = {}): void {
   const from = held?.route ?? current;
   const viewChange = patch.view !== undefined && patch.view !== from.view;
@@ -181,6 +216,10 @@ export function navigate(patch: Partial<Route>, opts: { replace?: boolean } = {}
   arrive(next, viewChange && !opts.replace ? 'push' : 'replace', viewChange);
 }
 
+/**
+ * Where you asked to go: the route on screen, or the one a press asked for while its screen's code arrives.
+ * The tabs follow this, so the selection moves the moment you press.
+ */
 export function useAskedRoute(): Route {
   return useSyncExternalStore(
     (cb) => {
@@ -191,6 +230,7 @@ export function useAskedRoute(): Route {
   );
 }
 
+/** Update one page param (null removes it). */
 export function setParam(key: string, value: string | null): void {
   const params = { ...(held?.route ?? current).params };
   if (value === null || value === '') delete params[key];
@@ -198,6 +238,7 @@ export function setParam(key: string, value: string | null): void {
   navigate({ params });
 }
 
+/** Update several page params at once (null removes). */
 export function setParams(patch: Record<string, string | null>): void {
   const params = { ...(held?.route ?? current).params };
   for (const [k, v] of Object.entries(patch)) {
@@ -217,6 +258,7 @@ export function useRoute(): Route {
   );
 }
 
+/** Query string for stats endpoints: period (+ custom range) and filters. */
 export function statsQuery(
   r: Pick<Route, 'period' | 'from' | 'to' | 'filters'>,
   extra: Record<string, string> = {},

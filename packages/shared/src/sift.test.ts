@@ -29,6 +29,10 @@ import {
   type Usual,
 } from './sift';
 
+/**
+ * The dentist from the post that started this (Search Console, 8 words or more), and the short searches
+ * around them.
+ */
 const LONG: Array<[string, number, number]> = [
   ['how much does a dental implant cost without insurance in austin', 14, 1930],
   ['is it better to get a root canal or pull the tooth', 9, 1410],
@@ -198,6 +202,7 @@ describe('plain words', () => {
 
   test('says how it understood, part by part, and each part can be taken away', () => {
     const { sift, parts } = readWords('long questions about cost that nobody clicks');
+    // In the order it was said.
     expect(parts.map((p) => p.says)).toEqual(['Long questions', 'Shown, never clicked', '“cost”']);
     expect(without(sift, 'has:cost')).toEqual({ lenses: ['long', 'unseen'] });
     expect(without(without(without(sift, 'has:cost'), 'lens:long'), 'lens:unseen')).toEqual(NOTHING);
@@ -279,6 +284,7 @@ describe('a formula somebody posted', () => {
       skip: ['\\b(frees?|jobs?)\\b'],
       beyond: ['Place 4 to 10'],
     });
+    // The formula keeps the same searches as the words did.
     const f = new RegExp(formulaOf({ lenses: [], has: ['dental implant'] }).match[0]!);
     expect(ROWS.filter((r) => f.test(r.q)).map((r) => r.q)).toEqual(keep({ lenses: [], has: ['dental implant'] }));
   });
@@ -373,6 +379,7 @@ describe('in an address', () => {
   test('the whole question goes in and comes back', () => {
     for (const s of ASKED) expect(fromAddress(toAddress(s))).toEqual(s);
     expect(toAddress(ASKED[1]!)).toBe('long~unseen');
+    // And through a real address bar.
     for (const s of ASKED)
       expect(fromAddress(new URLSearchParams(`?sift=${encodeURIComponent(toAddress(s))}`).get('sift'))).toEqual(s);
   });
@@ -459,6 +466,7 @@ describe('for the owner’s AI', () => {
       '1. northgate.test: 11 searches, shown 9,000 times, 0 clicks. Asked most: "how much does a  dental implant  cost"',
     );
     expect(job).not.toContain('empty.test');
+    // What the AI is told to send is the very same question.
     const sent = JSON.parse(/with (\{.*?\}), its own domain/.exec(job)![1]!) as {
       lenses: LensId[];
       say: string;

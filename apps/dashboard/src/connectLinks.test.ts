@@ -20,6 +20,7 @@ describe('one press to connect an AI app', () => {
     expect(link.protocol).toBe('cursor:');
     expect(link.host + link.pathname).toBe('anysphere.cursor-deeplink/mcp/install');
     expect(link.searchParams.get('name')).toBe('ranktape');
+    // base64 of the entry alone (no outer name), read back through the address's own decoding
     expect(JSON.parse(atob(link.searchParams.get('config')!))).toEqual({ url: URL_ });
   });
 
@@ -45,9 +46,11 @@ describe('one press to connect an AI app', () => {
       const w = wayIn(app, URL_);
       expect(w.button.length).toBeGreaterThan(3);
       expect(w.then.length).toBeGreaterThan(10);
+      // A link to follow, or something to copy: never a button that does nothing.
       expect(Boolean(w.href) || Boolean(w.copy)).toBe(true);
       if (w.page) expect(w.page.startsWith('https://')).toBe(true);
     }
+    // The real RankTape has its own page in Claude. A copy on another address is added by that address.
     expect(wayIn('claude', OUR_MCP)).toMatchObject({ href: CLAUDE_PAGE, copy: OUR_MCP });
     const claude = wayIn('claude', URL_);
     const link = new URL(claude.href!);
@@ -72,6 +75,7 @@ describe('one press to connect an AI app', () => {
     expect(JSON.parse(atob(replit.searchParams.get('mcp')!))).toEqual({ displayName: 'RankTape', baseUrl: URL_ });
     expect(wayIn('copilot', URL_).copy).toBe('copilot mcp add --transport http ranktape https://app.example/mcp');
     expect(wayIn('opencode', URL_).copy).toBe('opencode mcp add ranktape --global --url https://app.example/mcp');
+    // This one's settings file calls the address by another name.
     expect(JSON.parse(wayIn('windsurf', URL_).copy!)).toEqual({ mcpServers: { ranktape: { serverUrl: URL_ } } });
     expect(JSON.parse(wayIn('kiro', URL_).copy!)).toEqual({ mcpServers: { ranktape: { url: URL_ } } });
     for (const [app] of MORE_APPS)
@@ -85,6 +89,8 @@ describe('one press to connect an AI app', () => {
   test('every app known by name has its place on the screen, once', () => {
     const shown = ALL_APPS.map(([id]) => id);
     expect(new Set(shown).size).toBe(shown.length);
+    // JetBrains is recognised when it connects, but its page says nothing about signing in, so no way in is
+    // promised.
     expect(AI_APP_IDS.filter((id) => !shown.includes(id))).toEqual(['jetbrains']);
   });
 
@@ -108,6 +114,7 @@ describe('one press to start an AI app on a job', () => {
     expect(cursor.protocol).toBe('cursor:');
     expect(cursor.host + cursor.pathname).toBe('anysphere.cursor-deeplink/prompt');
     expect(cursor.searchParams.get('text')).toBe(ASK);
+    // Both makers cap the length of a link: ours is far under the smaller cap (5,000 characters).
     expect(startWay('code', ASK).href!.length).toBeLessThan(2000);
   });
 

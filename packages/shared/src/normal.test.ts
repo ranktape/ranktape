@@ -3,20 +3,26 @@ import { NORMAL_MIN, NORMAL_PAST, judge, normalRange, pulseValue, quantileOf, ty
 
 describe('the normal range', () => {
   test('a hand-computed case: the middle 90% of 28 past Tuesdays', () => {
+    // 28 past Tuesdays: 10, 11, ..., 37 (shuffled, so the order they came in can't matter).
     const past = [
       23, 10, 37, 15, 31, 12, 28, 19, 34, 11, 26, 20, 36, 14, 29, 17, 33, 21, 13, 30, 25, 16, 35, 22, 18, 32, 24, 27,
     ];
     expect(past.length).toBe(NORMAL_PAST);
+    // By hand: 5th percentile sits at (28 - 1) × 0.05 = 1.35 places from the smallest, between 11 and 12: 11
+    // + 0.35 = 11.35. 95th at 27 × 0.95 = 25.65 places, between 35 and 36: 35 + 0.65 = 35.65.
     const r = normalRange(past)!;
     expect(r.low).toBeCloseTo(11.35, 10);
     expect(r.high).toBeCloseTo(35.65, 10);
+    // 36 is above the band: higher than 26 Tuesdays, below one (37).
     expect(judge(36, past, r)).toEqual({ word: 'high', below: 26, above: 1 });
     expect(judge(11, past, r)).toEqual({ word: 'low', below: 1, above: 26 });
     expect(judge(24, past, r)).toEqual({ word: 'usual', below: 14, above: 13 });
+    // On the edge counts as usual.
     expect(judge(35.65, past, r).word).toBe('usual');
   });
 
   test('quantiles interpolate like R type 7 and numpy (checked against their documented definition)', () => {
+    // numpy.percentile([1, 2, 3, 4], 25) = 1.75; [1, 2, 3, 4], 50 = 2.5; one value is itself.
     expect(quantileOf([1, 2, 3, 4], 0.25)).toBe(1.75);
     expect(quantileOf([1, 2, 3, 4], 0.5)).toBe(2.5);
     expect(quantileOf([7], 0.95)).toBe(7);
@@ -54,6 +60,7 @@ describe('the normal range', () => {
   });
 
   test('how often an ordinary period is called high or low by chance alone (Measured)', () => {
+    // Made-up Poisson days around 30 visits, 29 at a time: is the 29th outside the band of the first 28?
     let seed = 12345;
     const rand = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
     const poisson = (mean: number) => {
@@ -73,6 +80,8 @@ describe('the normal range', () => {
       if (judge(poisson(30), past).word !== 'usual') outside++;
     }
     const share = outside / runs;
+    // Order statistics say about 2 × (2.35 / 29) ≈ 16% for continuous numbers; ties on whole counts make it a
+    // little less.
     expect(share).toBeGreaterThan(0.1);
     expect(share).toBeLessThan(0.18);
     console.log(`ordinary periods called high or low: ${(share * 100).toFixed(1)}% (1 in ${(1 / share).toFixed(1)})`);
@@ -121,6 +130,7 @@ describe('the pulse numbers, from a period’s totals', () => {
     ] as const)
       expect(pulseValue(empty, m)).toBeNull();
     expect(pulseValue(empty, 'visitors')).toBe(0);
+    // Money can come with no visit in the dates (a renewal by webhook): it still counts.
     expect(pulseValue(empty, 'revenue')).toBe(90);
   });
 });

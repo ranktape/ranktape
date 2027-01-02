@@ -28,12 +28,20 @@ import { lensAnswer, lensToken, lensUrl } from './lens';
 
 export const watchRoutes = new Hono<AppEnv>();
 
+/** Share links see the numbers but never a live copy of the page. */
 function needsAccount(c: Context<AppEnv>) {
   if (!c.get('principal')) throw new HttpError(403, 'This is not part of shared dashboards.');
 }
 
+/** The site's own address. */
 const siteBase = (site: Site) => (site.domain.endsWith('.local') ? config.demoSiteUrl : `https://${site.domain}`);
 
+/**
+ * The page an AI means.
+ *
+ * The answer names the page the way it was asked for: read back, an address made up by a stranger could hold
+ * whole sentences.
+ */
 export async function forPage<T>(
   written: string | undefined,
   ask: (path: string) => Promise<T>,
@@ -78,6 +86,12 @@ watchRoutes.get('/:site/watch/page', async (c) => {
   );
 });
 
+/**
+ * "Open on your site": a lens link for this page, made for the person asking, ending in a few minutes.
+ * Members and up only, never a share link, a key or a connected app: the lens shows more than totals, on the
+ * owner's own screen. A GET, because it changes nothing (and so it doesn't make every report be worked out
+ * again).
+ */
 watchRoutes.get('/:site/watch/lens', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const p = c.get('principal');
@@ -90,17 +104,21 @@ watchRoutes.get('/:site/watch/lens', async (c) => {
   );
 });
 
+/** Can this page be shown inside the dashboard, and how? */
 watchRoutes.get('/:site/watch/probe', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await probePage(site, cleanPath(c.req.query('path'))));
 });
 
+/** A sealed copy of the public page, for sites that forbid frames. */
 watchRoutes.get('/:site/watch/copy', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   if (!limits.pageCopy.take(site.id)) throw new HttpError(429, 'Too many page loads. Wait a moment.');
   try {
+    // Always the public address. Behind the front door a request arrives on the server's private one, which
+    // browsers can't reach.
     const copy = await pageCopy(
       site,
       cleanPath(c.req.query('path')),
@@ -116,11 +134,13 @@ watchRoutes.get('/:site/watch/copy', async (c) => {
       'Referrer-Policy': 'no-referrer',
     });
   } catch (e) {
+    // Their page didn't come: a 502, and said in the log.
     console.warn('[watch] copy', site.domain, (e as Error).message);
     return c.text((e as Error).message, 502);
   }
 });
 
+/** The raw rows, for the customer's own AI or scripts. */
 watchRoutes.get('/:site/watch/raw', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -138,8 +158,11 @@ watchRoutes.get('/:site/watch/raw', async (c) => {
   });
 });
 
+// public, by signed link only
+
 const VIEW_CORS = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
 
+/** What our drawing script reads on the customer's real page (its own tab, no dashboard around it). */
 export async function viewData(c: Context, token: string): Promise<Response> {
   const siteId = readViewToken(token);
   const site = siteId ? getSite(siteId) : null;
@@ -166,7 +189,11 @@ viewPublic.options('/api/view/:token', (c) =>
   c.body(null, 204, { ...VIEW_CORS, 'Access-Control-Allow-Methods': 'GET, OPTIONS' }),
 );
 viewPublic.get('/api/view/:token', (c) => viewData(c, c.req.param('token')));
+// The Owner Lens on the customer's real page (watch/lens.ts): a stranger without a good token gets a 403,
+// never data.
 viewPublic.get('/api/lens/:token', (c) => lensAnswer(c, c.req.param('token')));
+
+// for the customer's own AI
 
 addTools(({ tool, access: toolAccess }) => {
   const pageArgs = {

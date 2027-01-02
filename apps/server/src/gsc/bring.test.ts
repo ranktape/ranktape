@@ -2,11 +2,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { createApp } from '../app';
 import { createSession, createTeam, createUser, findUserByEmail, forgetTeams, teamsForUser } from '../auth/accounts';
 import { config } from '../config';
-import { createSite, db, getSite, sitesForTeams } from '../db/app';
+import { createSite, getSite, sitesForTeams } from '../db/app';
 import { integrationFor } from '../revenue/integrations';
 import { domainsFromProperties, landing } from './bring';
 import { ONE_YES } from './gsc';
 
+/** "Bring my sites from Google": one consent, and the person's Search Console sites arrive here connected. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const READ = 'https://www.googleapis.com/auth/webmasters.readonly';
@@ -26,6 +27,10 @@ afterAll(() => {
     v === undefined ? delete process.env[k] : (process.env[k] = v);
 });
 
+/**
+ * A stand-in for Google: the token, who the account is, and its Search Console list. Anything else isn't
+ * there.
+ */
 function google(opts: {
   email: string;
   sub: string;
@@ -61,6 +66,7 @@ function google(opts: {
 
 const ask = (path: string, cookie = '') =>
   app.request(path, { redirect: 'manual', headers: { Cookie: cookie, Origin: config.appOrigin } });
+/** Goes to Google and straight back with a code, as Google does after "Allow". */
 async function allow(start: Response, cookie = '') {
   expect(start.status).toBe(302);
   const at = new URL(start.headers.get('location')!);
@@ -89,10 +95,10 @@ describe('which Search Console entries become sites', () => {
   });
 
   test('the landing address carries codes and counts only', () => {
-    expect(landing(['a.example.com', 'b.example.com'], { plan: 0, taken: 1, proof: 0, other: 0 })).toBe(
+    expect(landing(['a.example.com', 'b.example.com'], { taken: 1, proof: 0, other: 0 })).toBe(
       '/?site=a.example.com&view=seo&brought=2&taken=1',
     );
-    expect(landing([], { plan: 2, taken: 0, proof: 0, other: 0 })).toBe('/?brought=0&plan=2');
+    expect(landing([], { taken: 0, proof: 2, other: 0 })).toBe('/?brought=0&proof=2');
   });
 });
 
@@ -100,11 +106,10 @@ describe('bring my sites from Google', () => {
   test('signed in: one consent adds each site in their own time zone, connected to its own property, and skips one in another account', async () => {
     const owner = await createUser({ email: `bring-${stamp}@example.com`, password: 'a long test password' });
     const team = await createTeam('Test', owner.id);
-    await db.run("UPDATE teams SET plan = 'growth', billing_status = 'active' WHERE id = ?", team.id);
     forgetTeams();
     const other = await createUser({ email: `other-${stamp}@example.com`, password: 'a long test password' });
     await createSite({ domain: `theirs-${stamp}.example.com`, teamId: (await createTeam('Theirs', other.id)).id });
-    const cookie = `omh_s=${await createSession(owner.id)}`;
+    const cookie = `rt_s=${await createSession(owner.id)}`;
     google({
       email: `bring-${stamp}@gmail.example.com`,
       sub: `g-${stamp}`,
@@ -117,6 +122,9 @@ describe('bring my sites from Google', () => {
       ],
     });
     const { at, back } = await allow(await ask('/api/auth/google/more?with=sites&tz=Asia/Kolkata', cookie), cookie);
+    // The consent screen asks to read Search Console and nothing more, for the person already signed in.
+    // Asked for everything once; what they leave ticked is theirs to choose, and reading alone still works
+    // (as here).
     expect(at.searchParams.get('scope')!.split(' ')).toEqual(['openid', 'email', 'profile', ...ONE_YES]);
     expect([at.searchParams.get('login_hint'), at.searchParams.get('access_type')]).toEqual([owner.email, 'offline']);
     expect(back.search).toBe(`?site=one-${stamp}.example.com&view=seo&brought=2&taken=1`);
@@ -133,7 +141,9 @@ describe('bring my sites from Google', () => {
       `https://two-${stamp}.example.com/`,
       `bring-${stamp}@gmail.example.com`,
     ]);
+    // The site in someone else's account stays theirs.
     expect(getSite(`theirs-${stamp}.example.com`)!.team_id).not.toBe(team.id);
+    // Signing in with another Google account never signed them in as someone else.
     expect(await findUserByEmail(`bring-${stamp}@gmail.example.com`)).toBeNull();
   });
 
@@ -147,7 +157,7 @@ describe('bring my sites from Google', () => {
     });
     const { at, back, cookie } = await allow(await ask('/api/auth/google?with=sites&tz=Europe/Berlin'));
     expect(at.searchParams.get('scope')).toContain(ONE_YES.join(' '));
-    expect(cookie).toContain('omh_s=');
+    expect(cookie).toContain('rt_s=');
     expect(back.search).toBe(`?site=fresh-${stamp}.example.com&view=seo&brought=1`);
     const user = (await findUserByEmail(email))!;
     const [team] = await teamsForUser(user.id);
@@ -165,7 +175,7 @@ describe('bring my sites from Google', () => {
       sites: [{ siteUrl: `sc-domain:no-${stamp}.example.com`, permissionLevel: 'siteOwner' }],
     });
     const { back, cookie } = await allow(await ask('/api/auth/google?with=sites'));
-    expect(cookie).toContain('omh_s=');
+    expect(cookie).toContain('rt_s=');
     expect(back.search).toBe('?brought=permission');
     expect(getSite(`no-${stamp}.example.com`)).toBeUndefined();
   });
@@ -181,8 +191,8 @@ describe('bring my sites from Google', () => {
       scope: `openid email profile ${READ}`,
       sites: [{ siteUrl: `sc-domain:stolen-${stamp}.example.com`, permissionLevel: 'siteOwner' }],
     });
-    const start = await ask('/api/auth/google/more?with=sites', `omh_s=${await createSession(owner.id)}`);
-    const { back } = await allow(start, `omh_s=${await createSession(stranger.id)}`);
+    const start = await ask('/api/auth/google/more?with=sites', `rt_s=${await createSession(owner.id)}`);
+    const { back } = await allow(start, `rt_s=${await createSession(stranger.id)}`);
     expect(back.search).toBe('?brought=forbidden');
     expect(getSite(`stolen-${stamp}.example.com`)).toBeUndefined();
     expect((await ask('/api/auth/google/more?with=sites')).status).toBe(401);
@@ -191,7 +201,7 @@ describe('bring my sites from Google', () => {
   test('an unknown extra asks Google for nothing more than a sign-in', async () => {
     const r = await ask('/api/auth/google?with=everything');
     expect(new URL(r.headers.get('location')!).searchParams.get('scope')).toBe('openid email profile');
-    const signedIn = `omh_s=${await createSession((await createUser({ email: `x-${stamp}@example.com`, password: 'a long test password' })).id)}`;
+    const signedIn = `rt_s=${await createSession((await createUser({ email: `x-${stamp}@example.com`, password: 'a long test password' })).id)}`;
     expect((await ask('/api/auth/google/more?with=everything', signedIn)).status).toBe(404);
   });
 });

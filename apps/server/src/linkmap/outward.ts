@@ -3,10 +3,23 @@ import { open as openFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileOf, unpacked, type Options } from './read';
 
+/**
+ * The other half of the book (book.ts): for every website, which websites it links to. The book answers "who
+ * links to you"; this answers "where does Hacker News lead", and with both of them the shortest road between
+ * any two websites is found with a few small reads (road.ts).
+ *
+ *   out.bin   for each website: how many it links to, how many bytes that takes, and their numbers, each as the step
+ *             from the one before. A step is small, so a link takes about two bytes and a half.
+ *   out.idx   where every 64th website's list starts
+ *
+ * Common Crawl's list comes in this very order, so it is written as it streams by, with no sorting and no
+ * room but its own.
+ */
 const OUT_TOGETHER = 64;
 const OUT_PARTS = ['out.bin', 'out.idx'] as const;
 export const hasOutward = (dir: string): boolean => OUT_PARTS.every((p) => existsSync(join(dir, p)));
 
+/** Seven bits a byte, the last one without the high bit. */
 export function putVar(b: Uint8Array, at: number, n: number): number {
   while (n > 127) {
     b[at++] = n % 128 | 128;
@@ -66,11 +79,13 @@ export class OutWriter {
     this.at += long;
     this.next++;
   }
+  /** Websites come in order; one that links to nobody may be left out. */
   put(from: number, targets: Uint32Array, many: number): void {
     if (from < this.next) throw new Error('the links are not in order');
     while (this.next < from) this.one(targets, 0);
     this.one(targets, many);
   }
+  /** Whole only now: until both files have their name nobody opens them. */
   end(sites: number): number {
     const none = new Uint32Array(0);
     while (this.next < sites) this.one(none, 0);
@@ -89,6 +104,7 @@ export class OutWriter {
   }
 }
 
+/** Reads the public list of links once, from its first line to its last, and writes this half of the book. */
 export async function buildOutward(
   dir: string,
   map: string,
@@ -142,6 +158,7 @@ export async function buildOutward(
   }
 }
 
+/** Where a website leads. */
 export class Outward {
   private bin: Promise<FileHandle>;
   private idx: Promise<FileHandle>;
@@ -167,6 +184,10 @@ export class Outward {
     return buf.subarray(0, at);
   }
 
+  /**
+   * The websites `id` links to, in their own order. `most`: a machine's list of millions is cut there, and
+   * says so.
+   */
   async links(id: number, most = 3_000_000): Promise<{ count: number; ids: Uint32Array }> {
     const mark = await this.read(this.idx, Math.floor(id / OUT_TOGETHER) * 8, 8, true);
     let from = mark.readDoubleLE(0);
@@ -199,6 +220,7 @@ export class Outward {
         continue;
       }
       const kept = Math.min(count, most);
+      // Five bytes a link at the most, so a cut list needs no more than that.
       const need = Math.min(long, kept * 5);
       if (at + need > b.length) {
         b = await this.read(this.bin, from + at, need, true);

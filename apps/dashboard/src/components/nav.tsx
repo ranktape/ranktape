@@ -16,14 +16,17 @@ import { BrandIcon } from './logos';
 import { useEdgeFade } from './ui';
 import type { GrowPlace } from '../pages/grow/nav';
 
+/** One place to go: a screen, or one of Grow's tabs. */
 export interface Place {
   key: string;
   label: string;
+  /** what is there, in a few plain words. Shown in the sheet under the top words. */
   line?: string;
   icon: string;
   brand?: GrowPlace['brand'];
   active: boolean;
   go: () => void;
+  /** the first place of a named bunch carries the bunch's name */
   bunch?: { title: string; icon: string };
   locked?: true;
 }
@@ -44,6 +47,10 @@ export function PlaceIcon({ p, size }: { p: Place; size: number }) {
   return p.brand ? <BrandIcon name={p.brand} size={size - 1} /> : <Icon name={p.icon} size={size} />;
 }
 
+/**
+ * A page's own buttons. On big screens they sit at the right end of the row of places, next to the dates; on
+ * phones, where that row isn't there, at the top of the page.
+ */
 export function PageTools({ children }: { children: ReactNode }) {
   const wide = !usePhone();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -52,6 +59,13 @@ export function PageTools({ children }: { children: ReactNode }) {
   return <div className="flex items-center justify-end gap-1">{children}</div>;
 }
 
+// the row under the top words
+
+/**
+ * The places inside the section you're in, as one row of words at the top left of every screen. Always the
+ * same spot, so the hand learns it. A section with many places (Grow) shows its bunches, and the one you're
+ * in unfolds in line.
+ */
 export function PlaceRow({
   label,
   groups,
@@ -67,6 +81,7 @@ export function PlaceRow({
   const glide = useGlide<HTMLElement>();
   const bunched = groups.some((g) => g[0]?.bunch);
   const here = groups.flat().find((p) => p.active)?.key;
+  // A narrow window: the place you're on is never cut off at the edge.
   useEffect(() => {
     const el = strip.current;
     const on = el?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -103,6 +118,7 @@ export function PlaceRow({
   );
 }
 
+/** A named bunch: one word until you're in it, then the word and its places side by side on one soft tray. */
 function Bunch({ places }: { places: Place[] }) {
   const open = places.some((p) => p.active);
   const glide = useGlide<HTMLDivElement>();
@@ -159,6 +175,7 @@ function PlaceWord({ p, alone = false, picture = false }: { p: Place; alone?: bo
   );
 }
 
+/** A word that keeps the room of its bold self, so nothing beside it moves when it becomes the chosen one. */
 export function Bold({ children }: { children: string }) {
   return (
     <span className="nav-label" data-label={children}>
@@ -167,12 +184,21 @@ export function Bold({ children }: { children: string }) {
   );
 }
 
+// the sheet under the top words
+
 const OPEN_AFTER = 320;
 const MOVE_AFTER = 70;
 const CLOSE_AFTER = 260;
 
+/**
+ * Pause on a word at the top and a small sheet opens under it with every place inside, each in a few plain
+ * words. One sheet for all the words: it glides and changes shape from one to the next, so it reads as the
+ * same thing. A press on the word still goes straight there. Mouse and keyboard only (Down opens it); on a
+ * touch screen a tap just goes.
+ */
 export function useNavSheet(menus: Array<{ label: string; groups: Place[][] }>) {
   const [open, setOpen] = useState<string | null>(null);
+  // What was last shown stays in it while it fades away.
   const [shown, setShown] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const quiet = useRef<string | null>(null);
@@ -193,11 +219,13 @@ export function useNavSheet(menus: Array<{ label: string; groups: Place[][] }>) 
   };
   useEffect(() => () => clearTimeout(timer.current), []);
 
+  // Where the sheet goes and how big it is, worked out before it is painted.
   useLayoutEffect(() => {
     const el = panel.current;
     const word = open ? words.current.get(open) : undefined;
     if (!open) was.current = false;
     if (!el || !word || !open) return;
+    // Already open: it glides to the next word. Opening: it simply appears where it belongs.
     el.dataset.glide = was.current ? 'on' : '';
     was.current = true;
     const page = el.querySelector<HTMLElement>(`[data-menu="${open}"]`);
@@ -232,6 +260,7 @@ export function useNavSheet(menus: Array<{ label: string; groups: Place[][] }>) 
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const word = (label: string) => ({
@@ -256,6 +285,7 @@ export function useNavSheet(menus: Array<{ label: string; groups: Place[][] }>) 
       show(label);
     },
   });
+  /** A press on a word or a place: you're going there, so the sheet steps aside. */
   const gone = (label?: string) => {
     quiet.current = label ?? null;
     show(null);

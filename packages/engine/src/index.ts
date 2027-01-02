@@ -231,19 +231,32 @@ export interface RunOptions {
   context?: SiteContext;
   fetcher?: Fetcher;
   maxPages?: number;
+  /** a local build: skip checks that only make sense on the live site */
   local?: boolean;
+  /** skip every call to outside services (search boxes, Wikidata, DNS) */
   noSearch?: boolean;
   search?: SearchKeys;
   pagespeedKey?: string;
+  /** opens a page in a real browser and returns the final HTML, when one is available */
   render?: (url: string) => Promise<string | null>;
+  /** does this domain resolve? Injected, so this package needs no system calls. */
   resolve?: (domain: string) => Promise<boolean | null>;
+  /** we already know the stack (from package.json, say) */
   stack?: Stack | null;
+  /** how long to rest between two questions to the same search engine; the usual rest when left out */
   pauseMs?: number;
   onProgress?: (e: ProgressEvent) => void;
 }
 
+/**
+ * What the owner told us, taken from an earlier report: the start of the next test. What that test worked out
+ * by itself is left behind, or one wrong guess about what a site is would be repeated in every test after it,
+ * whatever the site says by then.
+ */
 export function toldContext(r: Pick<Report, 'context' | 'told'>): SiteContext {
   if (r.told) return r.told;
+  // Reports from before `told` mixed the two. Someone who told us anything told us more than a name and a
+  // category.
   const { brand, category, ...rest } = r.context;
   const told = Boolean(
     rest.oneLine || rest.audience || rest.unique?.length || rest.rivals?.length || rest.keywords?.length,
@@ -287,6 +300,7 @@ function agentTasksFor(report: {
   return tasks;
 }
 
+/** The whole test. Gathers first, judges after, so a check can never quietly change the facts. */
 export async function runTest(opts: RunOptions): Promise<Report> {
   const started = new Date();
   const fetcher = opts.fetcher ?? defaultFetcher;
@@ -294,6 +308,7 @@ export async function runTest(opts: RunOptions): Promise<Report> {
   const progress = opts.onProgress;
   const limits: string[] = [];
   const notes: Note[] = [];
+  /** Say a finding now, and keep it for the report. */
   const say = (step: string, ...found: Array<Note | null>) => {
     for (const note of found) {
       if (!note) continue;
@@ -313,7 +328,10 @@ export async function runTest(opts: RunOptions): Promise<Report> {
     ? makeSearcher(fetcher, opts.search ?? {})
     : { search: null, source: '' };
 
+  // A big site takes a while to walk. What only needs the home page is asked for as soon as we have it, so
+  // the first findings are out in a second or two whatever the size of the site.
   let homeSaid = false;
+  // Asked now and used after the crawl, so a failure is kept with it and thrown there, not lost in between.
   let naming: Promise<{ exact: SpellingResult | null } | { failed: unknown }> | null = null;
   const askName = async (c: Crawl) => {
     try {
@@ -337,6 +355,9 @@ export async function runTest(opts: RunOptions): Promise<Report> {
     asCrawlers.probed = await probeBots(c.origin, c.robots, fetcher, { realRequests: true });
     say('Asking as each AI crawler', doorsNote(asCrawlers.probed.bots));
   };
+  // What everyone else knows about the site only needs its pages, so it is asked while the site's links are
+  // still being checked: two different places, and neither waits for the other. A failure is thrown after the
+  // crawl, like the name's.
   let world: Promise<Awaited<ReturnType<typeof askTheWorld>> | { failed: unknown }> | null = null;
   const startWorld = (c: Crawl) => {
     world ??= askTheWorld(c).catch((failed: unknown) => ({ failed }));
@@ -380,6 +401,7 @@ export async function runTest(opts: RunOptions): Promise<Report> {
     "Search volumes not included: real volumes need a paid data source, and we don't estimate them. Phrases are real, from search boxes, ranked against each other.",
   );
 
+  /** What the site itself does when it is asked: as an AI tool, in a browser. */
   const askTheSite = async () => {
     if (!home) return { twin: null, rendered: null, psi: null };
     progress?.({ step: 'Checking what AI tools get' });
@@ -403,6 +425,7 @@ export async function runTest(opts: RunOptions): Promise<Report> {
     return { twin, rendered, psi };
   };
 
+  /** What everyone else knows: search boxes about the name, then the searches that fit, then the rivals. */
   async function askTheWorld({ home, pages, host, sitemap }: Crawl) {
     const named = await naming!;
     if ('failed' in named) throw named.failed;
@@ -479,6 +502,7 @@ export async function runTest(opts: RunOptions): Promise<Report> {
   const category = kind.text;
   await breath();
   const human = humanReview({ unlinked: crawl.unlinked, home, pages, context, brand, category, rivals });
+  // The draft position can use who the page itself says it's for.
   if (!context.audience && human.whoItsFor.word)
     rivals.positioning = rivals.positioning.replace('[who it is for]', human.whoItsFor.word);
 

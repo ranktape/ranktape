@@ -7,6 +7,7 @@ describe('what a Google search costs', () => {
     expect(operatorsIn('"plausible" -site:plausible.io')).toBe(1);
     expect(operatorsIn('site:example.com intitle:pricing')).toBe(2);
     expect(operatorsIn('INURL:blog plausible')).toBe(1);
+    // Words that only look like one, inside a word or with no colon, are not.
     expect(operatorsIn('website: plausible, links and info')).toBe(0);
   });
 });

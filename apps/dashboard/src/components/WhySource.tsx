@@ -8,6 +8,11 @@ const GRADE_WORD = {
   D: 'Wrong',
 } as const;
 
+/**
+ * No source, no sentence: why this matters, from the page it comes from, with its exact words a press away. A
+ * text fragment link (#:~:text=) opens the page scrolled to the quote in Chrome, Edge and Safari; others open
+ * the page.
+ */
 export function WhySource({ ids }: { ids: string[] }) {
   const claims = ids.map(claimOf).filter((c) => c && c.grade !== 'D');
   if (!claims.length) return null;

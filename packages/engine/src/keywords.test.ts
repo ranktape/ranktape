@@ -11,6 +11,7 @@ const page = (title: string, description = '', body = '', h1 = '') =>
     { status: 200, ms: 1, xRobots: '', contentType: 'text/html', finalUrl: AT, depth: 0 },
   );
 
+/** Search boxes that finish each seed with these endings, so a test says what people type and nothing else. */
 const boxes = (endings: string[]) => async (q: string) =>
   /^(best|free|how|what)\b|\b(for|vs|alternative)$/.test(q) ? [] : endings.map((e) => `${q}${e}`);
 
@@ -35,6 +36,7 @@ describe('what a site is searched for', () => {
     expect(a.category).toBe('analytics tool');
     expect(a.seeds.slice().sort()).toEqual(['ai search tool', 'analytics tool', 'seo tool']);
     expect(a.texts).toContain('seo tool free');
+    // Doing words are not products, and a phone is not one either.
     expect(categoryGuesses(page('Line: plan, build, and review software'), [], 'line').map((g) => g.text)).toEqual([]);
     expect(categoryGuesses(page('Clip: Mac, Windows and clipboard app'), [], 'clip').map((g) => g.text)).toEqual([
       'clipboard app',

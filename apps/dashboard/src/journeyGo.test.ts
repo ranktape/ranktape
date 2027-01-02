@@ -15,6 +15,7 @@ describe('the journey track', () => {
     expect(stageFill({ id: 'year', fromDay: 365 }, 547.5)).toBe(0.5);
   });
 
+  // The screens themselves are checked by the type check: navigate() takes only a real view (router.ts).
   test('every next step opens a tab that exists', () => {
     const settings = settingsTabs({ user: { id: 'u' } } as never, { team_id: 't' }).map(([t]) => t as string);
     const revenue = ['overview', 'payments', 'connect'];

@@ -8,6 +8,7 @@ const { db } = await import('../db/app');
 const { countPage, livePageOne, quarterOf } = await import('./pageone');
 
 const at = (day: string) => Date.parse(`${day}T09:00:00Z`);
+/** Ten results: this many calculators, and articles below them. */
 const page = (tools: number, of = 10) =>
   Array.from({ length: of }, (_, i) =>
     i < tools
@@ -59,12 +60,14 @@ test('sixty of a sign are enough to go by; until this quarter has them, the last
   expect(await livePageOne(at('2026-12-26'))).toEqual({
     calculator: { searches: 60, tools3: 60, templates3: 0, kinds: { tool: 240, guide: 360 } },
   });
+  // January has begun: ten looks say too little, so October to December still speak.
   await many(10, 0, '2027-01-04');
   expect((await livePageOne(at('2027-01-10'))).calculator!.tools3).toBe(60);
   await many(50, 0, '2027-01-20');
   expect(await livePageOne(at('2027-01-21'))).toEqual({
     calculator: { searches: 60, tools3: 0, templates3: 0, kinds: { guide: 600 } },
   });
+  // Two quarters back is too long ago.
   expect(await livePageOne(at('2027-07-01'))).toEqual({});
 });
 

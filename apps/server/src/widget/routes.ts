@@ -19,14 +19,24 @@ import {
 } from './widget';
 
 const PUBLIC = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=10, s-maxage=10' };
+/**
+ * Never kept: one person's limit must not reach everyone else, and "nothing to show yet" changes within
+ * seconds.
+ */
 const FRESH = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+/** A minute at most between switching something on and the site showing it. */
 export const EXTRAS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Cache-Control': 'public, max-age=30, s-maxage=30',
 };
 
+/** Public endpoints, called from customers' websites (no login). */
 export const widgetPublic = new Hono();
 
+/**
+ * When a page of the site itself last showed each one, so the dashboard can say "On clipfen.com, 10 s ago"
+ * instead of hoping. Only the site's own addresses count, so nobody else can make it say that.
+ */
 const seen = new Map<string, { at: number; host: string }>();
 function noteSeen(c: Context, site: Site, what: 'earth' | 'live') {
   let host = '';
@@ -48,6 +58,7 @@ widgetPublic.get('/w/:key/live.json', async (c) => {
   return c.json(await widgetData(site, c.req.query('p') || '/'), 200, PUBLIC);
 });
 
+/** What RankTape Earth draws on a customer's website: real numbers only, and it says so when it's turned off. */
 widgetPublic.get('/w/:key/earth.json', async (c) => {
   if (!limits.widget.take(clientIp(c))) return c.json({ enabled: false, error: 'rate_limited' }, 429, FRESH);
   const site = getSiteByPublicKey(c.req.param('key'));
@@ -57,6 +68,7 @@ widgetPublic.get('/w/:key/earth.json', async (c) => {
   return c.json(d, 200, 'show' in d && d.show === false ? FRESH : PUBLIC);
 });
 
+/** For the tracker already on the site: what to load besides itself (see extrasFor). */
 widgetPublic.get('/w/site/:domain/extras.json', (c) => {
   const site = getSite(c.req.param('domain'));
   return c.json(site ? extrasFor(site, cameTo(c)) : {}, 200, EXTRAS_HEADERS);
@@ -74,6 +86,7 @@ widgetPublic.get('/w/:key/badge.svg', (c) => {
   });
 });
 
+/** An owner's Domain Performance, for a README or the foot of a website. Only once they switched it on. */
 widgetPublic.get('/w/:key/dp.svg', async (c) => {
   const site = getSiteByPublicKey(c.req.param('key'));
   if (!site || !widgetSettings(site).dp)
@@ -96,6 +109,7 @@ const esc = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
 const DP_MEANS = 'three points more is twice as many people.';
+/** Public "Verified by RankTape" page: proof the widget's number is real. */
 widgetPublic.get('/verified/:domain', async (c) => {
   const site = getSite(c.req.param('domain'));
   const w = site ? widgetSettings(site) : null;
@@ -125,6 +139,7 @@ ${live ? `<script>setInterval(()=>fetch('/w/${site.public_key}/${w!.earth.enable
 </body></html>`);
 });
 
+/** Dashboard: widget settings for a site. */
 export const widgetRoutes = new Hono<AppEnv>();
 
 widgetRoutes.get('/:site/widget', async (c) => {
@@ -139,11 +154,13 @@ widgetRoutes.get('/:site/widget', async (c) => {
   });
 });
 
+/** Whether the site's own pages are really showing the Earth and the live bubble, and when one last did. */
 widgetRoutes.get('/:site/widget/seen', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   return c.json({ earth: seenOn(site.id, 'earth'), live: seenOn(site.id, 'live'), now: Date.now() });
 });
 
+/** The same numbers the website card shows, for the preview in the dashboard (works before it's turned on). */
 widgetRoutes.get('/:site/widget/earth', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   return c.json(await earthData(site, { preview: true, range: c.req.query('range') }));

@@ -1,3 +1,9 @@
+/**
+ * The one sentence that says where a site stands, the same for a person and for their AI. Everything the CLI
+ * prints after setup or status starts from here, so it can't say "connected" in one place and "add the tag"
+ * in another.
+ */
+
 export type SiteState = 'working' | 'deploy_failed' | 'blocked' | 'first_visit' | 'deploy' | 'add_tag';
 
 export interface Verdict {
@@ -7,10 +13,15 @@ export interface Verdict {
 
 export interface SiteFacts {
   domain: string;
+  /** visits in the last day */
   receiving: boolean;
+  /** visits at any time */
   ever: boolean;
+  /** is the tag on the live home page? null when we couldn't look */
   tagLive: boolean | null;
+  /** is the tag in the code in this folder? */
   inCode: boolean;
+  /** the live site's security header shuts the tag out */
   blocked: boolean;
   deployFailed?: string | null;
 }
@@ -49,9 +60,11 @@ export function verdictOf(f: SiteFacts): Verdict {
   return { state: 'add_tag', say: `The tag isn't on ${site}. Run setup in your website's folder to add it.` };
 }
 
+/** A deploy that died on the connection, not on the project: running it again usually just works. */
 export const NETWORK_BLIP =
   /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|network (error|timeout)|AbortError|TLS connection|ECONNREFUSED|502 Bad Gateway|503 Service/i;
 
+/** The line of a deploy's output that says what went wrong. */
 export function reasonOf(tail: string[]): string {
   const line =
     tail.find((l) => /error|failed|fatal|denied|not found|unauthori[sz]ed|forbidden|timed? ?out|abort/i.test(l)) ??

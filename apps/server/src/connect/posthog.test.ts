@@ -8,6 +8,7 @@ import { eventBuffer } from '../db/clickhouse';
 import { integrationFor, integrationHidden } from '../revenue/integrations';
 import { setPosthogHosts, signedByPosthog, takeDelivery } from './posthog';
 
+/** Bring your PostHog, against a stand-in PostHog that answers as PostHog's own code does. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const asked: Array<{ method: string; path: string; auth: string | null; body: Record<string, unknown> | null }> = [];
@@ -32,6 +33,7 @@ afterAll(() => {
 });
 
 const SECRET = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+/** A delivery signed the way PostHog signs it. */
 function signed(body: string, secret = SECRET, at = Math.floor(Date.now() / 1000), id = 'msg_1') {
   const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
   return { id, ts: String(at), sig: `v1,${createHmac('sha256', key).update(`${id}.${at}.${body}`).digest('base64')}` };
@@ -73,7 +75,7 @@ describe('connecting PostHog', () => {
     const owner = await createUser({ email: `ph-${tag}-${stamp}@example.com`, password: 'a long test password' });
     const team = await createTeam('Test', owner.id);
     const site = await createSite({ domain: `ph-${tag}-${stamp}.example.com`, teamId: team.id });
-    return { site, cookie: `omh_s=${await createSession(owner.id)}` };
+    return { site, cookie: `rt_s=${await createSession(owner.id)}` };
   }
   const call = (cookie: string, method: string, path: string, body?: unknown) =>
     app.request(path, {
@@ -122,6 +124,7 @@ describe('connecting PostHog', () => {
     expect(await integrationHidden(i.id, 'keyEnc')).toBe('phx_abcdefghijklmnop1234');
     expect(getSite(w.site.id)!.settings.posthog).toBe(true);
 
+    // Disconnect removes it in PostHog too.
     asked.length = 0;
     answer = { status: 200, body: {} };
     const gone = await call(w.cookie, 'DELETE', `/api/sites/${w.site.id}/posthog`);
@@ -198,6 +201,8 @@ describe('connecting PostHog', () => {
     const other = body.replace('signed_up', 'page_scrolled').replace('uuid-1', 'uuid-2');
     expect((await takeDelivery(id, token, headers(signed(other, secret)), other)).said).toBe('not chosen');
     expect(eventBuffer.size).toBe(before + 1);
+    // Through the real address, unsigned but with the address's secret part (a PostHog that doesn't sign
+    // yet).
     const third = body.replace('uuid-1', 'uuid-3');
     const r = await quietly(async () =>
       app.request(`/api/posthog/deliveries/${id}/${token}`, {

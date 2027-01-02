@@ -10,6 +10,10 @@ import { make, pathOf, plural, some, type Ctx } from './ctx';
 const isHidden = (p: PageFacts) => hidesFromGoogle(p.robots) || hidesFromGoogle(p.xRobots);
 const lookup = (p: PageFacts) => p.status >= 200 && p.status < 300 && !isHidden(p);
 
+/**
+ * What to do when the first page doesn't open, by the reason. "Repair the secure address" is something a
+ * person can do; a status is not.
+ */
 function openAgain(said: string): { what: string; how: string } {
   if (/certificate|\bSSL\b|\bTLS\b|self.signed/i.test(said))
     return {
@@ -27,6 +31,7 @@ function openAgain(said: string): { what: string; how: string } {
   };
 }
 
+/** Can Google and Bing find and list your pages? */
 export function foundChecks(c: Ctx): Check[] {
   const { crawl, stack, places, local } = c;
   const out: Check[] = [];
@@ -39,6 +44,7 @@ export function foundChecks(c: Ctx): Check[] {
     extra: Parameters<typeof make>[6] = {},
   ) => out.push(make('found', id, weight, status, title, why, extra));
 
+  // Reachable
   if (crawl.challenged) {
     add(
       'reachable',
@@ -78,8 +84,10 @@ export function foundChecks(c: Ctx): Check[] {
   }
   const pages = crawl.pages;
   const live = pages.filter(lookup);
+  // Page 4 of a list, the small print, a second way in: nobody has to find those by themselves.
   const forPeople = live.filter(meantToBeFound);
 
+  // Secure address
   if (!local) {
     if (!crawl.origin.startsWith('https:')) {
       add(
@@ -124,6 +132,7 @@ export function foundChecks(c: Ctx): Check[] {
       add('https', 3, 'pass', 'Your site is on a secure address', 'We reached it over https.');
     }
 
+    // www
     if (crawl.www.checked) {
       if (crawl.www.status === 0) {
         add(
@@ -183,6 +192,8 @@ export function foundChecks(c: Ctx): Check[] {
     }
   }
 
+  // robots.txt Asked as Google reads it: its own rules first, the longest one wins, and "/$" is the front
+  // page alone.
   const shut = (path: string) => crawl.robots !== null && !allowed(crawl.robots, 'Googlebot', path);
   const open = forPeople.map((p) => pathOf(p.url));
   const shutOut = open.filter(shut);
@@ -230,6 +241,7 @@ export function foundChecks(c: Ctx): Check[] {
       },
     );
   } else if (!crawl.robots) {
+    // Google: a site without one is read in full. So it is a tip, never a fault.
     add(
       'robots',
       2,
@@ -257,6 +269,7 @@ export function foundChecks(c: Ctx): Check[] {
     add('robots', 2, 'pass', 'Your robots.txt lets search engines in', 'It does not block the site.');
   }
 
+  // Sitemap
   const paths = live.map((p) => pathOf(p.url));
   if (!crawl.sitemap.found && crawl.sitemap.compressed) {
     add(
@@ -268,6 +281,8 @@ export function foundChecks(c: Ctx): Check[] {
     );
   } else if (!crawl.sitemap.found) {
     const noted = crawl.sitemap.errors[0];
+    // Google: a small site whose pages link to each other is found without one; a new site nobody links to
+    // may need it.
     add(
       'sitemap',
       pages.length >= 20 ? 4 : 2,
@@ -318,6 +333,8 @@ export function foundChecks(c: Ctx): Check[] {
         },
       );
     }
+    // A page that was too slow for us, or told us "not so fast" (429), was not seen: nothing is said about
+    // it.
     const sample = crawl.sitemapSample.filter(
       (s) => (s.status >= 200 && s.status < 400) || surelyDead(s.url, s.status),
     );
@@ -360,6 +377,7 @@ export function foundChecks(c: Ctx): Check[] {
         );
       }
     }
+    // Linked pages the sitemap doesn't mention
     const inMap = new Set(crawl.sitemap.urls.map((u) => pathOf(u).replace(/\/$/, '') || '/'));
     const missing = [...new Set(forPeople.map((p) => pathOf(p.finalUrl).replace(/\/$/, '') || '/'))].filter(
       (p) => p !== '/' && !inMap.has(p),
@@ -389,7 +407,9 @@ export function foundChecks(c: Ctx): Check[] {
     }
   }
 
+  // Noindex
   const allHidden = pages.filter(isHidden);
+  // The small print is often kept out on purpose, and nobody is meant to find the site through it.
   const hidden = allHidden.filter(
     (p) =>
       p === crawl.home ||
@@ -399,6 +419,7 @@ export function foundChecks(c: Ctx): Check[] {
         !(LIST_PAGE.test(pathOf(p.url)) && !/nofollow/i.test(p.robots))),
   );
   const homeHidden = hidden.some((p) => p === crawl.home);
+  // A host's free address, pointed at the domain its owner connected: hidden on purpose, page by page.
   const own = c.own?.host;
   const back = c.own?.state === 'back';
   const lost = back || c.own?.state === 'dead';
@@ -476,13 +497,17 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Pages that arrived empty say nothing about their own title, description or heading: an app of that kind
+  // sends one set of tags for every address. The home page's own tags are still what a shared link shows.
   const read = live.filter((p) => !p.unseen || p === crawl.home);
   const others =
     read.length < live.length ? ' The other pages draw themselves in the browser, so we never saw theirs.' : '';
 
+  // Titles
   const noTitle = read.filter((p) => !p.title);
   const longTitle = read.filter((p) => p.title.length > 65);
   const byTitle = new Map<string, string[]>();
+  // The same page in another language, page 4 of a list or a second way in may share a title.
   for (const p of read)
     if (
       p.title &&
@@ -523,6 +548,7 @@ export function foundChecks(c: Ctx): Check[] {
       },
     );
   } else if (longTitle.length) {
+    // Google sets no limit and ranks a long title the same: only the end of it isn't shown.
     add(
       'titles',
       4,
@@ -551,6 +577,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Descriptions
   const noDesc = read.filter((p) => !p.description && (p === home || meantToBeFound(p)));
   if (noDesc.length) {
     const homeMissing = home ? noDesc.includes(home) : false;
@@ -594,6 +621,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // H1
   const noH1 = read.filter((p) => !p.h1.length);
   const manyH1 = read.filter((p) => p.h1.length > 1);
   if (noH1.length) {
@@ -635,6 +663,7 @@ export function foundChecks(c: Ctx): Check[] {
     add('h1', 3, 'pass', 'Every page has one main heading', 'Search engines can see what each page is about.');
   }
 
+  // Canonical
   const noCanon = read.filter((p) => !p.canonical && !p.fromCopy);
   const wrong = read.filter((p) => {
     if (!p.canonical || (own && ownAddress(p.finalUrl, p.canonical) === own)) return false;
@@ -647,6 +676,7 @@ export function foundChecks(c: Ctx): Check[] {
     }
   });
   if (own && lost && !homeHidden) {
+    // Hidden as well is said above, once.
     add(
       'canonical',
       3,
@@ -688,6 +718,7 @@ export function foundChecks(c: Ctx): Check[] {
       },
     );
   } else if (noCanon.length > read.length / 2) {
+    // Google picks one by itself when none is named, so this is a tip.
     add(
       'canonical',
       2,
@@ -728,6 +759,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Broken links
   if (crawl.broken.length) {
     add(
       'broken-links',
@@ -753,6 +785,7 @@ export function foundChecks(c: Ctx): Check[] {
     add('broken-links', 4, 'pass', `All ${crawl.checkedLinks} links we checked work`, 'No dead ends on your site.');
   }
 
+  // One page made many times
   const { made } = c;
   if (made.verdict === 'mass' || made.verdict === 'look') {
     const mass = made.verdict === 'mass';
@@ -790,6 +823,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Soft 404
   const maker = copyKeeper(crawl.homeHtml, crawl.host);
   if (crawl.notFound.status === 200 && maker === 'Base44') {
     add(
@@ -842,8 +876,11 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Depth and orphans chartmogul.com draws its menu in the browser: what it links to is one press away, and
+  // we can't see it.
   const menuSeen = !home || !home.scripts.length || home.links.some((l) => l.internal && l.place !== 'main');
   const deep = live.filter((p) => p.depth > 3);
+  // Said only when every page was read: a link may well be on one we didn't open.
   const orphans = crawl.sitemap.urls.length > pages.length ? [] : live.filter((p) => p.depth === -1);
   if (!menuSeen && (orphans.length || deep.length)) {
     add(
@@ -909,6 +946,7 @@ export function foundChecks(c: Ctx): Check[] {
     add('depth', 2, 'pass', 'Every page is close to the home page', 'Each one takes three clicks or fewer.');
   }
 
+  // Server speed
   const times = live.map((p) => p.ms).sort((a, b) => a - b);
   const median = times[Math.floor(times.length / 2)] ?? 0;
   if (median > 1500) {
@@ -933,6 +971,7 @@ export function foundChecks(c: Ctx): Check[] {
     add('server-speed', 2, 'pass', `Pages start arriving in about ${median} ms`, 'Measured from where this test ran.');
   }
 
+  // Speed for real people
   if (c.psi) {
     const { score, lcpMs, cls, inpMs, field } = c.psi;
     const label = field ? 'Real Chrome users' : "Google's lab test";
@@ -972,6 +1011,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Phone and language
   const noVp = live.filter((p) => !p.viewport);
   if (noVp.length) {
     add(
@@ -1028,6 +1068,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Alt text
   const totalImg = live.reduce((a, p) => a + p.images, 0);
   const noAlt = live.reduce((a, p) => a + p.imagesNoAlt, 0);
   if (totalImg > 0 && noAlt / totalImg > 0.2) {
@@ -1056,6 +1097,7 @@ export function foundChecks(c: Ctx): Check[] {
     add('alts', 1, 'pass', 'Your images are described', 'Most of them have alt text.');
   }
 
+  // Languages
   const withHreflang = live.filter((p) => p.hreflangs.length);
   if (withHreflang.length) {
     const self = withHreflang.filter((p) =>
@@ -1091,6 +1133,7 @@ export function foundChecks(c: Ctx): Check[] {
     );
   }
 
+  // Mixed content
   const insecure = live.filter((p) => p.insecure > 0);
   if (crawl.origin.startsWith('https:') && insecure.length) {
     add(

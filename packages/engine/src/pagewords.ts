@@ -1,6 +1,7 @@
 import { KEEP_RULES, OUTSIDE_WORDS, SOURCED } from './rules';
 import type { IndexState } from './traffic';
 
+/** Where a page stands, from "nobody can find it" to "it brings people". */
 export type PageStage =
   | 'working'
   | 'leaving'
@@ -15,12 +16,16 @@ export type PageStage =
 
 export interface PageSignals {
   page: string;
+  /** visits that began here, from a search engine */
   fromSearch: number;
+  /** of those: one page, under ten seconds, nothing done */
   leftFast: number;
   sales: number;
+  /** visits that began here, from an AI answer */
   fromAi: number;
 }
 
+/** Reads of a page by AI companies in 30 days. */
 export interface PageReads {
   page: string;
   reads: number;
@@ -32,10 +37,15 @@ export interface PagePlan {
   title: string;
   stage: PageStage;
   why: string;
+  /** the next move */
   next: string;
+  /** who can make it: the owner's AI in the code, the owner (a decision), both, or nobody (nothing to do) */
   who: 'ai' | 'you' | 'both' | 'none';
+  /** the command that gives the facts for that move, without the program's name in front */
   tool: string | null;
+  /** the search it is closest to owning. Never the site's own name. */
   search: { query: string; position: number; impressions: number; clicks: number; titleSaysIt: boolean | null } | null;
+  /** how many different searches it is shown for, of those we were given */
   searches: number;
   google: IndexState | null;
   position: number | null;
@@ -45,25 +55,44 @@ export interface PagePlan {
   leftFast: number;
   sales: number;
   fromAi: number;
+  /** null = we can't see reads of this page */
   aiReads: number | null;
   aiReaders: string[];
+  /** pages of the site that link to it from their text. null = the pages haven't been read yet */
   linksIn: number | null;
+  /** pages whose menu or footer leads to it. null = menus were not kept when the pages were read */
   menuIn: number | null;
+  /**
+   * when no page links to it from its text: the pages that fit best to link from. Empty otherwise, or when
+   * none fits
+   */
   linkFrom: string[];
+  /** a search visitor arrived on it, or Google reports a click: true whatever is still to fix */
   brings: boolean;
+  /** it asks not to be listed while people still find it: on its way out of search */
   droppingOut: boolean;
+  /** another page of the site shown for the same search */
   rival: string | null;
   words: number | null;
+  /** how much there is to win here: the order to work in */
   score: number;
 }
 
 export interface PagesPlan {
   total: number;
+  /**
+   * pages a search visitor arrived on in 28 days, or that Google reports a click for (whatever is still to
+   * fix on them)
+   */
   bringing: number;
+  /** each stage with how many pages stand there, in the order an owner reads them */
   stages: Array<{ id: PageStage; label: string; note: string; count: number }>;
+  /** every page, most to win first */
   pages: PagePlan[];
+  /** pages we opened that no other page links to from its text, with the pages that fit best to link from */
   unlinked: Array<{ page: string; from: string[]; menu: number | null }>;
   headline: string;
+  /** what could not be seen, each said once */
   blind: string[];
 }
 
@@ -88,6 +117,13 @@ export const stageLabel = (stage: PageStage): string => PAGE_STAGES.find((s) => 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
+// words from outside, on a command line
+
+/**
+ * A search or a page's name as the words between quotes on a command line. People typed the search and
+ * somebody else's page may hold the name, so only letters, digits and a few plain signs get through: nothing
+ * that a shell reads as more than text.
+ */
 export function sayable(text: string, max = 80): string {
   let out = '';
   for (const ch of text) out += /[\p{L}\p{N}.,'+-]/u.test(ch) ? ch : ' ';
@@ -98,6 +134,11 @@ export function sayable(text: string, max = 80): string {
   return [...words].slice(0, max).join('').trim();
 }
 
+/**
+ * A page's address as one word on a command line: anything a shell could read as more than text is written as
+ * %XX. Whoever receives it reads %XX back (`samePage`, `plainPage`), so "/wiki/Mercury_%28planet%29" finds
+ * "/wiki/Mercury_(planet)".
+ */
 export function pageArg(page: string): string {
   let out = '';
   for (const ch of page.slice(0, 400)) {
@@ -116,6 +157,7 @@ export function pageArg(page: string): string {
   return out.startsWith('/') ? out : `/${out}`;
 }
 
+/** An address the way people read it: "/caf%C3%A9" is "/café". One that doesn't decode is kept as it is. */
 export function plainPage(page: string): string {
   try {
     return decodeURIComponent(page);
@@ -124,6 +166,7 @@ export function plainPage(page: string): string {
   }
 }
 
+/** The same address, however it was written: "/a b", "/a%20b" and "/A%20B/" are one page. */
 export function samePage(a: string, b: string): boolean {
   const plain = (p: string) => {
     let x = plainPage(p.split(/[?#]/)[0] ?? '');
@@ -134,6 +177,9 @@ export function samePage(a: string, b: string): boolean {
   return plain(a) === plain(b);
 }
 
+// what gets said
+
+/** What AI did with a page, in one sentence. Null when there is nothing we can truthfully say. */
 export function aiLine(p: Pick<PagePlan, 'aiReads' | 'aiReaders' | 'fromAi'>): string | null {
   const visits = p.fromAi ? `${plural(p.fromAi, 'visit')} came from AI answers in 28 days` : '';
   if (p.aiReads === null) return visits ? `${visits}.` : null;
@@ -146,10 +192,12 @@ export function aiLine(p: Pick<PagePlan, 'aiReads' | 'aiReaders' | 'fromAi'>): s
 
 type Said = Pick<PagePlan, 'page' | 'why' | 'next' | 'tool' | 'stage' | 'who'>;
 
+/** Words get written on the page: then every fact needs its source. Not so for a link, a tag or a decision. */
 const writes = (p: Pick<PagePlan, 'stage'>) => p.stage !== 'hidden' && p.stage !== 'unlisted';
 const ASK_FIRST = 'A page that is hidden may be hidden on purpose: ask me before you change it.';
 const AFTER = 'RankTape reads the page again and shows what moved.';
 
+/** The rules a change to these pages must keep. */
 export function handoverRules(pages: Array<Pick<PagePlan, 'stage'>>): string {
   return [
     KEEP_RULES,
@@ -161,6 +209,7 @@ export function handoverRules(pages: Array<Pick<PagePlan, 'stage'>>): string {
     .join(' ');
 }
 
+/** What to run once the change is live. */
 export const afterLive = (many = false): string =>
   `After ${many ? 'they are' : 'it is'} live, run \`ranktape deploy --message "<what changed>"\`. ${many ? AFTER.replace('the page', 'the pages') : AFTER}`;
 
@@ -175,6 +224,10 @@ export function pagePrompt(domain: string, p: Said): string {
   ].join('\n\n');
 }
 
+/**
+ * The same, for several pages at once: one job instead of twenty. Pages with nothing to do are left out, and
+ * a long list is cut to the ones with most to win (the caller passes them in that order).
+ */
 export function pagesPrompt(
   domain: string,
   pages: Said[],
@@ -199,6 +252,7 @@ export function pagesPrompt(
   ].join('\n\n');
 }
 
+/** Every page standing at one stage. */
 export function stagePrompt(domain: string, stage: PageStage, pages: PagePlan[], max = 25): string {
   const s = PAGE_STAGES.find((x) => x.id === stage)!;
   const what = `“${s.label}” (${s.note.replace(/\.$/, '')})`;

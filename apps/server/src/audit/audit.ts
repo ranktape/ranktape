@@ -26,6 +26,11 @@ import { orElse, tell } from '../lib/fellback';
 
 export type Severity = 'error' | 'warning' | 'notice';
 
+/**
+ * What Site check looks for. `rule` is the claim in the engine's rulebook that stands behind the tip, shown
+ * under it with the page it comes from. audit.test.ts fails on a tip that repeats something the rulebook
+ * calls false.
+ */
 export const ISSUES: Record<string, { severity: Severity; title: string; fix: string; rule?: string }> = {
   broken: {
     severity: 'error',
@@ -222,10 +227,16 @@ export const ISSUES: Record<string, { severity: Severity; title: string; fix: st
   },
 };
 
+/**
+ * Fewer words than this in the HTML we were sent is an empty shell, not a short page (the checkout check's
+ * line too).
+ */
 const EMPTY_WORDS = 40;
 
 const WEIGHT: Record<Severity, number> = { error: 10, warning: 4, notice: 1 };
+/** Pages compared with each other, word by word, in one check. Their words are held in memory until the end. */
 const MOST_COMPARED = 600;
+/** Letters kept of each: more than enough to know a copy. */
 const LETTERS_KEPT = 12_000;
 const SKIP_EXT =
   /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|css|js|mjs|json|xml|txt|zip|gz|rar|7z|mp4|webm|mp3|wav|woff2?|ttf|eot|dmg|exe|apk|csv|xlsx?|docx?|pptx?)$/i;
@@ -244,6 +255,7 @@ interface PageFacts {
   imgNoAlt: number;
   links: string[];
   insecure: number;
+  /** forms that would put what people type in the address (engine: forms.ts) */
   open: OpenForm[];
   words: number;
 }
@@ -342,11 +354,13 @@ function normalizeUrl(href: string, base: string, hosts: Set<string>): string | 
   } catch {
     return null;
   }
+  // host includes the port: another app on the same machine (localhost:3300) is not this site.
   if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !hosts.has(u.host)) return null;
   if (SKIP_EXT.test(u.pathname)) return null;
   u.hash = '';
+  // Drop tracking parameters so /page?utm_source=x is the same page.
   for (const k of [...u.searchParams.keys()])
-    if (/^(utm_|omh_|ref$|fbclid|gclid|msclkid|ttclid|li_fat_id)/i.test(k)) u.searchParams.delete(k);
+    if (/^(utm_|rt_|ref$|fbclid|gclid|msclkid|ttclid|li_fat_id)/i.test(k)) u.searchParams.delete(k);
   return u.toString();
 }
 
@@ -379,6 +393,7 @@ async function sitemapUrls(
       if (/<sitemapindex/i.test(res.text)) queue.push(...locs.slice(0, 50));
       else urls.push(...locs);
     } catch (e) {
+      // A missing sitemap is reported by the readiness checks; this says why it couldn't be read.
       tell('[audit] reading a sitemap', sm, e);
     }
   }
@@ -395,10 +410,15 @@ interface Crawled {
   facts: PageFacts | null;
   inSitemap: boolean;
   blocked: boolean;
+  /** it arrived empty and there is no copy of it: what is on it, and its own tags, are unknown to us */
   unseen?: boolean;
+  /** read from its host's plain copy, which leaves out canonical tags and structured data */
   fromCopy?: boolean;
+  /** its maker says it hands robots a finished copy that we can't see */
   kept?: boolean;
+  /** its words without the menu and the footer, to compare with the other pages */
   own?: string;
+  /** an old year or an old date on it */
   aged?: AgedPage;
 }
 
@@ -422,6 +442,7 @@ export interface AuditSummary {
   fixedIssues?: number;
   sitemapUrls: number;
   limited: boolean;
+  /** pages that are one page with a word swapped, and pages that went out of date. */
   made?: MadeReport;
   aged?: AgedReport;
 }
@@ -434,6 +455,7 @@ async function auditLimit(site: Site): Promise<number> {
   return site.team_id ? (await carriedBy(site.team_id)).auditPages : 100;
 }
 
+/** Start an audit in the background; returns its id. */
 export async function startAudit(
   site: Site,
   trigger: 'manual' | 'weekly' = 'manual',
@@ -493,6 +515,7 @@ async function crawl(
     const r = await fetcher(`${base}/robots.txt`);
     if (r.status === 200) robots = parseRobots(r.text);
   } catch (e) {
+    // No robots.txt we can read: everything is treated as allowed.
     tell('[audit] reading robots.txt', base, e);
   }
   const fromSitemap = (await sitemapUrls(base, robots.sitemaps, fetcher, limit * 3))
@@ -519,6 +542,7 @@ async function crawl(
   const pages = new Map<string, Crawled>();
   const inbound = new Map<string, number>();
   let compared = 0;
+  /** What only the whole page can say: its own words, and whether it is out of date. */
   const wordsOn = (html: string, url: string, facts: PageFacts): Pick<Crawled, 'own' | 'aged'> => {
     if (compared >= MOST_COMPARED) return {};
     compared++;
@@ -560,6 +584,7 @@ async function crawl(
     try {
       res = await fetcher(url);
     } catch (e) {
+      // The page is kept as unreachable (status 0); the log keeps why.
       tell('[audit] opening a page', url, e);
       pages.set(url, {
         url,
@@ -624,6 +649,7 @@ async function crawl(
     auditId,
   );
   if (prev) {
+    // A kind of issue we stopped looking for isn't one the owner fixed.
     const before = new Set(
       inTodaysWords(JSON.parse(prev.summary) as AuditSummary).issues?.flatMap((i) =>
         i.pages.map((p) => `${i.type}|${p.url}`),
@@ -641,6 +667,7 @@ async function crawl(
     JSON.stringify(summary),
     auditId,
   );
+  // Keep the last 10 audits per site.
   const old = await db.all<{ id: string }>(
     'SELECT id FROM audits WHERE site_id = ? ORDER BY started_at DESC OFFSET 10',
     site.id,
@@ -675,6 +702,7 @@ async function crawl(
     const dupes = (key: (p: Crawled) => string) => {
       const m = new Map<string, string[]>();
       for (const p of indexable) {
+        // An app that draws itself sends the same title for every address: that says nothing about its pages.
         if (p.unseen) continue;
         const k = key(p);
         if (k) m.set(k, [...(m.get(k) ?? []), p.url]);
@@ -713,6 +741,7 @@ async function crawl(
       if (!noindex && f.words < EMPTY_WORDS && !p.kept)
         add(p.url, 'empty_html', f.words === 1 ? '1 word' : `${f.words} words`);
       if (!f.canonical && (p.unseen || p.fromCopy)) {
+        // It may well have one: we only know it isn't in what we were given.
       } else if (!f.canonical) add(p.url, 'missing_canonical');
       else {
         try {
@@ -724,6 +753,7 @@ async function crawl(
       }
       if (f.imgNoAlt) add(p.url, 'img_alt', `${f.imgNoAlt} images`);
       if (f.insecure) add(p.url, 'mixed_content', `${f.insecure} files`);
+      // A page read from its host's plain copy has no forms in it, so it is never accused.
       const open = f.open[0];
       if (open)
         add(
@@ -753,6 +783,7 @@ async function crawl(
       )
         add(p.url, 'not_in_sitemap');
       if (p.inSitemap && !inbound.get(p.url) && pathKey(p.url) !== '/') add(p.url, 'orphan');
+      // Links from this page to broken or redirecting pages.
       const broken: string[] = [];
       let redirects = 0;
       for (const href of f.links) {
@@ -776,6 +807,7 @@ async function crawl(
       pages: readable.flatMap((p) => (p.aged ? [{ ...p.aged, url: p.url }] : [])).slice(0, 100),
     };
 
+    // Rank: severity × traffic × money.
     const groups = new Map<string, AuditSummary['issues'][number]>();
     let errors = 0;
     let warnings = 0;
@@ -881,6 +913,7 @@ async function crawl(
   }
 }
 
+/** Pageviews and entry revenue per path in the last 30 days (to rank issues by what matters). */
 async function pageTraffic(site: Site): Promise<Map<string, { pageviews: number; revenue: number }>> {
   const m = new Map<string, { pageviews: number; revenue: number }>();
   try {
@@ -899,10 +932,13 @@ async function pageTraffic(site: Site): Promise<Map<string, { pageviews: number;
     for (const r of pv) m.set(key(r.p), { pageviews: r.n + (m.get(key(r.p))?.pageviews ?? 0), revenue: 0 });
     for (const r of rev) m.set(key(r.p), { pageviews: m.get(key(r.p))?.pageviews ?? 0, revenue: r.r });
   } catch (e) {
+    // Issues are then ranked by severity only.
     tell('[audit] the traffic per page', site.domain, e);
   }
   return m;
 }
+
+// reads
 
 export async function listAudits(siteId: string) {
   return await db.all<{
@@ -944,6 +980,11 @@ export async function getAudit(siteId: string, id: string | 'latest') {
   return { ...row, summary: inTodaysWords(JSON.parse(row.summary || '{}') as Partial<AuditSummary>) };
 }
 
+/**
+ * A finished check keeps what it found, not how we worded it: a tip we have since corrected is shown
+ * corrected at once, and a kind of issue we no longer believe in is dropped with its count, without waiting
+ * for the next check.
+ */
 export function inTodaysWords(s: Partial<AuditSummary>): Partial<AuditSummary> {
   if (!s.issues) return s;
   const retired = s.issues.filter((i) => !ISSUES[i.type]);
@@ -983,6 +1024,7 @@ export async function auditPages(auditId: string, opts: { issue?: string; limit?
   return { total: rows.length, pages: rows.slice(offset, offset + Math.min(opts.limit ?? 100, 500)) };
 }
 
+/** Weekly re-audit for sites that ran an audit before (checked every 6 hours). */
 export function startAuditLoop(): () => void {
   const tick = () =>
     busy() || void check().catch((e) => console.error('[audit] weekly check failed:', (e as Error).message));

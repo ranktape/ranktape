@@ -1,9 +1,19 @@
 import type { Period } from './router';
 
+/**
+ * The dashboard in one sentence, for whoever can't see its signs and columns (components/Hero.tsx): how it's
+ * going, as a person would say it, from the same numbers. It doubts before it speaks. Visitors and sales go
+ * up and down by themselves, so a change is only called a change when it is bigger than that (twice the usual
+ * wobble of a count, and at least 5%). Otherwise it says "about the same".
+ */
 import { averageMove, countMove, moneyMove, shareMove, type DayTotals } from '@ranktape/shared';
 
 export { averageMove, countMove, moneyMove, shareMove, type DayTotals };
 
+/**
+ * What the dates on screen are held against (apps/server/src/api/period.ts): the same weekdays, whole weeks
+ * earlier.
+ */
 export const THAN: Record<Period, string> = {
   today: 'the same hours yesterday',
   yesterday: 'the day before',
@@ -17,6 +27,7 @@ export const THAN: Record<Period, string> = {
   custom: 'the same weekdays before',
 };
 
+/** Fewer visits than this in both stretches together say nothing yet. */
 const ENOUGH = 30;
 
 export function dayLine(now: DayTotals, before: DayTotals, period: Period): string | null {

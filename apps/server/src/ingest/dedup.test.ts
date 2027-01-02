@@ -39,6 +39,8 @@ describe('a visit sent again never counts twice', () => {
   test('the same hit sent again (our answer got lost) is taken once', async () => {
     const before = eventBuffer.size;
     expect((await send({ i: 'Resend00001A', pid: 'p-resend-1' })).status).toBe(202);
+    // The repeat is looked up among saved visits first; with no database here that look-up fails, and the hit
+    // is still recognised from memory.
     expect(
       (await quietly(() => send({ i: 'Resend00001A', pid: 'p-resend-1', rt: 1, at: Date.now() - 5000 }))).status,
     ).toBe(202);

@@ -1,11 +1,19 @@
 import type { Fetcher } from './http';
 
+/**
+ * What the tool that made a site left on it: its own icon in the browser tab, its picture on every shared
+ * link, a title like "My Framer Site". The person who made the site rarely sees it. Everyone else does.
+ *
+ * Each icon here was looked at, or comes from the tool's own published starter.
+ */
 export type LeftoverKind = 'icon' | 'picture' | 'title' | 'description';
 export interface Leftover {
   what: LeftoverKind;
+  /** whose it is */
   maker: string;
 }
 
+/** The first 16 letters of the SHA-256 of an icon, read as text: that is all a fetcher hands over. */
 const ICONS: Record<string, string> = {
   '538276831f704d38': 'Lovable',
   '061ad8f4d14726ee': 'Lovable',
@@ -57,6 +65,7 @@ export async function printOf(text: string): Promise<string> {
 }
 
 export interface IconFound {
+  /** a picture came back */
   found: boolean;
   print: string;
 }
@@ -66,6 +75,7 @@ const looksLikeAPicture = (type: string, text: string) =>
   (/^image\//i.test(type) || /octet-stream/i.test(type)) &&
   !/^\s*<(!doctype|html)/i.test(text);
 
+/** The icon a browser shows: the one the page names, or /favicon.ico, which browsers try by themselves. */
 export async function iconOf(pageUrl: string, named: string, fetcher: Fetcher): Promise<IconFound> {
   if (/^data:/i.test(named)) return { found: true, print: await printOf(named) };
   const at = URL.canParse(named || '/favicon.ico', pageUrl) ? new URL(named || '/favicon.ico', pageUrl).href : null;
@@ -92,6 +102,7 @@ const NAMES: Record<LeftoverKind, string> = {
   icon: 'icon',
   picture: 'share picture',
 };
+/** "Lovable's icon and share picture". One tool made the site, so the first name stands for all of them. */
 export function leftoverWords(left: Leftover[]): string {
   const names = left.map((l) => NAMES[l.what]);
   return `${left[0]!.maker}'s ${names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`}`;

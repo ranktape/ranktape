@@ -3,9 +3,13 @@ import { keyOf } from './paths';
 
 export interface PageFacts {
   path: string;
+  /** all its words, menus included */
   words: number;
+  /** the kept eighth of its five-word runs, as numbers */
   runs: number[];
+  /** the site's pages it links to */
   links: string[];
+  /** what it is about: the words of its title, headings and address */
   about: string[];
 }
 
@@ -13,6 +17,7 @@ const RUN = 5;
 const EIGHTH = 2 ** 32 / 8;
 const MOST_RUNS = 400;
 
+/** A string's number: FNV-1a, then mixed, so the low ones are as likely as any. */
 function numberOf(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
@@ -27,11 +32,13 @@ const plain = (html: string): string =>
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z0-9]+);/gi, ' ');
+/** Its words; a language written without spaces (Chinese, Japanese, Thai) is taken sign by sign. */
 const wordsOf = (text: string): string[] =>
   text
     .toLowerCase()
     .match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]|[\p{L}\p{M}\p{N}]+/gu) ?? [];
 
+/** Words that are on every page about anything. */
 const COMMON = new Set(
   'a an and are as at be best by can do for from get has have how i in is it its more my new no not of on or our out page so that the their this to top up us use vs was we what when where which who why will with you your'.split(
     ' ',
@@ -66,17 +73,23 @@ export function factsOf(path: string, html: string, links: string[]): PageFacts 
 export interface Measured {
   path: string;
   links: number;
+  /** 0 to 100; null when the page says too little to tell */
   own: number | null;
+  /** its words, menus and footers taken off */
   words: number;
+  /** clicks from the home page; null when no way there was seen */
   near: number | null;
+  /** the page that says most of the same, and how much of this one it says (0 to 100) */
   twin: { path: string; share: number } | null;
 }
 
+/** On this many of the site's pages or more, a run of words is the menu or the footer. */
 const FRAME = 0.4;
 const RUNS_NEEDED = 6;
 
 export const measure = (pages: PageFacts[]): Map<string, Measured> => atOnce(measuring(pages));
 
+/** The same, a page at a time: on thousands of pages that all share some words this is a billion comparisons. */
 export function* measuring(pages: PageFacts[]): Generator<undefined, Map<string, Measured>, undefined> {
   const here = new Map(pages.map((p) => [keyOf(p.path), p]));
   const on = new Map<number, number>();
@@ -106,12 +119,17 @@ export function* measuring(pages: PageFacts[]): Generator<undefined, Map<string,
     ring = further;
   }
 
+  // The words of the menu and the footer: about as many on every page, so the middle page's count stands for
+  // all.
   const rims = pages
     .filter((p) => p.runs.length >= RUNS_NEEDED)
     .map((p) => p.words * (1 - own(p).length / p.runs.length))
     .sort((a, b) => a - b);
   const around = Math.round(rims[rims.length >> 1] ?? 0);
 
+  // Which pages share a run. Runs on the very same pages are one bundle, so a template's eighty lines on a
+  // thousand products are compared once, not eighty times (a site of 3,000 pages held the whole server for
+  // five seconds).
   const at = new Map<number, number[]>();
   for (const [i, p] of pages.entries()) {
     for (const r of own(p)) if (on.get(r)! > 1) (at.get(r) ?? at.set(r, []).get(r)!).push(i);
@@ -166,11 +184,17 @@ export function* measuring(pages: PageFacts[]): Generator<undefined, Map<string,
   return out;
 }
 
+// the line between the kept and the rest
+
 const facts = [0];
 const lnFact = (n: number): number => {
   for (let i = facts.length; i <= n; i++) facts.push(facts[i - 1]! + Math.log(i));
   return facts[n]!;
 };
+/**
+ * How often chance alone puts this many kept pages (or more) on the good side of a line. Fisher's exact test,
+ * one side.
+ */
 export function byChance(goodKept: number, good: number, kept: number, all: number): number {
   const c = (n: number, k: number) => lnFact(n) - lnFact(k) - lnFact(n - k);
   let p = 0;
@@ -182,6 +206,7 @@ export function byChance(goodKept: number, good: number, kept: number, all: numb
 export type What = 'links' | 'own' | 'words' | 'near';
 export interface Gate {
   what: What;
+  /** the line: this or more (near: this or fewer) */
   at: number;
   with: { kept: number; of: number };
   without: { kept: number; of: number };
@@ -191,6 +216,7 @@ export interface Judged extends Measured {
   kept: boolean;
 }
 
+/** Lines a person would draw: round ones. */
 const LINES: Record<What, number[]> = {
   links: [1, 2, 3, 4, 5, 8, 10, 15, 20, 30, 50],
   own: [10, 20, 30, 40, 50, 60, 70, 80, 90],
@@ -199,15 +225,18 @@ const LINES: Record<What, number[]> = {
 };
 const PAGES_NEEDED = 12;
 const EACH_NEEDED = 4;
+/** Told only when the two sides are this far apart: 90% against 40%, not 70% against 60%. */
 const APART = 0.4;
 const SURE = 0.05;
 
 const passes = (what: What, line: number, m: Measured): boolean | null => {
   const v = m[what];
+  // No way from the home page is further than any number of clicks.
   if (what === 'near') return v !== null && v <= line;
   return v === null ? null : v >= line;
 };
 
+/** The one thing that parts the pages Google kept from those it put aside, or null when nothing clearly does. */
 export function gateOf(pages: Judged[]): Gate | null {
   const kept = pages.filter((p) => p.kept).length;
   if (pages.length < PAGES_NEEDED || kept < EACH_NEEDED || pages.length - kept < EACH_NEEDED) return null;
@@ -219,6 +248,7 @@ export function gateOf(pages: Judged[]): Gate | null {
       const good = judged.filter((x) => x.good);
       const bad = judged.filter((x) => !x.good);
       if (good.length < EACH_NEEDED || bad.length < EACH_NEEDED) continue;
+      // Two lines with nothing between them are one line.
       const side = good.map((x) => x.p.path).join('\n');
       if (sides.has(side)) continue;
       sides.add(side);
@@ -240,27 +270,36 @@ export function gateOf(pages: Judged[]): Gate | null {
   return gate;
 }
 
+// what to do about it
+
+/** Pages that could link to this one: about the same thing, in Google already, and not linking to it yet. */
 export function linkFrom(path: string, pages: PageFacts[], good: Set<string>, most = 3): string[] {
   const me = pages.find((p) => keyOf(p.path) === keyOf(path));
   if (!me) return [];
   const seen = new Map<string, number>();
   for (const p of pages) for (const w of p.about) seen.set(w, (seen.get(w) ?? 0) + 1);
   const mine = new Set(me.about);
-  return pages
-    .filter((p) => p !== me && good.has(keyOf(p.path)) && !p.links.some((l) => keyOf(l) === keyOf(path)))
-    .map((p) => ({
-      path: p.path,
-      near: p.about.reduce((a, w) => a + (mine.has(w) ? Math.log(pages.length / seen.get(w)!) : 0), 0),
-    }))
-    .filter((p) => p.near > 0.5)
-    .sort((a, b) => b.near - a.near || a.path.localeCompare(b.path))
-    .slice(0, most)
-    .map((p) => p.path);
+  return (
+    pages
+      .filter((p) => p !== me && good.has(keyOf(p.path)) && !p.links.some((l) => keyOf(l) === keyOf(path)))
+      // A word on few pages says more about what two of them share than one on all of them.
+      .map((p) => ({
+        path: p.path,
+        near: p.about.reduce((a, w) => a + (mine.has(w) ? Math.log(pages.length / seen.get(w)!) : 0), 0),
+      }))
+      .filter((p) => p.near > 0.5)
+      .sort((a, b) => b.near - a.near || a.path.localeCompare(b.path))
+      .slice(0, most)
+      .map((p) => p.path)
+  );
 }
 
 export interface GateView extends Gate {
+  /** "Pages with 3 links or more" */
   says: string;
+  /** the two sides, in a few words */
   sides: [string, string];
+  /** the pages put aside on the wrong side of the line, and what each needs */
   pages: Array<{ path: string; has: number | null; from?: string[]; twin?: { path: string; share: number } }>;
 }
 
@@ -295,6 +334,7 @@ export function gateView(gate: Gate | null, judged: Judged[], pages: PageFacts[]
   };
 }
 
+/** The job for the owner's AI. */
 export function gatePrompt(domain: string, g: GateView): string {
   const [a, b] = g.sides;
   const how: Record<What, string> = {

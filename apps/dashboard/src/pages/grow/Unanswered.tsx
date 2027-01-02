@@ -9,6 +9,11 @@ import { InfoTip } from '../../components/ui';
 import { BTN } from './trafficKit';
 import { holePrompt, worth, type HoleNeed, type HoleView } from './unansweredAsk';
 
+/**
+ * Questions people type that no page standing there answers (aiwatch/unanswered.ts). One mark for each thing
+ * the asker needs: full when some page says it, an empty ring when none does. The ring is what the owner can
+ * fill.
+ */
 const hostOf = (url: string): string => (URL.canParse(url) ? new URL(url).hostname.replace(/^www\./, '') : url);
 
 function Mark({ need, i }: { need: HoleNeed; i: number }) {
@@ -27,6 +32,7 @@ function Mark({ need, i }: { need: HoleNeed; i: number }) {
   );
 }
 
+/** One question, opened: everything its asker needs, and how many pages say it. */
 function Needs({
   h,
   at,

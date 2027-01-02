@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Ctx } from './ctx';
 import { foundChecks } from './found';
 
+/** A site whose first page did not open. Nothing else was read. */
 const closed = (homeError: string, homeStatus = 0) =>
   foundChecks({
     crawl: {

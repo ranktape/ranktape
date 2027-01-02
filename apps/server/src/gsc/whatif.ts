@@ -21,6 +21,7 @@ import { normalizePage, valuePerVisit } from './gsc';
 
 const STRETCH = 28;
 const STRETCHES = 13;
+/** The site's curve, ranges and score change slowly: kept six hours, for the most recent sites asked. */
 const KEEP_MS = 6 * 3_600_000;
 const KEEP_SITES = 2_000;
 
@@ -37,7 +38,12 @@ const models = new Map<string, Model>();
 
 export interface Spot {
   position: number;
+  /**
+   * clicks in 28 days. null for a move between page one and page two when the site has too few of its own to
+   * learn from: the click rate alone misses those by about half, so no number is better than that one.
+   */
   clicks: number | null;
+  /** likely range (8 in 10), null when this site has too few moves like this one to say */
   lo: number | null;
   hi: number | null;
   revenue: number | null;
@@ -51,11 +57,17 @@ export type WhatIf =
       available: true;
       query: string;
       page: string;
+      /** the last 28 final days */
       now: { position: number; clicks: number; impressions: number };
       spots: Spot[];
+      /** the site's own click rate at each position, % (null where it was never shown enough) */
       curve: Array<{ position: number; ctr: number | null }>;
       score: DialScore | null;
       moves: number;
+      /**
+       * of the site's own searches on the same part of the road, how many stood on a better one four weeks
+       * later
+       */
       up: { of: number; up: number };
       minMoves: number;
       currency: string;
@@ -110,6 +122,7 @@ const cents = (n: number) => Math.round(n * 100) / 100;
 export async function whatIf(site: Site, search: string, pageAsked: string): Promise<WhatIf> {
   const to = await lastFinalDay(site);
   if (!to) return { available: false, why: 'No Search Console days yet.' };
+  // A page as the Google screen gives it ("example.com/pricing"), a full address, or a path.
   const page = normalizePage(
     /^https?:\/\//.test(pageAsked)
       ? pageAsked
@@ -132,6 +145,7 @@ export async function whatIf(site: Site, search: string, pageAsked: string): Pro
   const p0 = Number(now!.pos);
   const c0 = Number(now!.clk);
   const v = money.get(page);
+  // Money per visit only where the page had five visits from Google to measure it on.
   const perVisit = v && v.visits >= 5 ? v.revenue / v.visits : null;
   const spots: Spot[] = [];
   for (let p = 1; p <= DIAL_POSITIONS; p++) {
@@ -150,6 +164,8 @@ export async function whatIf(site: Site, search: string, pageAsked: string): Pro
       revenueHi: perVisit !== null && b ? cents(b.hi * perVisit) : null,
     });
   }
+  // Kinds of move are learned apart, so two neighbouring spots can come out the wrong way round: a better
+  // spot never shows fewer clicks than a worse one.
   for (let k = spots.length - 2; k >= 0; k--) {
     const better = spots[k]!;
     const worse = spots[k + 1]!;

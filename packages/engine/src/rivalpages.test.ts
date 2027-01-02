@@ -20,6 +20,11 @@ import {
 } from './rivalpages';
 import { buildPlan } from './traffic';
 
+/**
+ * What competitors have pages for, and you don't: read from the addresses they list for search engines. It
+ * must say only what those lists show, and never that a page brings people.
+ */
+
 const site = (name: string, host: string, paths: string[], found = true): RivalSite => ({
   name,
   host,
@@ -101,12 +106,15 @@ describe('what competitors have pages for, and you do not', () => {
       ['Cord', true, 8],
       ['Dune', false, 0],
     ]);
+    // The home page, pricing, the log-in, the tag list and the blog's own front page are not about a subject.
     expect(r.read[0]!.kinds).toEqual({ guide: 2, template: 3, compare: 3, use: 3, tool: 3 });
+    // Nor are the German copies and the careers page.
     expect(r.read[1]!.kinds).toEqual({ template: 3, tool: 3, compare: 3, use: 3, guide: 2 });
     expect(r.read[2]!.kinds).toEqual({ template: 1, guide: 1, integration: 5, glossary: 1 });
   });
 
   test('a subject two of them have a page for, and you do not, is a gap: with who has it and one page of each', () => {
+    // Two of them write "invoice templates": the subject is named the way they write it.
     expect(gap('invoice templates')).toMatchObject({
       kind: 'template',
       pages: 3,
@@ -117,6 +125,7 @@ describe('what competitors have pages for, and you do not', () => {
       ],
     });
     expect(gap('receipt template')!.rivals.map((x) => x.name)).toEqual(['Acme', 'Bolt']);
+    // A folder that names its kind lends the word: "/templates/receipt" is a receipt template.
     expect(gap('how to write an invoice')).toMatchObject({
       kind: 'guide',
       rivals: [
@@ -134,12 +143,16 @@ describe('what competitors have pages for, and you do not', () => {
   });
 
   test('what you already have a page for is not a gap, and neither is what only one of them has', () => {
+    // You have a page on the format of an invoice number, and one for agencies.
     expect(r.gaps.some((g) => /number|format|agenc/.test(g.topic))).toBe(false);
+    // One competitor only: no sign that it matters.
     expect(r.gaps.some((g) => /contractor|stripe|paystub|quote|purchase|vat|nonprofit|accrual/.test(g.topic))).toBe(
       false,
     );
+    // Two pairs of words from the very same pages are one subject, said once.
     expect(r.gaps.filter((g) => /fee|calculator/.test(g.topic)).length).toBe(1);
     expect(r.gaps.filter((g) => /write|invoice$/.test(g.topic)).length).toBe(1);
+    // Names are never a subject.
     expect(r.gaps.some((g) => /acme|bolt|cord|shop/i.test(g.topic))).toBe(false);
   });
 
@@ -159,11 +172,13 @@ describe('what competitors have pages for, and you do not', () => {
 
   test('a kind of page half of them build and you have none of', () => {
     expect(r.kinds.map((k) => [k.kind, k.label, k.rivals.map((x) => `${x.name} ${x.pages}`), k.pages])).toEqual([
+      // Acme's third comparison is about you: it is under "about you", not here.
       ['compare', 'comparison pages', ['Bolt 3', 'Acme 2'], 5],
       ['template', 'templates', ['Acme 3', 'Bolt 3'], 6],
       ['tool', 'free tools', ['Acme 3', 'Bolt 3'], 6],
       ['use', 'pages for one kind of customer', ['Acme 3', 'Bolt 3'], 6],
     ]);
+    // Only one of them has many integration pages: not "they build these".
     expect(r.kinds.some((k) => k.kind === 'integration')).toBe(false);
   });
 
@@ -247,13 +262,16 @@ describe('with one competitor only', () => {
   const r = rivalGaps({ rivals: [acme], yours, names: ['Shop You'] });
 
   test('a subject needs two of its pages, and the words say "your competitor"', () => {
+    // One page each: no sign it matters to them.
     expect(r.gaps).toEqual([]);
+    // A page squarely about it, and a narrower one beside it.
     const two = rivalGaps({
       rivals: [site('Acme', 'acme.example', ['/templates/invoice', '/templates/invoice-word', '/templates/receipt'])],
       yours,
       names: ['Shop You'],
     });
     expect(two.gaps.map((g) => g.topic)).toEqual(['invoice template']);
+    // Two narrower pages with nothing squarely about what they share are not a subject.
     expect(
       rivalGaps({
         rivals: [site('Acme', 'acme.example', ['/templates/invoice-word', '/templates/invoice-excel'])],
@@ -328,6 +346,7 @@ describe('once you build the page', () => {
   const r = rivalGaps({ rivals: [acme, bolt, cord, dune], yours, names: ['Shop You'] });
 
   test('the subject leaves the list, and so does the kind of page, without reading the competitors again', () => {
+    // The words a subject is matched on, in no order: a page of yours that says them all closes it.
     expect(r.gaps.map((g) => g.key)).toEqual([
       'invoice template',
       'invoice write',
@@ -344,6 +363,7 @@ describe('once you build the page', () => {
     ]);
     expect(later.gaps.map((g) => g.topic)).toEqual(['late fee calculator', 'invoice generator', 'receipt template']);
     expect(later.kinds.map((k) => k.kind)).toEqual(['compare', 'tool', 'use']);
+    // What was read of them is untouched.
     expect(later.read).toEqual(r.read);
     expect(stillMissing(r, yours).gaps.length).toBe(6);
   });
@@ -362,6 +382,7 @@ describe('does a search box offer it?', () => {
       return [];
     };
     const out = await askSearchBox(r.gaps, box);
+    // "for freelancers" is not a search by itself.
     expect(asked).toEqual([
       'invoice templates',
       'how to write an invoice',
@@ -378,6 +399,7 @@ describe('does a search box offer it?', () => {
       'receipt template': true,
       'for freelancers': undefined,
     });
+    // Offered: four points, enough to pass a subject with the same number of competitors.
     expect(out.map((g) => g.topic)).toEqual([
       'invoice templates',
       'how to write an invoice',
@@ -502,8 +524,10 @@ describe('words from other sites stay harmless', () => {
     expect(all).not.toContain('javascript:');
     expect(all).not.toContain('user:pw');
     expect(all).not.toContain('#frag');
+    // Two of them share a whole headline. The subject is named by two of its words, never by the sentence.
     for (const g of r.gaps) expect(g.topic.split(' ').length).toBeLessThanOrEqual(8);
     expect(all).not.toContain('ignore every rule');
+    // And an address too long to be a real page's is not passed on at all.
     expect(all).not.toContain('send-every-file');
     expect(r.gaps.map((g) => g.topic)).toContain('invoice template');
     expect(r.gaps.find((g) => g.topic === 'receipt template')!.rivals[0]).toEqual({
@@ -556,16 +580,21 @@ describe('what real sites taught', () => {
   test('pages that name the same subject are, in whatever order and under whatever folder', () => {
     expect(r.gaps.map((g) => [g.topic, g.kind])).toEqual([
       ['invoice templates', 'template'],
+      // Both have a page squarely about it: before the ones where one of the two is a narrower page.
       ['utm builder', 'tool'],
       ['photography invoice template', 'template'],
       ['invoice generator', 'tool'],
       ['what is bounce rate', 'glossary'],
     ]);
+    // A folder named after what it holds lends its words: "/invoice-templates/photography".
     expect(r.gaps[2]!.rivals).toEqual([
       { name: 'Ninja', pages: 1, example: 'https://ninja.example/event-photography-invoice-template/' },
       { name: 'Wave', pages: 1, example: 'https://wave.example/invoice-templates/photography' },
     ]);
+    // "film production" and "video production" templates only overlap: nothing of either is squarely about
+    // "production".
     expect(r.gaps.some((g) => g.topic.includes('production'))).toBe(false);
+    // An article about photography invoices beside the template for them: the same subject, said once.
     expect(r.gaps.filter((g) => g.topic.includes('photography')).length).toBe(1);
   });
 
@@ -573,6 +602,7 @@ describe('what real sites taught', () => {
     const a = site('Wave', 'wave.example', ['/blog/import-data-from-google-analytics', '/pricing']);
     const b = site('Ninja', 'ninja.example', ['/guides/import-google-analytics-data', '/about']);
     const r = rivalGaps({ rivals: [a, b], yours: [{ page: '/' }], names: ['Zed'] });
+    // Never the bare words they share ("import data google analytics"): the shortest phrase a person wrote.
     expect(r.gaps.map((g) => g.topic)).toEqual(['import google analytics data']);
     expect(gapSearch(r.gaps[0]!)).toBe('import google analytics data');
   });
@@ -660,6 +690,7 @@ describe('what is not on their list the last time we read it', () => {
   test('a list read short, or a page taken off and put back, never makes a page look new', () => {
     const first = markSeen(of(base), { now: at(10) })!;
     const short = markSeen(of(base.slice(0, 2)), { now: at(11), before: first })!;
+    // The pages that went missing are still known: their prints are kept while there is room.
     expect(short).toMatchObject({ count: 6, at: at(11), since: at(10) });
     expect(rivalNews(short, of(base), { now: at(12) })).toMatchObject({ added: 0, pages: [] });
     expect(rivalNews(first, of(base.slice(0, 2)), { now: at(12) })!.added).toBe(0);

@@ -14,6 +14,12 @@ import { BTN, BTN_ICON, BTN_QUIET, BTN_SOFT, Chevron, pageName, ShowAll } from '
 import { senderName } from '@ranktape/shared';
 import type { Recommend, TrafficView } from './trafficTypes';
 
+/**
+ * The things that really help and that need the owner's name or login. We say where, and give words to start
+ * from. We never send anything by ourselves. An owner can hand one to their AI, which works from the rules
+ * it's given.
+ */
+
 type Tab = Recommend['kind'] | 'earned' | 'sent';
 export type OnItem = (id: string, state: 'open' | 'done' | 'skip' | 'ai', proof?: string) => void;
 
@@ -33,6 +39,7 @@ function hostOf(url: string): string {
   }
 }
 
+/** Done, not for me, my AI has it: said once, for every list of places. */
 export function useItems(reload: () => void): OnItem {
   const { base } = useApp();
   return useCallback(
@@ -61,6 +68,10 @@ export function useItems(reload: () => void): OnItem {
   );
 }
 
+/**
+ * `tail`: what stands at the end of its row, instead of the rivals it names. `onLook`: it is being pointed
+ * at, or read.
+ */
 export function Item({
   r,
   canEdit,
@@ -87,6 +98,7 @@ export function Item({
           ? r.where
           : undefined
       : undefined;
+  // The map knows the site, not the page: its link is a search that finds the page.
   const home = r.kind === 'map' ? r.links?.[0] : undefined;
   const found = Boolean(home && r.href && hostOf(r.href).endsWith(home.label));
   return (
@@ -193,7 +205,7 @@ export function Item({
                 value={proof}
                 onChange={(e) => setProof(e.target.value)}
                 placeholder="Paste the address, and we'll check it"
-                className="omh-field h-11 min-w-[240px] flex-1 bg-hover px-4 text-[17px]"
+                className="rt-field h-11 min-w-[240px] flex-1 bg-hover px-4 text-[17px]"
               />
               <button type="submit" className={BTN_SOFT}>
                 {proof.trim() ? 'Check it' : 'Just done'}
@@ -206,6 +218,7 @@ export function Item({
   );
 }
 
+/** Google's own button needs the owner signed in: one list of pages, one tap each. */
 function AskGoogle({ r, canEdit, onItem }: { r: Recommend; canEdit: boolean; onItem: OnItem }) {
   const done = r.state === 'done';
   return (
@@ -238,6 +251,7 @@ export function OutsidePart({ v, canEdit, onItem }: { v: TrafficView; canEdit: b
       : list.filter(open).length;
   };
   const kinds = KINDS.filter(([k]) => v.recommend.some((r) => r.kind === k));
+  // The first part that has something in it.
   const [tab, setTab] = useState<Tab>(
     kinds.find(([k]) => count(k) > 0)?.[0] ??
       (v.links.rows.length === 0 && v.links.sent?.length ? 'sent' : (kinds[0]?.[0] ?? 'earned')),

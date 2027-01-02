@@ -9,6 +9,7 @@ const days = (n: number, of: (i: number) => number) =>
 
 describe('the days around a release', () => {
   test('neither the day itself nor today counts', () => {
+    // Day 10 went live (999 people), day 20 is today (1 so far).
     const p = days(21, (i) => (i === 10 ? 999 : i === 20 ? 1 : i < 10 ? 10 : 30));
     expect(around(p, p[10]!.bucket, p[20]!.bucket)).toEqual({ days: 7, before: 10, after: 30 });
   });

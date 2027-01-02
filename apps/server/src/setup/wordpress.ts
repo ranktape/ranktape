@@ -3,6 +3,13 @@ import { join } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { config } from '../config';
 
+/**
+ * The WordPress plugin as the zip WordPress's own "Upload Plugin" button takes. It's made here, from the
+ * plugin's files, so it already points at this server: an owner uploads it, presses Activate, and the tag is
+ * on every page. Nothing in it is secret (this server's address; the site's domain comes from WordPress
+ * itself).
+ */
+
 const DIR = [
   join(import.meta.dir, '../../../../plugins/wordpress/ranktape'),
   join(process.cwd(), 'plugins/wordpress/ranktape'),
@@ -24,6 +31,7 @@ export function crc32(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/** A plain zip (deflate, no encryption, no zip64): small files only, which is all a plugin is. */
 export function zipFiles(files: Array<{ name: string; data: Uint8Array }>, when = new Date()): Uint8Array {
   const time = (when.getHours() << 11) | (when.getMinutes() << 5) | Math.floor(when.getSeconds() / 2);
   const date = ((Math.max(1980, when.getFullYear()) - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate();
@@ -85,6 +93,7 @@ export function zipFiles(files: Array<{ name: string; data: Uint8Array }>, when 
 
 let made: { server: string; zip: Uint8Array } | null = null;
 
+/** The plugin, pointed at this server. Null if this copy of RankTape was installed without the plugin's files. */
 export function wordpressZip(server = config.appUrl): Uint8Array | null {
   if (made?.server === server) return made.zip;
   if (!DIR) return null;

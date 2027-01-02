@@ -26,10 +26,16 @@ import {
 const POSTHOG_HOSTS: Record<'us' | 'eu', string> = { us: 'https://us.posthog.com', eu: 'https://eu.posthog.com' };
 export type Region = keyof typeof POSTHOG_HOSTS;
 let hosts: Record<Region, string> = { ...POSTHOG_HOSTS };
+/** Tests point the two regions at a stand-in PostHog. */
 export function setPosthogHosts(next: Partial<Record<Region, string>> | null): void {
   hosts = next ? { ...hosts, ...next } : { ...POSTHOG_HOSTS };
 }
 
+/**
+ * Signing in at PostHog instead of pasting a key. PostHog reads who we are from a page of ours (clientPage),
+ * so there is nothing to register and no secret. We ask for three things: which projects there are, the names
+ * of their events, and to make our one webhook. Never a person's profile, a recording or a query.
+ */
 export const POSTHOG_SCOPES = ['project:read', 'event_definition:read', 'hog_function:write'];
 export const clientPageUrl = (): string => `${config.appUrl}/oauth/ranktape.json`;
 export const POSTHOG_APP: App = {
@@ -39,6 +45,7 @@ export const POSTHOG_APP: App = {
   token: 'https://oauth.posthog.com/oauth/token/',
   scopes: POSTHOG_SCOPES,
   says: 'nothing',
+  // PostHog fetches that page itself, so it has to be a real address on the internet.
   client: () => (config.appUrl.startsWith('https://') ? { id: clientPageUrl() } : null),
   giveBack: (g, client) => ({
     url: 'https://oauth.posthog.com/oauth/revoke/',
@@ -59,6 +66,7 @@ function signingSecret(): string {
   return `whsec_${randomBytes(32).toString('base64')}`;
 }
 
+/** Whether a delivery carries a good Standard Webhooks signature from the secret we gave PostHog. */
 export function signedByPosthog(
   secret: string,
   h: { id?: string | null; ts?: string | null; sig?: string | null },
@@ -68,6 +76,8 @@ export function signedByPosthog(
   if (!h.id && !h.ts && !h.sig) return 'unsigned';
   if (!h.id || !h.ts || !h.sig) return 'bad';
   const at = Number(h.ts);
+  // Five minutes either way, as the Standard Webhooks spec suggests, so an old delivery can't be played
+  // again.
   if (!Number.isFinite(at) || Math.abs(now / 1000 - at) > 300) return 'bad';
   const want = createHmac('sha256', Buffer.from(secret.replace(/^whsec_/, ''), 'base64'))
     .update(`${h.id}.${h.ts}.${body}`)
@@ -80,6 +90,10 @@ export function signedByPosthog(
     : 'bad';
 }
 
+/**
+ * One call to PostHog. With `goneIsDone`, a 404 means the thing is already gone, which is what a removal
+ * wants.
+ */
 export async function posthog<T>(
   region: Region,
   key: string,
@@ -101,6 +115,7 @@ export async function posthog<T>(
   }
   const text = await r.text();
   if (r.status === 404 && goneIsDone) return {} as T;
+  // PostHog's sign-in keys start with pha_ (posthog/auth.py); a key somebody pasted starts with phx_.
   if (key.startsWith('pha_') && (r.status === 401 || r.status === 403))
     throw new HttpError(
       400,
@@ -125,6 +140,7 @@ export async function posthog<T>(
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+/** The destination we make: PostHog's own webhook template, signed, sending only the chosen events. */
 function destinationBody(url: string, secret: string, events: string[]) {
   return {
     type: 'destination',
@@ -152,11 +168,14 @@ export interface PosthogLink {
   events: string[];
   connected_at: number;
   last_at: number | null;
+  /** PostHog events kept in the last 30 days, and how many found the visit that brought the person */
   received: number;
   tied: number;
 }
 
 async function posthogView(site: Site, i: Integration | null): Promise<PosthogLink | null> {
+  // Signed in, but the events aren't picked yet (posthog-signin.ts): nothing is being sent, so there is
+  // nothing to show.
   if (!i?.config.destination) return null;
   const c = i.config as Record<string, unknown>;
   const [n] = await query<{ received: number; tied: number }>(
@@ -191,6 +210,7 @@ async function linkPosthog(
   const before = await integrationFor(site.id, 'posthog');
   if (before?.config.destination)
     throw new HttpError(409, 'PostHog is already connected. Disconnect it first to change it.');
+  // A sign-in that was never finished: the key replaces it.
   if (before) await deleteIntegration(site.id, before.id);
 
   const i = await saveIntegration(site.id, 'posthog', {
@@ -205,6 +225,7 @@ async function linkPosthog(
   }
 }
 
+/** The events an owner chose, tidied, or a plain reason why they can't be sent. */
 export function eventNames(raw: unknown): string[] {
   const events = [...new Set((Array.isArray(raw) ? raw : []).map((e) => String(e).trim()).filter(Boolean))];
   if (!events.length || events.length > MOST_EVENTS || !events.every((e) => EVENT_NAME.test(e)))
@@ -212,6 +233,7 @@ export function eventNames(raw: unknown): string[] {
   return events;
 }
 
+/** Our signed webhook, made in their project with whatever lets us in: the owner's key, or their sign-in. */
 export async function makeDestination(
   site: Site,
   i: Integration,
@@ -222,6 +244,7 @@ export async function makeDestination(
 ): Promise<PosthogLink> {
   const secret = signingSecret();
   const token = randomToken(18);
+  // Kept before it is made, so the first delivery can be checked however fast it comes.
   await saveIntegration(site.id, 'posthog', {
     secret,
     config: { region, project, events },
@@ -238,6 +261,7 @@ export async function makeDestination(
   const saved = await saveIntegration(site.id, 'posthog', {
     config: { destination: made.id, connected_at: Date.now() },
   });
+  // Read again: PostHog may have taken seconds, and another setting may have changed meanwhile.
   await updateSite(site.id, { settings: { ...(getSite(site.id) ?? site).settings, posthog: true } });
   return (await posthogView(site, saved))!;
 }
@@ -246,6 +270,10 @@ function deliveryUrl(id: string, token: string): string {
   return `${config.appUrl}/api/posthog/deliveries/${id}/${token}`;
 }
 
+/**
+ * Removes our destination from their PostHog and gives a sign-in back. False when PostHog couldn't be
+ * reached.
+ */
 export async function cutPosthog(siteId: string): Promise<boolean> {
   const i = await integrationFor(siteId, 'posthog');
   if (!i) return true;
@@ -278,6 +306,7 @@ export async function cutPosthog(siteId: string): Promise<boolean> {
   return removed;
 }
 
+/** Their side, then ours. Says so when PostHog couldn't be reached. */
 export async function unlinkPosthog(site: Site): Promise<{ removedInPosthog: boolean }> {
   const i = await integrationFor(site.id, 'posthog');
   if (!i) return { removedInPosthog: true };
@@ -297,6 +326,10 @@ interface Delivery {
   };
 }
 
+/**
+ * The row a PostHog event becomes: a named event on the visit it belongs to, or on its own when none is
+ * known.
+ */
 export function rowFor(
   site: Site,
   ev: { uuid: string; name: string; distinctId: string; at: number; url: string },
@@ -360,8 +393,10 @@ export function rowFor(
   };
 }
 
+/** Events saved in the last moments, by website: one PostHog project may send the same event to two of them. */
 const recent = new Set<string>();
 
+/** One delivery: checked, read, tied to its visit and saved once. */
 export async function takeDelivery(
   id: string,
   token: string,
@@ -381,6 +416,8 @@ export async function takeDelivery(
         now,
       )
     : 'bad';
+  // A delivery with a signature must carry a good one. Without one (a PostHog that doesn't sign yet), the
+  // address's own long secret part must match.
   const ours = signed === 'unsigned' ? await integrationHidden(i.id, 'tokenEnc') : null;
   if (signed === 'bad' || (signed === 'unsigned' && !(ours && safeEqual(token, ours))))
     return { status: 401, said: 'not signed by this PostHog' };
@@ -396,17 +433,21 @@ export async function takeDelivery(
   const name = typeof e?.event === 'string' ? e.event.slice(0, 100) : '';
   const uuid = typeof e?.uuid === 'string' ? e.uuid.slice(0, 64) : '';
   if (!name || !uuid) return { status: 400, said: 'no event' };
+  // Only what the owner chose (PostHog filters too; a changed filter in PostHog doesn't widen what we keep).
   if (!((c.events as string[]) ?? []).includes(name)) return { status: 200, said: 'not chosen' };
   const parsed = typeof e!.timestamp === 'string' ? Date.parse(e!.timestamp) : NaN;
   const at = Number.isFinite(parsed) ? Math.min(parsed, now + 5 * 60_000) : now;
   const eid = `ph_${uuid}`.slice(0, 80);
   const seen = `${site.id}:${eid}`;
+  // PostHog sends again when an answer is slow: a repeat seconds later is caught here, a later one in the
+  // database.
   if (recent.has(seen) || (await savedBefore(site.id, eid, at))) return { status: 200, said: 'already saved' };
   recent.add(seen);
   if (recent.size > 5000) recent.delete(recent.values().next().value!);
   const props = e!.properties ?? {};
   const distinctId = typeof e!.distinct_id === 'string' ? e!.distinct_id.slice(0, 200) : '';
   const ids = [props.$device_id, distinctId].filter((v): v is string => typeof v === 'string' && POSTHOG_ID.test(v));
+  // Can't look the visit up right now: the event is still kept, on its own, and the log says why.
   const touch = await visitForPosthog(site, ids, at).catch(
     orElse(null, '[posthog] the visit for an event', site.domain),
   );
@@ -418,13 +459,17 @@ export async function takeDelivery(
     ),
   );
   rowsSaved(site.id);
+  // When the last one arrived, for the connection's card. Written at most once a minute.
   if (now - (Number(c.last_at) || 0) > 60_000) await saveIntegration(site.id, 'posthog', { config: { last_at: now } });
   return { status: 200, said: touch ? 'tied to its visit' : 'saved, no visit known' };
 }
 
+/** The owner's screen: connect, see, disconnect. */
 export const posthogRoutes = new Hono<AppEnv>();
 posthogRoutes.get('/:site/posthog', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
+  // One press (Grow > Connect), once a real sign-in has worked on this server (own.ts); the key form stays
+  // for the rest.
   const onePress = POSTHOG_APP.client() !== null && (serverKey('proved') ?? '').split(',').includes('posthog');
   return c.json({ link: await posthogView(site, await integrationFor(site.id, 'posthog')), onePress });
 });
@@ -437,6 +482,7 @@ posthogRoutes.delete('/:site/posthog', async (c) => {
   return c.json(await unlinkPosthog(site));
 });
 
+/** PostHog's deliveries. Nothing is read before the signature (or the address's secret part) is checked. */
 export const posthogDeliveries = new Hono();
 posthogDeliveries.post('/deliveries/:id/:token', async (c) => {
   const body = await c.req.text();

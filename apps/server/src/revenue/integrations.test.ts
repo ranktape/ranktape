@@ -3,11 +3,15 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), 'omh-integrations-'));
+process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), 'rt-integrations-'));
 
 const { createSite } = await import('../db/app');
 const { integrationFor, saveIntegration } = await import('./integrations');
 
+/**
+ * Two parts of the server can change one connection's settings at the same moment (Vercel: the daily read
+ * saves where it got to while the log drain saves that it was made).
+ */
 test('two changes to one connection at the same moment both stay', async () => {
   const site = await createSite({ domain: `both-${Date.now().toString(36)}.example.com` });
   await saveIntegration(site.id, 'vercel', { secret: 's', config: { via: 'vercel', property: 'prj_1' } });
@@ -22,6 +26,7 @@ test('two changes to one connection at the same moment both stay', async () => {
     seenUntil: 5,
     lastSyncAt: 6,
   });
+  // A new secret, at the same moment as a change of settings: both stay too.
   await Promise.all([
     saveIntegration(site.id, 'vercel', { secret: 't', config: { user: 'u' } }),
     saveIntegration(site.id, 'vercel', { config: { lastFound: 2 } }),
@@ -33,6 +38,10 @@ test('two changes to one connection at the same moment both stay', async () => {
   });
 });
 
+/**
+ * The payment company's test-mode secret lives inside the settings: other changes keep it, and clearing it
+ * clears it.
+ */
 test('the test-mode secret stays through other changes, and goes only when cleared', async () => {
   const { integrationTestSecret } = await import('./integrations');
   const site = await createSite({ domain: `test-secret-${Date.now().toString(36)}.example.com` });
@@ -48,6 +57,11 @@ test('the test-mode secret stays through other changes, and goes only when clear
   expect(await integrationTestSecret(made.id)).toBeNull();
 });
 
+/**
+ * A store's key from WooCommerce's one click (woo-connect.ts) is kept encrypted the same way, by name: other
+ * changes, a new secret and the test-mode secret going all keep it; only clearing it by name removes it, and
+ * never another one.
+ */
 test('a kept-encrypted value stays through other changes, and goes only when it is cleared by name', async () => {
   const { integrationHidden, integrationTestSecret } = await import('./integrations');
   const site = await createSite({ domain: `hidden-${Date.now().toString(36)}.example.com` });

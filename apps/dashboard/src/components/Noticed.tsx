@@ -2,6 +2,11 @@ import type { CSSProperties } from 'react';
 import type { Insight } from '../api';
 import { Icon } from './icons';
 
+/**
+ * The brain's evidence, drawn (server: apps/server/src/notice/). Four weeks of the number as bars, and on the
+ * last day the range that would have been normal for it: the day's bar lands outside that range, which is the
+ * whole finding in one look. The past bars rise first, then the range, then the day.
+ */
 export function NormalBand({ band, kind }: { band: NonNullable<Insight['band']>; kind: Insight['kind'] }) {
   const W = 280;
   const H = 96;
@@ -79,6 +84,7 @@ const MARK = {
   unknown: { icon: 'minus', className: 'text-muted', word: 'Couldn’t check' },
 } as const;
 
+/** What the brain checked before saying anything: each test passed, raised a doubt, or couldn't run. */
 export function Checked({ checks }: { checks: NonNullable<Insight['checks']> }) {
   return (
     <div>

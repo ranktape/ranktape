@@ -1,10 +1,17 @@
+/**
+ * The real name someone probably meant: "sinnup" → "signup", "Sign Up" → "signup", "/thank-yuo" →
+ * "/thank-you". Used when a goal never happens, so the owner (or their AI) gets the fix instead of a silent
+ * zero.
+ */
 export interface Seen {
   name: string;
   count: number;
 }
 
+/** Case, spaces, dashes and underscores don't make a different event: "Sign_Up" and "signup" are one thing. */
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9/]+/g, '');
 
+/** Edits between two words, a swap of neighbours counting as one ("yuo" → "you"). */
 function edits(a: string, b: string): number {
   if (a === b) return 0;
   if (Math.abs(a.length - b.length) > 3) return 99;
@@ -22,9 +29,16 @@ function edits(a: string, b: string): number {
   return rows[a.length]![b.length]!;
 }
 
+/**
+ * The seen name closest to what was typed, or null when nothing is close enough to be a typo. Up to six
+ * letters allow one slip, longer words two or three; a name that contains the other ("signup" inside "signup
+ * completed") counts only when nothing closer exists, and not at all with parts: false. Ties go to the one
+ * that happens most.
+ */
 export function closestName(typed: string, seen: Seen[], opts: { parts?: boolean } = {}): Seen | null {
   const t = plain(typed);
   if (!t) return null;
+  // "signin" and "signup" are two real things, two letters apart: short words get one slip only.
   const allowed = t.length <= 6 ? 1 : t.length <= 10 ? 2 : 3;
   let best: { s: Seen; score: number } | null = null;
   for (const s of seen) {

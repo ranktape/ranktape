@@ -6,6 +6,11 @@ import type { OwnSite } from '@ranktape/engine';
 import { checkReadiness, listedCheck } from './readiness';
 import { openPage, safeFetch } from './safe-fetch';
 
+/**
+ * Apps that draw themselves in the browser, as Lovable (its older kind) and Base44 send them: the same empty
+ * box for every address. A real server answers here, because the fault was in what is asked for, not in how
+ * an answer is read.
+ */
 const box = (made: string) =>
   `<!doctype html><html lang="en"><head><title>two-ovens</title><meta name="description" content="Lovable Generated Project"><meta name="viewport" content="width=device-width">${made}<script type="module" src="/a.js"></script></head><body><div id="root"></div></body></html>`;
 const copy = (title: string, words: string) =>
@@ -40,6 +45,7 @@ afterAll(() => {
   else process.env.ALLOW_PRIVATE_FETCH = before;
 });
 
+/** A whole site check of a real site row, its address answered by the server above. */
 async function checked(tag: string, at: () => string): Promise<AuditSummary> {
   const stamp = `${tag}-${Date.now().toString(36)}`;
   const user = await createUser({ email: `${stamp}@example.com`, password: 'a long test password' });
@@ -126,6 +132,8 @@ test('a robots.txt that shuts the Gemini app out is said, and its fix says what 
   const shut = await rowFor('User-agent: Google-Extended\nDisallow: /\n');
   expect(shut).toMatchObject({ status: 'warn', title: 'The Gemini app is kept out' });
   expect(shut!.fix).toContain('train');
+  // Open, and shut for every robot alike (the rows for the others say that already): nothing about Gemini by
+  // itself.
   expect(await rowFor('User-agent: *\nAllow: /\n')).toBeUndefined();
   expect(await rowFor('User-agent: *\nDisallow: /\n')).toBeUndefined();
 });
@@ -136,6 +144,7 @@ test('a free address its host hides is told apart from a site that hides itself'
     [listedCheck(true, own('open')), listedCheck(true, null), listedCheck(false, null)].map((c) => c.status),
   ).toEqual(['warn', 'fail', 'pass']);
   expect(JSON.stringify(listedCheck(true, own('open')))).not.toContain('Remove');
+  // Naming a domain that leads nowhere is a fault, hidden or not, and "Google lists it" would be false.
   for (const hidden of [true, false]) {
     expect(listedCheck(hidden, own('dead'))).toMatchObject({
       status: 'fail',

@@ -100,6 +100,7 @@ import { appAuthRoutes, appOwnerRoutes, clientPageRoute, githubHookRoutes } from
 import { vercelAuthRoutes, vercelHookRoutes } from './vercel/routes';
 import { mentionRoutes } from './mentions/routes';
 import { aiWatchRoutes } from './aiwatch/routes';
+// The six main tools for an AI (next, check, places, draft, ship, prove): registered as the module loads.
 import './grow/six';
 import './grow/writing';
 import './grow/build';
@@ -127,26 +128,38 @@ import { placesFrom } from './lib/places';
 import { copiesNow } from './ops/backup';
 import { freePct } from './ops/room';
 import { dataforseoOn } from './suppliers/dataforseo';
-import { endpointsSummary, newRef, noteError, noteRequest } from './ops/endpoints';
+import { endpointsReport, endpointsSummary, newRef, noteError, noteRequest } from './ops/endpoints';
 import { queueStats } from './ops/queue';
+// The rulebook's weekly re-reading job and its AI tool.
 import './brain/routes';
 import { limits } from './lib/ratelimit';
 import { orElse, tell } from './lib/fellback';
 import { currentPin, pinnedBody, pins } from './ingest/pins';
 import { hitNumber } from './ingest/loss';
 
+/** Each request's short code, for its error line (see the first middleware in createApp). */
 const refs = new WeakMap<Request, string>();
 
 export interface Scripts {
   trackerJs: string;
   widgetJs: string;
+  /** draws clicks on the customer's real page, for the owner only */
   viewJs: string;
+  /** the Owner Lens on the customer's real page, loaded by rt.js only for a live lens link (watch/lens.ts) */
   lensJs?: string;
+  /** RankTape Earth for the customer's website */
   earthJs?: string;
+  /** sealed recordings, loaded by rt.js only on sites that turned them on */
   recJs?: string;
+  /** locks a signed-in user in the visitor's browser, loaded by rt.js only on sites with a key */
   idJs?: string;
 }
 
+/** Build the tracker and the live widget into memory (no separate build step, always in sync). */
+/**
+ * What a dashboard screen shows first: these go to the front of the database's line (the dashboard's own
+ * FIRST in api.ts).
+ */
 const FIRST_NUMBERS =
   /^\/api\/sites\/[^/]+\/(overview|timeseries|breakdown|realtime|live|sessions|verdicts|visitors|payments|watch\/pages?)$/;
 
@@ -181,6 +194,10 @@ const JS_HEADERS = {
   'Cache-Control': 'public, max-age=3600, s-maxage=300, stale-while-revalidate=86400',
   'Access-Control-Allow-Origin': '*',
 };
+/**
+ * Hits arrive on the app's address, or on a customer's own tracking domain (then only for that customer's
+ * site). Every hit is written in the ledger (ingest/ledger.ts): what it was for, and where it went.
+ */
 async function handleIngest(c: Context, onlySite?: string): Promise<Response> {
   const now = Date.now();
   let counted = false;
@@ -194,6 +211,11 @@ async function handleIngest(c: Context, onlySite?: string): Promise<Response> {
   }
 }
 
+/**
+ * The door itself. Each way out says what became of the hit, and the type checker holds every one to it: a
+ * hit can't leave without a number. 'taken' is written in the ledger at the moment its row joins the save
+ * queue (`took`).
+ */
 async function door(
   c: Context,
   now: number,
@@ -216,10 +238,13 @@ async function door(
     const named = payload && typeof payload === 'object' ? getSite(String((payload as { s?: unknown }).s ?? '')) : null;
     return [c.body(null, 429, INGEST_CORS), onlySite ?? named?.id ?? '', 'busy'];
   }
+  // A hit the visitor's browser sends again (we were out of reach, or our answer got lost) counts at the
+  // moment it happened, and only if it didn't already arrive (ingest/dedup.ts).
   const hit = payload as { i?: unknown; at?: unknown; rt?: unknown; ld?: unknown; lq?: unknown };
   const id = typeof hit.i === 'string' && /^[A-Za-z0-9_-]{8,32}$/.test(hit.i) ? hit.i : null;
   const again = typeof hit.rt === 'number' && hit.rt > 0;
   const at = again && typeof hit.at === 'number' && hit.at > now - 86_400_000 && hit.at <= now ? hit.at : now;
+  // Taken a moment ago: stopped before it reaches the open visit, which would count its page a second time.
   if (id && takenRecently(id, now)) {
     const late = await robotAfterAll(payload, { ua: c.req.header('user-agent') || '', ip, now: at });
     if (late) foundAlone(late.site.id, late.sessionId);
@@ -235,9 +260,11 @@ async function door(
     now: at,
     geo: readGeo(c.req.raw.headers, ip),
   });
+  // Always 202 for valid JSON: we don't tell spammers which sites exist.
   const quiet = () => c.body(null, 202, INGEST_CORS);
   if (res.ok) {
     if (onlySite && res.site.id !== onlySite) return [quiet(), onlySite, 'wrong_site'];
+    // A browser always says which page sent the hit; it must belong to the site.
     const origin = c.req.header('origin');
     if (origin && origin !== 'null') {
       let host = '';
@@ -253,26 +280,39 @@ async function door(
       remember(id, now);
       if (res.event) res.event.eid = id;
     }
+    // The loss meter (ingest/loss.ts): this hit's number in its page load, taken. A repeat stopped above was
+    // taken before.
     const numbered = hitNumber(res.site.id, hit, at);
     if (numbered) hitNumberBuffer.push(numbered);
     if (res.event) {
+      // Written in the ledger and queued in one moment: the row is never in the queue without its hit, or the
+      // reverse.
       ledger.taken(res.site.id, res.event, now);
       took();
       eventBuffer.push(res.event);
+      // The flight recorder's line for a new visit (ingest/arrivals.ts). Never in the way of the visit
+      // itself.
       if (res.arrival) arrivalBuffer.push(res.arrival);
     }
     for (const s of res.signals) signalBuffer.push(s);
     for (const k of res.clicks) clickBuffer.push(k);
+    // A hit arriving late is in the reports at its own time, but it isn't someone on the site now.
     if (now - at < 60_000) live.onHit(res, now);
+    // A sign-up form that went through, a checkout opened: the first one becomes a goal. Never in the way of
+    // the hit.
     if (res.kind === 'event' && res.event)
       void noteFound(res.site, res.event.name, res.event.path, now).catch((e) =>
         tell('[found] making a goal', res.site.domain, e),
       );
     if (onlySite) noteHit(onlySite);
     if (res.kind === 'pageview') {
+      // The owner's "Send a test visit" (setup/first-visit.ts): this one counted. Only listens; never changes
+      // the visit.
       noteTestVisit(payload, res, now);
       if (res.fingerprint && res.event)
         await notePrint(res.site, res.event.path, res.fingerprint, res.event.visitor_id, now);
+      // Never in the way of the visit, and its answer doesn't wait for it: a page nobody had opened is one
+      // question to the accounts database.
       void indexnow
         .discover(res.site, res.url, res.event?.status)
         .catch(orElse(undefined, '[indexnow] telling about a new page', res.site.domain));
@@ -280,6 +320,8 @@ async function door(
     return [quiet(), res.site.id, res.event ? 'taken' : 'ping'];
   }
   if (res.reason === 'private') {
+    // Someone opened a page inside a private area. Held to the same rules as any hit (the right website, the
+    // page's own address, not twice), then remembered apart from the numbers. Never waited for.
     const visit = res.visit;
     const origin = c.req.header('origin');
     let fromOwnPage = !origin || origin === 'null';
@@ -304,6 +346,10 @@ async function door(
     return [quiet(), onlySite ?? res.site.id, 'private'];
   }
   if (res.reason === 'host' && (!onlySite || res.site.id === onlySite)) {
+    // Our script on someone else's address: a copy of the site, or the owner's own test address. Counted
+    // apart, never in the numbers, and only shown once we have opened the page and found the site's script on
+    // it. It never takes from the site's own allowance of hits (a flood of copies can't slow the real site);
+    // memory is capped in noteCopy.
     const hit = payload as { t?: unknown; r?: unknown };
     noteCopy(res.site, res.page, {
       origin: c.req.header('origin'),
@@ -314,10 +360,13 @@ async function door(
       referrer: typeof hit.r === 'string' ? hit.r : undefined,
     });
   } else if (res.reason === 'bot' && res.bot && res.site && (!onlySite || res.bot.site_id === onlySite)) {
+    // Checked against the bot's own published addresses, then shown live like any other read.
     void noteRender(res.site, c.req.header('user-agent') || '', res.bot.path, ip, now).catch((e) =>
       console.error('[reads] render', (e as Error).message),
     );
   }
+  // A test visit the owner sent that didn't count: the setup screen says why (another address, excluded, a
+  // robot…).
   noteTestVisit(payload, res, now);
   const named = 'site' in res && res.site ? res.site.id : '';
   return [quiet(), onlySite ?? named, res.reason];
@@ -325,9 +374,12 @@ async function door(
 
 const OWN_HOST_HEADERS = { 'X-Robots-Tag': 'noindex', 'X-Content-Type-Options': 'nosniff' };
 
+/** A customer's tracking domain does a few things only. No dashboard, no API, no cookies on their name. */
 function serveTrackingDomain(c: Context, px: ProxyDomain, scripts: Scripts): Response | Promise<Response> {
   const { method, path } = c.req;
   const reading = method === 'GET' || method === 'HEAD';
+  // Google's renderer runs the tag on the customer's pages and obeys robots.txt for every request it makes,
+  // so the tag's own folder stays open (nothing here is ever indexed: every answer says noindex).
   if (reading && path === '/robots.txt')
     return c.text(`User-agent: *\nAllow: /${px.token}/\nDisallow: /\n`, 200, OWN_HOST_HEADERS);
   if (reading && path === '/')
@@ -340,11 +392,14 @@ function serveTrackingDomain(c: Context, px: ProxyDomain, scripts: Scripts): Res
     return c.body(scripts.viewJs, 200, { ...JS_HEADERS, ...OWN_HOST_HEADERS });
   if (reading && path === `/${px.token}/l.js`)
     return c.body(scripts.lensJs ?? '', 200, { ...JS_HEADERS, ...OWN_HOST_HEADERS });
+  // What the owner switched on (the Earth, the live bubble), for the tracker served from this address.
   if (reading && path === `/${px.token}/x`) {
     const site = getSite(px.site_id);
     return c.json(site ? extrasFor(site) : {}, 200, { ...EXTRAS_HEADERS, ...OWN_HOST_HEADERS });
   }
   if (reading && path === `/${px.token}/d`) return viewData(c, c.req.query('t') || '');
+  // The Owner Lens through the customer's own address: only for this address's own site, whatever the link
+  // says.
   if (reading && path === `/${px.token}/l`) return lensAnswer(c, c.req.query('t') || '', px.site_id);
   if (path === `/${px.token}/e`) {
     if (method === 'OPTIONS') return c.body(null, 204, INGEST_CORS);
@@ -361,6 +416,8 @@ export function pagePolicy(html: string): string {
     "default-src 'self'",
     `script-src 'self' ${inline.join(' ')}`.trim(),
     "style-src 'self' 'unsafe-inline'",
+    // blob: is the Earth picture the page makes itself ("Make a picture to post"); without it the preview
+    // stays blank.
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     "connect-src 'self'",
@@ -375,6 +432,9 @@ export function pagePolicy(html: string): string {
 export function createApp(scripts: Scripts): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
+  // Every request is timed and counted per endpoint (ops/endpoints.ts), and carries a short code back in
+  // X-Request-Id. A server error writes the same code beside its line in the log and says it to the person,
+  // so their report finds it.
   app.use('*', async (c, next) => {
     const started = performance.now();
     const ref = newRef();
@@ -392,6 +452,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   });
 
   const want = new TextEncoder().encode(config.originSecret);
+  /** True when the request came through our front door (or no front door is required). */
   const viaFrontDoor = (c: Ctx): boolean => {
     if (!config.originSecret) return true;
     const got = new TextEncoder().encode(c.req.header('x-origin-secret') || '');
@@ -399,12 +460,16 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   };
   if (config.originSecret) {
     app.use('*', async (c, next) => {
+      // The health check answers anyone (the platform's probes call the server directly), but says only ok or
+      // not.
       if (c.req.path === '/api/health') return next();
       if (!viaFrontDoor(c)) return c.text('Not found', 404);
       return next();
     });
   }
 
+  // Every address has a limit (lib/gate.ts): here by network, and below, once we know who asks, for each of
+  // them.
   app.use('*', networkGate);
 
   app.use('*', async (c, next) => {
@@ -412,8 +477,11 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return to ? c.body(null, 302, { Location: to, 'Cache-Control': 'no-store' }) : next();
   });
 
+  // Everything text-like travels compressed, about a third of the size. Live streams are left alone so they
+  // arrive at once.
   app.use('*', compress());
 
+  // If one answer ever stops the whole server, its kind is what gets written down (lib/load.ts).
   app.use('*', async (c, next) => {
     const done = working(kindOf(c.req.method, c.req.path));
     try {
@@ -423,20 +491,30 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     }
   });
 
+  // Every question a request asks the database waits in the right line (db/line.ts): the numbers a dashboard
+  // shows first before the deeper reports, and each website in its turn.
   app.use('*', (c, next) => {
     const site = /^\/api\/sites\/([^/]+)\//.exec(c.req.path)?.[1] ?? '';
     return asking({ lane: FIRST_NUMBERS.test(c.req.path) ? 'now' : 'soon', site }, next);
   });
 
+  // The CLI and the server's own advice always name the newest CLI download (see lib/cli.ts).
   app.use('/api/*', async (c, next) => {
     await next();
     try {
       c.res.headers.set('X-RankTape-CLI', cliCommand());
+      // A computer linked to the address before the move learns the new one here, and keeps it (the CLI's
+      // api.ts).
       if (cameTo(c) !== config.appUrl) c.res.headers.set('X-RankTape-App', config.appUrl);
+      // What the API answers is private: no browser or server along the way may keep a copy, unless a route
+      // says otherwise.
       if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'private, no-store');
     } catch {}
   });
 
+  // npx keeps the first copy it downloads from an address, so an AI can keep running an old CLI for days. Old
+  // copies (they don't send their version) get told, in their own error output, the line that runs the new
+  // one.
   app.use('/api/sites/*', async (c, next) => {
     const cliLike =
       /^Bearer /i.test(c.req.header('authorization') || '') && /^node$/i.test(c.req.header('user-agent') || '');
@@ -453,6 +531,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return next();
   });
 
+  // Customers' own tracking domains.
   const appHost = new URL(config.appUrl).hostname;
   app.use('*', async (c, next) => {
     const host = (c.req.header('host') || new URL(c.req.url).host)
@@ -460,6 +539,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
       .replace(/:\d+$/, '')
       .replace(/\.$/, '');
     if (host === appHost || host === config.shortHost || host === 'localhost' || host === '127.0.0.1') return next();
+    // The address customers point their record at. Nothing lives on it itself.
     if (host === config.proxy.target) return c.text('OK', 200, OWN_HOST_HEADERS);
     const px = await proxyForHost(host);
     return px ? serveTrackingDomain(c, px, scripts) : next();
@@ -468,21 +548,25 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.use(
     '*',
     secureHeaders({
+      // The tracker, widget and short links are used from other sites.
       crossOriginResourcePolicy: false,
       crossOriginEmbedderPolicy: false,
       crossOriginOpenerPolicy: 'same-origin',
+      // These two are below: secureHeaders writes over what a page asked for itself.
       xFrameOptions: false,
       referrerPolicy: false,
       strictTransportSecurity: config.isProd ? 'max-age=31536000; includeSubDomains' : false,
       xXssProtection: '0',
     }),
   );
+  // A stricter page keeps its own word: saying yes to an app, a client's report (page-headers.test.ts).
   app.use('*', async (c, next) => {
     await next();
     if (!c.res.headers.has('X-Frame-Options')) c.res.headers.set('X-Frame-Options', 'SAMEORIGIN');
     if (!c.res.headers.has('Referrer-Policy')) c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   });
 
+  // Short-link domain (e.g. rt.link/abc): every path is a code.
   if (config.shortHost) {
     app.use('*', async (c, next) => {
       if (c.req.header('host') !== config.shortHost) return next();
@@ -493,6 +577,9 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     });
   }
 
+  // health ---------------------------------------------------------------------------------- Both databases
+  // are asked once at a time and at most once a second, however many ask how we are. Anyone may call this
+  // address, and 1,500 calls at once each asking both databases took the server from 428 MB to 724 MB.
   let probe: { done: number; result: Promise<{ clickhouse: boolean; database: boolean }> } | null = null;
   const databasesUp = () => {
     if (probe && (!probe.done || Date.now() - probe.done < 1000)) return probe.result;
@@ -518,6 +605,10 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     probe = mine;
     return mine.result;
   };
+  /**
+   * The owner, signed in, or a call from this server itself: both doors write down who calls
+   * (deploy/Caddyfile).
+   */
   const oneOfUs = async (c: Ctx, database: boolean): Promise<boolean> => {
     if (!c.req.header('x-forwarded-for') && !c.req.header('x-door-ip')) return true;
     const token = getCookie(c, SESSION_COOKIE);
@@ -527,9 +618,14 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   };
   app.get('/api/health', async (c) => {
     const { clickhouse, database } = await databasesUp();
+    // Up isn't enough: visits must be reaching the reports. Saves failing for 2 minutes (a full disk, a
+    // broken table) or the server stuck for 5 seconds is a problem an outside monitor should wake us for.
     const savesStuck = savesStuckMs();
     const ok = clickhouse && database && savesStuck < 120_000 && lagMs() < 5000;
     if (!viaFrontDoor(c)) return c.json({ ok }, ok ? 200 : 503);
+    // How well this server is, any monitor may read without a key. How much it is used is for its owner alone
+    // (below). `unbalanced` must be 0: every visit since this server started is accounted for
+    // (ingest/ledger.ts).
     const b = visitBalance();
     const calls = endpointsSummary();
     const well = {
@@ -557,6 +653,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
       uptimeS: Math.round(process.uptime()),
     };
     if (!(await oneOfUs(c, database))) return c.json(well, ok ? 200 : 503);
+    // The job queue's numbers (ops/queue.ts).
     const jobs = database
       ? await queueStats().catch((e) => (console.error('[health] queue', (e as Error).message), null))
       : null;
@@ -573,7 +670,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return c.json(
       {
         ...well,
-        endpoints: calls,
+        endpoints: endpointsReport(),
         visits,
         refusedBy: b.byReason,
         sessions: sessions.size,
@@ -586,6 +683,8 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     );
   });
 
+  // a dashboard screen that failed to draw The page shows a calm "try again" and tells us what broke, so a
+  // blank screen is something we see in the logs instead of something an owner has to describe.
   app.post('/api/screen-error', async (c) => {
     if (!limits.screenError.take(clientIp(c))) return c.body(null, 204);
     const b = await readJson<{ message?: unknown; stack?: unknown; where?: unknown }>(c, 8_000);
@@ -605,11 +704,14 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return c.body(null, 204);
   });
 
+  // ingest (from customers' websites)
   app.options('/api/event', (c) => c.body(null, 204, INGEST_CORS));
   app.post('/api/event', (c) => handleIngest(c));
 
+  // Locked boxes of sealed recordings (rec/rec.ts). We can't open them; they're kept for the owner's browser.
   app.options('/api/rec', (c) => c.body(null, 204, INGEST_CORS));
   app.post('/api/rec', async (c) => {
+    // A browser always says how big a box is. One that doesn't, or is too big, is never read into memory.
     const length = Number(c.req.header('content-length') || 0);
     if (!length) return c.body(null, 400, INGEST_CORS);
     if (length > MAX_BOX_BYTES) return c.body(null, 413, INGEST_CORS);
@@ -617,6 +719,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     if (!limits.recIp.take(ip || 'unknown')) return c.body(null, 429, INGEST_CORS);
     const q = c.req.query();
     const site = q.s ? getSite(q.s) : undefined;
+    // A browser always says which page sent it; it must be one of the site's own.
     const origin = c.req.header('origin');
     if (site && origin && origin !== 'null') {
       let host = '';
@@ -636,11 +739,17 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return c.body(null, a.status, INGEST_CORS);
   });
 
+  // Reads by AI apps and search bots, which never run the tag (reports from the site's server, the pixel, the
+  // script file).
   app.route('/', botRoutes);
 
-  for (const at of [TAG_FILE, '/js/omh.js']) app.get(at, (c) => c.body(scripts.trackerJs, 200, JS_HEADERS));
-  app.get('/js/:file{omh-[0-9a-f]+\\.js}', async (c) => {
-    const id = c.req.param('file').slice(4, -3);
+  // One tag, two addresses: the short one we hand out, and the first one, which every older site still has.
+  for (const at of [TAG_FILE, '/js/rt.js']) app.get(at, (c) => c.body(scripts.trackerJs, 200, JS_HEADERS));
+  // A pinned tracker (ingest/pins.ts): one build's exact bytes, for a tag with integrity. They never change,
+  // so they are cached for a year; a name we never served is a 404, and a database that can't answer is a 503
+  // (never cached).
+  app.get('/js/:file{rt-[0-9a-f]+\\.js}', async (c) => {
+    const id = /-([0-9a-f]+)\.js$/.exec(c.req.param('file'))?.[1] ?? '';
     let body: string | null;
     try {
       body = await pinnedBody(id);
@@ -651,14 +760,15 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     if (body === null) return c.text('No such tracker version', 404, { 'Cache-Control': 'public, max-age=300' });
     return c.body(body, 200, { ...JS_HEADERS, 'Cache-Control': 'public, max-age=31536000, immutable' });
   });
-  app.get('/js/omh-versions.json', async (c) => {
+  // The published fingerprints, newest first: what a site pins, and what it can check a file against.
+  app.get('/js/rt-versions.json', async (c) => {
     const list = await pins().catch(orElse(null, '[pins] the published fingerprints', 'the versions list'));
     if (!list) return c.json({ error: 'Try again in a minute' }, 503, { 'Cache-Control': 'no-store' });
-    const shown = list.map((p) => ({ ...p, url: `${config.appUrl}/js/omh-${p.id}.js` }));
+    const shown = list.map((p) => ({ ...p, url: `${config.appUrl}/js/rt-${p.id}.js` }));
     const newest = currentPin();
     return c.json(
       {
-        newest: newest ? { ...newest, url: `${config.appUrl}/js/omh-${newest.id}.js` } : (shown[0] ?? null),
+        newest: newest ? { ...newest, url: `${config.appUrl}/js/rt-${newest.id}.js` } : (shown[0] ?? null),
         versions: shown,
       },
       200,
@@ -672,6 +782,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.get('/js/rec.js', (c) => c.body(scripts.recJs ?? '', 200, JS_HEADERS));
   app.get('/js/id.js', (c) => c.body(scripts.idJs ?? '', 200, JS_HEADERS));
 
+  // The WordPress plugin, already pointed at this server: Upload Plugin, Activate, done.
   const plugin = (c: Context) => {
     const zip = wordpressZip();
     if (!zip) return c.json({ error: 'Not found' }, 404);
@@ -683,6 +794,8 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   };
   app.get('/downloads/ranktape-wordpress.zip', plugin);
 
+  // The CLI as a tarball: `npx <this server>/cli/ranktape-<fingerprint>.tgz setup` works without npm. Any
+  // fingerprint gets the current CLI: it's only there so npx doesn't reuse an older download.
   app.get('/cli/:file', (c) => {
     if (!CLI_FILE.test(c.req.param('file'))) return c.json({ error: 'Not found' }, 404);
     if (!existsSync(config.cliTarball))
@@ -696,16 +809,19 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     });
   });
 
+  // Lets a web server that issues its own certificates (Caddy "on demand") ask if a name is one of ours.
   app.get('/api/proxy/allowed', async (c) =>
     c.body(null, (await proxyForHost((c.req.query('domain') || '').toLowerCase())) ? 200 : 404),
   );
 
+  // website icons (logos for referrers and sites)
   const sendIcon = (c: Context, icon: Icon | null) =>
     icon
       ? c.body(new Uint8Array(icon.data), 200, {
           'Content-Type': icon.type,
           'Cache-Control': 'public, max-age=604800',
           'X-Content-Type-Options': 'nosniff',
+          // An SVG opened directly must not be able to run anything on our domain.
           ...(icon.type === 'image/svg+xml'
             ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
             : {}),
@@ -720,12 +836,15 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return sendIcon(c, await loadIcon(domain));
   });
 
+  // short links
   app.on(['GET', 'HEAD'], '/l/:code', async (c) => await handleRedirect(c, c.req.param('code')));
 
+  // public widget + verified pages, webhooks, AI (each does its own auth)
   app.route('/', widgetPublic);
   app.route('/', viewPublic);
   app.route('/api/webhooks', webhookRoutes);
   app.route('/api/connect', wooKeysRoute);
+  // Vercel's deliveries carry no sign-in: each is checked against its signature before anything is read.
   app.route('/api/vercel', vercelHookRoutes);
   app.route('/api/github', githubHookRoutes);
   app.route('/api/posthog', posthogDeliveries);
@@ -734,6 +853,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.route('/.well-known', wellKnownRoutes);
   app.route('/.well-known', aboutUsRoutes);
 
+  // logged-in API
   app.use('/api/auth/*', authenticate);
   app.use('/api/teams/*', authenticate);
   app.use('/api/teams', authenticate);
@@ -741,6 +861,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.use('/api/sites/*', authenticate);
   app.use('/api/sites', authenticate);
   app.use('/api/cli/*', authenticate);
+  // Open to anyone with the link; read here only to tell the maker's own look from the client's.
   app.use('/api/report/*', authenticate);
   app.use('/api/push/*', authenticate);
   app.use('/api/push', authenticate);
@@ -750,6 +871,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
 
   app.use('/api/*', callerGate);
 
+  // Anyone can sign in to the shared demo account, so it can look at everything but change nothing.
   const DEMO_READS = [
     /^\/api\/auth\/(logout|demo)$/,
     /^\/api\/sites\/[^/]+\/links\/suggest$/,
@@ -773,13 +895,19 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     const id = c.req.param('site');
     const site = getSite(id);
     await next();
+    // A goal, a note, a setting: reports worked out before it no longer hold.
     if (site && c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.res.ok) dataChanged(site.id);
   });
 
+  // What the owner's AI does, written down by itself: every call made with a key (the command line) or by a
+  // connected AI app, in plain words, shown in Grow > Your AI the moment it happens. A person's own clicks
+  // are not written.
   app.use('/api/sites/:site/*', async (c, next) => {
     await next();
     const p = c.get('principal');
     if (!p || p.kind === 'user') return;
+    // Addresses like /api/sites/glance have no site in them: by now there is no name to read, and nothing to
+    // write down.
     const id = c.req.param('site');
     if (!id) return;
     const site = getSite(id);
@@ -788,6 +916,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     const words = routeWords(c.req.method, rest);
     if (!words) return;
     const status = c.res.status;
+    // A refused key or a wrong address says nothing about the work.
     if (status === 401 || status === 404) return;
     const who =
       p.kind === 'key' ? cliAgent(p.key.name, c.req.header('x-ranktape-agent')) : await appName(p.grant.clientId);
@@ -801,6 +930,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     });
   });
 
+  // Someone outside the team the owner didn't show money to: every money number in the answer becomes 0.
   app.use('/api/sites/:site/*', async (c, next) => {
     await next();
     const guest = c.get('guest');
@@ -821,6 +951,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.route('/api/google-file', proofRoutes);
   app.route('/oauth', clientPageRoute);
   app.route('/oauth', oauthRoutes);
+  // Before siteRoutes, which would read /api/sites/check as a site called "check".
   app.route('/api/sites', setupRoutes);
   app.route('/api/sites', siteRoutes);
   for (const r of [
@@ -870,13 +1001,18 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   app.route('/api/sites', clientReportRoutes);
   app.route('/api/sites', moveRoutes);
   app.route('/api/move', moveDoor);
+  // A client's own link: the secret in it is the key.
   app.route('/api/report', openReportRoutes);
   app.route('/api/keys', keyRoutes);
   app.route('/api/push', pushRoutes);
   app.route('/api/owner', ownerRoutes);
   app.route('/api/owner', appOwnerRoutes);
 
+  // small public pages Open where the tag and the bot pixel report (see lib/robots.ts): Google's renderer
+  // obeys it for every request.
   app.get('/robots.txt', (c) => c.text(ROBOTS));
+  // The map we keep for a website, and the page that says whose it is (getfound/map.ts). Read by search
+  // engines: the map itself is never a search result.
   const MAP_HEADERS = { 'Cache-Control': 'public, max-age=600', 'X-Robots-Tag': 'noindex' };
   app.get('/map/:key/sitemap.xml', async (c) => {
     const xml = await xmlFor(c.req.param('key'));
@@ -886,10 +1022,13 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
   });
   app.get('/map/:key/', async (c) => {
     const page = await homeFor(c.req.param('key'));
+    // Google looks for the tag a second after it is written: this page is never answered from a cache.
     return page
       ? c.html(page, 200, { ...MAP_HEADERS, 'Cache-Control': 'no-store' })
       : c.text('There is no map here.', 404);
   });
+  // The docs live on the website (site/src/docs), for people and for their AI. These addresses used to fall
+  // through to the dashboard, which answers a stranger with a sign-in page and an AI with an empty one.
   const site = 'https://ranktape.com';
   for (const path of ['/docs', '/docs/'])
     app.get(path, (c) =>
@@ -897,19 +1036,24 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     );
   app.get('/llms.txt', (c) => c.redirect(`${site}/llms.txt`));
 
+  // Where our page reader's name points, for website owners who find it in their logs.
   app.get('/bot', (c) =>
     c.html(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RankTape's page reader</title>
 <style>body{font:17px/1.6 system-ui,sans-serif;max-width:620px;margin:56px auto;padding:0 20px;color:#0f172a}code{background:#f1f5f9;padding:2px 6px;border-radius:6px}</style>
 <h1>RankTape's page reader</h1>
-<p>RankTape is an analytics and growth tool. When one of its users checks a website, RankTape reads a few of that site's public pages, the way a browser would. When someone asks on ranktape.com what ChatGPT sees on a page, it reads that one page. You may see it in your logs as <code>RankTapeBot</code>, <code>RankTapeTest</code>, <code>RankTape-Check</code> or <code>RankTapePostFinder</code>.</p>
+<p>This server runs RankTape, open-source web analytics. When one of its users checks a website, it reads a few of that site's public pages, the way a browser would. You may see it in your logs as <code>RankTapeBot</code>, <code>RankTapeTest</code>, <code>RankTape-Check</code> or <code>RankTapePostFinder</code>.</p>
 <p>It only reads. It never signs in, never sends a form and never pays.</p>
 <p>It follows <code>robots.txt</code> for the name <code>RankTapeBot</code>. For one page a person asks for by hand, only a rule with that name keeps it out.</p>`),
   );
 
   app.route('/', serverPage);
+  // How to do each thing in RankTape, with pictures (guide/).
   app.route('/', guideRoutes);
 
+  // errors
   app.onError((err, c) => {
+    // The database's line was too long to wait in: the dashboard keeps what it shows and asks again by
+    // itself.
     if (err instanceof TooBusy)
       return c.json({ error: 'Busy for a moment, trying again.', code: 'busy' }, 503, { 'Retry-After': '2' });
     if (err instanceof HttpError)
@@ -924,9 +1068,16 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     );
   });
 
+  // dashboard (built single-page app)
   app.all('/api/*', (c) => c.json({ error: 'Not found', code: 'not_found' }, 404));
+  // A script name we never made (a typo in a site's tag, an old pin): not found, never the dashboard's page
+  // in its place (a page served as a script is an error on the customer's site, and a pin that seems to
+  // work). Found by ingest/pins.test.ts once the dashboard was built on the same machine.
   app.all('/js/*', (c) => c.body(null, 404, { 'Cache-Control': 'no-store' }));
   if (existsSync(config.dashboardDist)) {
+    // Built files have their content's fingerprint in the name, so a copy is good forever: browsers and the
+    // front door's nearby servers keep them. The page itself is checked every time, so a new release shows at
+    // once. Any site may load them too: customers' websites draw RankTape Earth from these map files.
     app.use(
       '/assets/*',
       serveStatic({
@@ -938,8 +1089,17 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
         },
       }),
     );
+    // A file from an older release that isn't here any more: say so plainly, never answer with the page
+    // itself (a script that turns out to be a web page is what used to leave an open tab blank after an
+    // update).
     app.all('/assets/*', (c) => c.body(null, 404, { 'Cache-Control': 'no-store' }));
+    // The same for a tracker script we never served (a typo, a pin that doesn't exist): a script tag that
+    // gets the dashboard page back fails in a way nobody can read. The real scripts are answered above.
     app.all('/js/*', (c) => c.body(null, 404, { 'Cache-Control': 'no-store' }));
+    // The worker that shows notifications, what a phone needs to put RankTape on its home screen, and the
+    // icon that browsers and AI apps ask for by this name (it answered with the page itself before). They sit
+    // at the top of the site (a worker only works for pages below where it lives) and are checked for a new
+    // version every time, so a release reaches every device.
     for (const [path, type] of [
       ['/sw.js', 'application/javascript; charset=utf-8'],
       ['/favicon.ico', 'image/x-icon'],
@@ -956,6 +1116,7 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
         );
     }
     const policy = pagePolicy(readFileSync(join(config.dashboardDist, 'index.html'), 'utf8'));
+    // A client's report. Its name shows where the link is pasted, and no search engine keeps it.
     app.get('/r/:token', async (c, next) => {
       c.header('X-Robots-Tag', 'noindex, nofollow');
       c.header('Referrer-Policy', 'no-referrer');
@@ -963,10 +1124,13 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
       if (!about) return next();
       c.header('Cache-Control', 'no-cache');
       c.header('Content-Security-Policy', policy);
+      // A function, so a "$" in a client's name is only a "$".
       return c.html(
         readFileSync(join(config.dashboardDist, 'index.html'), 'utf8').replace('<title>RankTape</title>', () => about),
       );
     });
+    // A program that asks for a file we don't have must be able to tell. It used to get the app's page and a
+    // 200.
     app.get('*', async (c, next) => (askedForFile(c.req.path) ? c.text('Not found', 404) : next()));
     app.get(
       '*',
@@ -976,6 +1140,8 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
         onFound: (_p, c) => {
           c.header('Cache-Control', 'no-cache');
           c.header('Content-Security-Policy', policy);
+          // Any address at all gets the app's one page, so a search engine could keep a thousand empty twins
+          // of it. Only the front door itself may be listed.
           if (new URL(c.req.url).search || c.req.path !== '/') c.header('X-Robots-Tag', 'noindex');
         },
       }),

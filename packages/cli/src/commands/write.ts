@@ -4,6 +4,7 @@ import { bold, CliError, dim, flag, green, has, list, red, say, yellow, type Arg
 
 const looksLikeUrl = (s: string) => /^https?:\/\//i.test(s);
 
+/** The words of a live page, as a reader sees them: its main text, without menus and footers. */
 async function pageText(
   url: string,
   fetcher: Fetcher,
@@ -21,6 +22,7 @@ async function pageText(
   return { url, text: page.text };
 }
 
+/** Reads a file, or fetches a page when given an address. */
 async function readSource(source: string, fetcher: Fetcher, what: string): Promise<string> {
   if (looksLikeUrl(source)) {
     const r = await fetcher(source, { timeoutMs: 12_000, maxBytes: 3_000_000 });
@@ -45,6 +47,12 @@ function print(file: string, r: DraftReport): void {
     say(dim('Fix the ✗ lines, then run this again. Every test says why it exists: --json shows each source.'));
 }
 
+/**
+ * ranktape write <file|url> [--query "…"] [--subject X] [--rivals url,url] [--before file|url] [--json] The
+ * draft check: answer first, rhythm, something new, openings, the swap test, say it shorter, a real call,
+ * facts with sources, honest dates, sections that stand alone, machine phrases. Exit code 1 while anything
+ * fails.
+ */
 export async function writeCommand(a: Args, fetcher: Fetcher = defaultFetcher): Promise<void> {
   const source = a._[0];
   if (!source)

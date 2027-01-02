@@ -27,6 +27,7 @@ export interface Spike {
   extra: number;
   share: number;
 }
+/** Someone who paid: a dark mark sits on that day's (or hour's) money, and opens to who it was. */
 export interface Buyer {
   bucket: string;
   at: number;
@@ -34,7 +35,12 @@ export interface Buyer {
   source: string;
   country: string;
   name: string;
+  /** face seed */
   f: string;
+  /**
+   * the team's own screens: the visit, and the biggest payment's provider and id (share links don't get
+   * these)
+   */
   s?: string;
   p?: string;
   tx?: string;
@@ -42,6 +48,7 @@ export interface Buyer {
 export type PulseData = Timeseries & { spikes?: Spike[]; buyers?: Buyer[] };
 type ChartMode = 'line' | 'bars';
 
+/** Whole-number steps for counts of people (never "1, 1, 1, 0, 0"), with a little room above the top. */
 function peopleAxis(top: number): { max: number; interval: number } {
   if (top <= 0) return { max: 4, interval: 1 };
   if (top <= 3) return { max: top + 1, interval: 1 };
@@ -52,6 +59,7 @@ function peopleAxis(top: number): { max: number; interval: number } {
   return { max: step * Math.ceil(top / step), interval: step };
 }
 
+/** A round step (1, 2, 2.5 or 5 × 10ⁿ) at least as big as `raw`. */
 function niceStep(raw: number): number {
   if (raw <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(raw));
@@ -63,14 +71,26 @@ interface Pin {
   x: number;
   y: number;
   kind: 'spike' | 'note' | 'buyer' | 'release';
+  /** releases: the day (or hour) they stand on, and whether there is room for a picture */
   bucket?: string;
   small?: boolean;
   icon: ReactNode;
   text: string;
+  /** buyers: the card shown on hover */
   tip?: ReactNode;
+  /** buyers: who paid most that day, for a press */
   buyer?: Buyer;
 }
 
+/**
+ * The hero chart: visitors as a bright line (previous period dashed), and money as quiet bars behind it on
+ * the same days, with its own scale on the right whose steps sit on the same lines. Logos sit on the peaks
+ * they caused, and a dark mark on a day's money opens to who paid. (Bar style: money gets its own strip.) A
+ * release stands on the line of days as the mark of who told us; pressed, the days before it and after it
+ * each get their own level across the chart (release.ts), so what worked then and what works now are one look
+ * apart. What another tool counted before us is a thin grey line of its own (old.ts), and our mark stands on
+ * the day we began.
+ */
 export default function PulseChart({
   data,
   show,
@@ -91,10 +111,17 @@ export default function PulseChart({
   mode?: ChartMode;
   currency: string;
   tz: string;
+  /**
+   * the site's first visit ever (ms): a day chart starts there, not at weeks of zeros from before
+   * (newsite.ts)
+   */
   since?: number | null;
+  /** another tool's numbers, drawn beside ours: a grey line, never in any total */
   old?: OldLine | null;
   onPickDay?: (day: string) => void;
+  /** a face pressed: who paid most that day */
   onBuyer?: (b: Buyer) => void;
+  /** the day whose release is being looked at, and the days around it */
   release?: string | null;
   split?: Around | null;
   onRelease?: (bucket: string) => void;
@@ -106,8 +133,10 @@ export default function PulseChart({
   const theme = useTheme();
   const [pins, setPins] = useState<Pin[]>([]);
   const [hoverPin, setHoverPin] = useState<string | null>(null);
+  // Our name, faint, behind everything: a screenshot of the chart says where it came from.
   const [name, setName] = useState<{ x: number; y: number; h: number } | null>(null);
   const mark = useRef<HTMLSpanElement>(null);
+  /** the levels before and after the release that is open, in the chart's own pixels */
   const [levels, setLevels] = useState<{
     x: number;
     from: number;
@@ -119,6 +148,7 @@ export default function PulseChart({
   } | null>(null);
   const draw = useRef<() => void>(() => undefined);
   const [began, setBegan] = useState<number | null>(null);
+  /** It turns dark while the cursor is on it. */
   const wakeName = (e: { clientX: number; clientY: number }) => {
     const r = mark.current?.getBoundingClientRect();
     if (r)
@@ -159,9 +189,11 @@ export default function PulseChart({
         : 0,
     [theirs, pts, since, tz],
   );
+  // The day (or hour) running now isn't finished: drawn whole, every morning would look like a crash.
   const soFar = pts.length > 2 && pts[pts.length - 1]!.bucket === bucketKeyFor(Date.now(), data.interval, tz);
   const mainIsRevenue = show.revenue && !show.visitors;
   const hasMoney = pts.some((p) => p.revenue !== 0);
+  // Only when there was money in these dates: behind the line (line style), or its own strip (bar style).
   const behind = mode === 'line' && show.revenue && show.visitors && hasMoney;
   const strip = mode === 'bars' && show.revenue && show.visitors && hasMoney;
   const stripH = 58;
@@ -183,6 +215,8 @@ export default function PulseChart({
     const c = chart.current;
     if (!c) return;
     const ink = cssVar('--ink');
+    // People are blue, money behind them is slate (blue when it stands alone), the period before is a grey
+    // dashed line.
     const s1 = cssVar('--d1');
     const s2 = cssVar('--prev');
     const grid = cssVar('--grid');
@@ -190,7 +224,9 @@ export default function PulseChart({
     const moneyBar = cssVar(mainIsRevenue ? '--d1' : '--d2');
     const moneyHot = cssVar(mainIsRevenue ? '--d1-strong' : '--d2-hover');
     const labels = pts.map((p) => bucketLabel(p.bucket, data.interval));
+    // Nobody at all in the period before: a dashed line along the floor would compare with nothing.
     const was = data.previous?.slice(cut).map((p) => p.visitors) ?? [];
+    // Beside another tool's line there is one thing to compare with, not two.
     const prev = !before && was.some((v) => v > 0) ? was : [];
     const people = pts.map((p, i) => (i < own - 1 ? null : p.visitors));
     const oldInk = cssVar('--faint');
@@ -209,6 +245,8 @@ export default function PulseChart({
       axisTick: { show: false },
       axisLine: { show: false },
     };
+    // Money's own scale: as many steps as the people lines, so each money label sits on a line, and the
+    // biggest day reaches about half way up (the people line stays the thing you read first).
     const segs = Math.max(1, Math.round(axis.max / axis.interval));
     const moneyStep = niceStep(Math.max(0, ...pts.map((p) => p.revenue)) / 0.55 / segs);
     const xLabels = { color: muted, fontSize: 14, margin: 12, hideOverlap: true };
@@ -270,6 +308,7 @@ export default function PulseChart({
         });
       }
     }
+    // A line in both styles: bars beside bars would read as one count.
     if (before && theirs) {
       series.push({
         type: 'line',
@@ -400,6 +439,8 @@ export default function PulseChart({
             const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
             const grey = `<span style="width:10px;height:2px;border-radius:2px;background:${oldInk}"></span>`;
             let html = `<div style="font-weight:600">${bucketLabel(p.bucket, data.interval, true)}${soFar && i === pts.length - 1 ? '<span style="font-weight:400;opacity:.65"> · so far</span>' : ''}${!mine && od && theirs ? `<span style="font-weight:400;opacity:.65"> · ${esc(theirs.name)}</span>` : ''}</div>`;
+            // A day before ours is told whole in their numbers; on a day of ours, theirs is one line under
+            // it.
             if (!mine && od && theirs)
               html +=
                 row(grey, 'Visitors', od[0].toLocaleString('en-US')) +
@@ -435,11 +476,15 @@ export default function PulseChart({
     c.on('click', (e) => {
       const i = (e as { dataIndex: number }).dataIndex;
       const b = pts[i]?.bucket;
+      // A day before ours has nothing of ours behind it to open.
       if (b && i >= own && !b.includes(' ')) pick.current?.(b);
     });
 
+    // Pins: logos on peaks, small markers for notes. Placed after layout, and again on resize. Who paid, by
+    // day: the biggest buyer's face, and how many more.
     const paidAt = new Map<string, Buyer[]>();
     if (show.revenue) for (const b of data.buyers ?? []) paidAt.set(b.bucket, [...(paidAt.get(b.bucket) ?? []), b]);
+    // The name stands between the top two lines, wherever the sky there is emptiest (sky.ts).
     const placeName = (cc: echarts.ECharts, faces: Pin[]) => {
       if (!pts.length) return setName(null);
       const at = (i: number, v: number) =>
@@ -461,6 +506,8 @@ export default function PulseChart({
       const y = top + step / 2;
       const full = Math.min(56, Math.max(26, step * 0.64));
       const [from, to] = clearSky(tops, left, right, y + full / 2);
+      // A narrow stretch gets a smaller name; with no clear sky at all it stands in the middle, behind the
+      // line.
       const h = Math.max(20, Math.min(full, (to - from - 24) / WORDMARK.wide));
       const half = (h * WORDMARK.wide) / 2;
       const mid = to > from ? (from + to) / 2 : (left + right) / 2;
@@ -470,6 +517,7 @@ export default function PulseChart({
       const cc = chart.current;
       if (!cc) return setPins([]);
       const out: Pin[] = [];
+      // The days that brought the most, at most six: a mark on every bar would say nothing.
       const faces: Pin[] = [];
       const room = Math.min(6, Math.max(3, Math.floor(cc.getWidth() / 150)));
       for (const [bucket, list] of [...paidAt].sort((a, b) => sum(b[1]) - sum(a[1]))) {
@@ -489,6 +537,7 @@ export default function PulseChart({
           kind: 'buyer',
           icon: null,
           text: `${titleCase(top.name)} paid ${money(top.amount, currency)} · from ${top.source}${where}${others}`,
+          // Low in the chart, the card opens upwards, so the chart's edge never cuts it.
           tip: <BuyerTip top={top} list={list} currency={currency} up={y > cc.getHeight() * 0.45} />,
           buyer: top,
         });
@@ -527,6 +576,8 @@ export default function PulseChart({
       );
       days.forEach(({ key, list }, k) => {
         const last = list.at(-1)!;
+        // Shipped every day on a narrow screen: dots, and a picture where there is room for one. The newest
+        // always has its own.
         const small = xs.some((x, j) => j > k && x - xs[k]! < 22);
         out.push({
           key: `r:${key}`,
@@ -555,6 +606,7 @@ export default function PulseChart({
         out.push({
           key: `n:${n.id}`,
           x,
+          // A release on the same day keeps the line; the note stands on it.
           y: went.has(key) ? -21 : 0,
           kind: 'note',
           icon: brand ? (
@@ -761,6 +813,7 @@ export default function PulseChart({
   );
 }
 
+/** Who paid: their face, name and amount, then where they came from; and how many more paid that day. */
 function BuyerTip({ top, list, currency, up }: { top: Buyer; list: Buyer[]; currency: string; up: boolean }) {
   return (
     <div

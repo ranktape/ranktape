@@ -7,6 +7,7 @@ import { ReportView } from '../components/ReportView';
 import { Toaster } from '../components/ui';
 import { bootDone } from '../motion';
 
+/** A client's report, opened from its link: no account, no menus, nothing else of the site behind it. */
 export default function OpenReport({ token }: { token: string }) {
   const [report, setReport] = useState<(ClientReport & { maker: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +27,7 @@ export default function OpenReport({ token }: { token: string }) {
       )
       .finally(bootDone);
   }, [url]);
+  // Paper is white, whatever the screen is.
   useEffect(() => {
     const root = document.documentElement;
     let was: string | null = null;

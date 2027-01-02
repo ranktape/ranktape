@@ -6,12 +6,14 @@ import { startFound } from '../getfound/getfound';
 
 const HOUR = 3_600_000;
 const real = globalThis.fetch;
+// A round reads every website there is: the ones other test files left are not part of this.
 beforeAll(async () => void (await db.run("DELETE FROM integrations WHERE provider = 'gsc'")));
 afterEach(() => void (globalThis.fetch = real));
 
 type Answer = () => Response;
 const down: Answer = () => new Response('{}', { status: 503 });
 const nothing: Answer = () => Response.json({ rows: [] });
+/** Google's answers for one website, and what it was asked. Every other address answers "not found". */
 function google(
   domain: string,
   answers: Answer[],
@@ -77,6 +79,7 @@ describe('one bad moment is not the end of a connection', () => {
     ]);
     await expect(syncGsc(site, { fetcher: slow.fetcher, waits: [] })).rejects.toThrow('timed out');
     expect((await now(site)).status).toBe('ok');
+    // There is no ClickHouse behind these tests: rows that must be saved can't be.
     const day = new Date(Date.now() - 48 * HOUR).toISOString().slice(0, 10);
     const rows = google('noanswer.example', [
       () =>
@@ -97,6 +100,7 @@ describe('one bad moment is not the end of a connection', () => {
     expect((await now(site)).status).toBe('ok');
     const gone = google('renew.example', [nothing], () => new Response('{"error":"invalid_grant"}', { status: 400 }));
     await expect(syncGsc(site, { fetcher: gone.fetcher, waits: [0, 0] })).rejects.toThrow('invalid_grant');
+    // A real no is told at once, not after waiting.
     expect(gone.renewed()).toBe(1);
     expect(await now(site)).toMatchObject({
       status: 'error',
@@ -157,12 +161,15 @@ describe('one bad moment is not the end of a connection', () => {
       permissionLevel: 'siteOwner',
     }));
     const held = (property: string | null) => ({ config: { property } }) as unknown as Parameters<typeof keepPick>[1];
+    // The same website under the name they chose; another website only when no property names this one.
     expect(keepPick('sc-domain:kept.example', held('https://kept.example/'), props)).toBe('https://kept.example/');
     expect(keepPick('sc-domain:kept.example', held('sc-domain:other.example'), props)).toBe('sc-domain:kept.example');
     expect(keepPick(null, held('sc-domain:other.example'), props)).toBe('sc-domain:other.example');
+    // Not in this Google account, or never picked.
     expect(keepPick(null, held('sc-domain:gone.example'), props)).toBe(null);
     expect(keepPick('sc-domain:kept.example', null, props)).toBe('sc-domain:kept.example');
 
+    // On the real way back, where Google's first answer is "busy".
     const site = await connected('kept.example', { property: 'https://kept.example/' });
     let asked = 0;
     const back = (async (input: string | URL) => {
@@ -196,6 +203,7 @@ describe('one bad moment is not the end of a connection', () => {
     expect(g.bodies).toEqual([]);
     await syncAllGsc(Date.now() + 21 * HOUR);
     expect(await now(site)).toMatchObject({ status: 'ok', last_error: null });
+    // The twelve days nobody could read are read now, not only the usual last ones.
     const { startDate, endDate } = g.bodies[0]! as { startDate: string; endDate: string };
     expect((Date.parse(endDate) - Date.parse(startDate)) / (24 * HOUR)).toBeGreaterThanOrEqual(12);
   });

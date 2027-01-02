@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
 import { splitOf } from './watch';
 
+/**
+ * Why people leave a page reads its splits (device, source, language) in one database read, with GROUPING
+ * SETS. The database marks each row with grouping(device, source, lang): 3 for the device split, 5 for
+ * source, 6 for language (checked on ClickHouse 26.10). Each split must get only its own rows, the most
+ * viewed first, cut to its size.
+ */
 test('each split gets its own rows, the most viewed first, as many as asked', () => {
   const row = (g: number, device: string, source: string, lang: string, views: number, exits: number) => ({
     g,
@@ -28,6 +34,7 @@ test('each split gets its own rows, the most viewed first, as many as asked', ()
     { name: 'ChatGPT', views: 50, exits: 5 },
   ]);
   expect(splitOf(rows, 'lang', 12).map((r) => r.name)).toEqual(['en', 'de']);
+  // The database's numbers can arrive as text (64-bit counts): they come out as numbers.
   expect(
     splitOf(
       [

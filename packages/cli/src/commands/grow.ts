@@ -32,6 +32,11 @@ import {
   type Args,
 } from '../ui';
 
+/**
+ * `ranktape grow`: everything on the Traffic page, for the owner's AI. It reads the same data the page shows
+ * and writes to the same place. Every answer can be narrowed down, so an AI carries only the rows it needs.
+ */
+
 export const GROW_HELP = `${bold('ranktape grow')}  Get found on Google and in AI answers. The same data as the Traffic page.
 
 ${bold('See')}
@@ -150,11 +155,13 @@ ${bold('ranktape grow feed keywords')} --file numbers.json
   They show next to each keyword. If you have none, send nothing: RankTape never makes up a volume.
 `;
 
+// What the server sends. Only what this command reads.
 interface View {
   domain: string;
   cli: string;
   job: { step: string; done: number; of: number } | null;
   researchedAt: number | null;
+  /** Visits from search and AI since midnight, seen the moment they happen. Older servers don't send it. */
   today?: {
     search: number;
     ai: number;
@@ -229,6 +236,7 @@ export function todayLines(t: NonNullable<View['today']>, now = Date.now()): str
   return lines;
 }
 
+/** A file, inline text, or what's piped in. */
 function readInput(a: Args, usage: string): unknown {
   const file = flag(a, 'file');
   const inline = flag(a, 'data');
@@ -249,6 +257,8 @@ function readInput(a: Args, usage: string): unknown {
 function listIn(a: Args, name: string): string[] {
   return list(a, name) ?? [];
 }
+
+// see
 
 async function plan(a: Args, link: SiteLink): Promise<void> {
   const v = await view(link);
@@ -315,6 +325,9 @@ async function plan(a: Args, link: SiteLink): Promise<void> {
   say(`\n${dim(trackUrl(link, '&tab=traffic'))}`);
 }
 
+// every page
+
+/** What the server says about a page. Only what these commands read. */
 export interface PageSaid {
   page: string;
   stage: string;
@@ -377,6 +390,7 @@ const GOOGLE_SAYS: Record<string, string> = {
 };
 const times = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
+/** One page as a few lines: where it stands, why, the next move, and the command that gives the facts for it. */
 function saidLines(p: PageSaid, lead: string, pad: string): string[] {
   return [
     `${lead}${bold(p.page)}  ${dim(p.stands)}`,
@@ -386,6 +400,7 @@ function saidLines(p: PageSaid, lead: string, pad: string): string[] {
   ];
 }
 
+/** Every page, most to win first. */
 export function pagesLines(r: PagesAnswer, stage?: string): string[] {
   const lines = [bold(r.headline), ''];
   for (const s of r.stages)
@@ -449,6 +464,8 @@ export function pageLines(p: OnePage, now = Date.now()): string[] {
       t.asks_not_to_be_listed ? red('asks not to be listed (noindex)') : '',
       t.names_another_page_as_real ? red(`names ${t.names_another_page_as_real} as the real page`) : '',
     ].filter(Boolean);
+    // What came back is what any address of the site gets: its title and words are not this page's, so they
+    // are not printed.
     const said = t.answers_like_a_missing_address
       ? yellow("it answers the way an address that doesn't exist does, so its title and words can't be read")
       : parts.join(', ');
@@ -470,6 +487,7 @@ export function pageLines(p: OnePage, now = Date.now()): string[] {
 }
 
 async function pages(a: Args, link: SiteLink): Promise<void> {
+  // The older view, by how far each page got, is still here for whoever uses it.
   if (flag(a, 'rung')) return rungs(a, link);
   const stage = flag(a, 'stage');
   if (stage && !STAGES.includes(stage)) throw new CliError(`--stage can be ${STAGES.join(', ')}.`);
@@ -489,6 +507,8 @@ async function page(a: Args, link: SiteLink): Promise<void> {
   for (const l of pageLines(r)) say(l);
 }
 
+/** What competitors have pages for and this site doesn't, as the server answers it. */
+/** What is new on their lists: the pages that were not on a list the last time it was read, the last 30 days. */
 export interface GapsNews {
   window_days: number;
   said: string;
@@ -544,6 +564,7 @@ export interface GapsAnswer {
   left_out: string | null;
 }
 
+/** What is new on their lists in the last 30 days. Nothing is said when there is no list to compare with yet. */
 function newsLines(n: GapsNews | undefined, now: number): string[] {
   if (!n) return [];
   const reads = n.competitors.flatMap((c) => (c.last_read ? [Date.parse(c.last_read)] : []));
@@ -606,12 +627,14 @@ export function gapsLines(r: GapsAnswer, now = Date.now()): string[] {
   return lines;
 }
 
+/** `ranktape grow gaps`: the last read. With websites after it, or --again, their lists are read now. */
 async function gaps(a: Args, link: SiteLink): Promise<void> {
   const named = a._.slice(1);
   const asked = Number(flag(a, 'limit') ?? 12);
   const limit = asked > 0 ? Math.min(40, Math.round(asked)) : 12;
   let r =
     named.length || has(a, 'again') ? null : await call<GapsAnswer>(link, 'GET', `/grow/traffic/gaps?limit=${limit}`);
+  // Never read yet: read now, so the first run already answers.
   if (!r || !r.read_at) {
     if (!has(a, 'json')) note('Reading the lists of pages your competitors publish. About 10 seconds.');
     r = await call<GapsAnswer>(link, 'POST', '/grow/traffic/gaps', {
@@ -623,6 +646,7 @@ async function gaps(a: Args, link: SiteLink): Promise<void> {
   for (const l of gapsLines(r)) say(l);
 }
 
+/** Where the site stands, search by search, as the server answers it. */
 export interface RankingsAnswer {
   cli: string;
   headline: string;
@@ -650,6 +674,7 @@ export interface RankingsAnswer {
   caution: string;
 }
 
+/** What changed since the look before, in a word or two. Nothing when there is nothing to compare with. */
 function movedWords(place: number | 'not in the first ten', was: number | 'not in the first ten' | undefined): string {
   if (was === undefined) return '';
   if (typeof place === 'number') {
@@ -707,6 +732,7 @@ export function rankingsLines(r: RankingsAnswer, now = Date.now()): string[] {
   return lines;
 }
 
+/** `ranktape grow rankings`: every search that was looked up, the site's place in it, and who else is there. */
 async function rankings(a: Args, link: SiteLink): Promise<void> {
   const asked = Number(flag(a, 'limit') ?? 30);
   const limit = asked > 0 ? Math.min(200, Math.round(asked)) : 30;
@@ -769,6 +795,7 @@ export function siftLines(r: Sifted, limit = 20): string[] {
   return out;
 }
 
+/** Search Console asked in plain words, or with a formula, or by example. */
 async function sift(a: Args, link: SiteLink, said: string, like: string[]): Promise<void> {
   const q = new URLSearchParams();
   if (said) q.set('say', said);
@@ -825,6 +852,8 @@ async function outside(a: Args, link: SiteLink): Promise<void> {
     for (const s of v.links.sent) say(`  ${String(s.visitors).padStart(5)}  ${s.host}`);
   }
 }
+
+// research
 
 async function research(a: Args, link: SiteLink): Promise<void> {
   await call(link, 'POST', '/grow/traffic/research', {});
@@ -962,6 +991,7 @@ async function brief(a: Args, link: SiteLink): Promise<void> {
   part('What most top pages cover', b.mustCover);
   part('Questions they answer', b.questions);
   part("What your page doesn't mention yet", b.yourGaps);
+  // What to rest the page on: the strongest pages the top results point to.
   part(
     'Sources the top pages rest on',
     (b.sources ?? []).map(
@@ -998,6 +1028,10 @@ interface Checked {
   title?: string;
 }
 
+/**
+ * Before citing: what each address is and whether it is still there. Or everything one page of the site
+ * points to.
+ */
 async function cite(a: Args, link: SiteLink): Promise<void> {
   const page = flag(a, 'page');
   const urls = a._.slice(1)
@@ -1057,6 +1091,8 @@ async function track(a: Args, link: SiteLink): Promise<void> {
       `${pos(t.position).padStart(5)}  ${t.change === null ? '     ' : (t.change > 0 ? green(`+${t.change}`) : red(String(t.change))).padEnd(5)}  ${t.keyword}  ${dim([t.page, t.source, t.lastDate].filter(Boolean).join(', '))}`,
     );
 }
+
+// send
 
 async function feed(a: Args, link: () => SiteLink): Promise<void> {
   const kind = a._[1];
@@ -1146,6 +1182,8 @@ async function logAi(a: Args, link: SiteLink): Promise<void> {
   say(`Saved. You've been named in ${r.named} of ${r.asked} answers logged so far.`);
 }
 
+// buying, and rivals
+
 type StepState = 'pass' | 'fail' | 'unknown';
 interface Road {
   kind: 'shopify' | 'woocommerce' | 'other';
@@ -1161,6 +1199,7 @@ interface RivalsView {
   looks: { at: number; rows: Array<{ name: string; url: string; priceSeen?: string; road: Road | null }> } | null;
   you: (Road & { at: number }) | null;
   named: Array<{ name: string; count: number; you: boolean }>;
+  /** the owner's AI's map of what the site offers; null when nobody mapped it */
   profile?: { at: number; areas: Array<{ name: string }> } | null;
   running: boolean;
 }
@@ -1173,6 +1212,7 @@ const STEPS: Record<string, string> = {
   checkout: 'Checkout',
 };
 
+/** The same words as the Checkout page: what stopped it, then what to do. */
 const STOPPED: Record<string, string> = {
   bot_check:
     'Robot check. Security settings stop AI shoppers before they see the page. Allow them in the firewall or bot protection.',
@@ -1194,6 +1234,7 @@ const STOPPED: Record<string, string> = {
 
 const priceText = (p: Road['product']) => (p?.price ? `${p.currency ? `${p.currency} ` : ''}${p.price}` : null);
 
+/** One line per stop: passed, stopped, can't tell, or not reached, with what to do. */
 export function roadLines(road: Road): string[] {
   return road.steps.map((s) => {
     const word = s.state === 'pass' ? 'pass' : s.state === 'fail' ? 'stopped' : s.reason ? "can't tell" : 'not reached';
@@ -1267,6 +1308,7 @@ async function checkout(a: Args, link: SiteLink): Promise<void> {
     say(dim('\nFix what stopped it, then run: ranktape grow checkout --again'));
 }
 
+/** You first, then rivals by how often AI names them. */
 export function rivalRows(
   v: RivalsView,
   you: string,
@@ -1331,6 +1373,8 @@ async function rivals(a: Args, link: SiteLink): Promise<void> {
     );
 }
 
+// what the site offers
+
 interface ProductMap {
   at: number;
   agent?: string;
@@ -1340,6 +1384,7 @@ interface ProductMap {
   areas: Array<{ name: string; searches: string[]; pages: string[]; rivals: Array<{ name: string; url: string }> }>;
 }
 
+/** The map as lines for a terminal: each area with its searches, pages and rivals, the main one first. */
 export function mapLines(p: ProductMap, stale: boolean, now = Date.now()): string[] {
   const lines = [
     `${bold(p.oneLine || 'What the site offers')}  ${dim(`mapped ${p.agent ? `by ${p.agent} ` : ''}${ago(p.at, now)}`)}`,
@@ -1396,6 +1441,8 @@ async function productMap(a: Args, link: () => SiteLink): Promise<void> {
   }
   for (const line of mapLines(r.profile, Boolean(r.stale))) say(line);
 }
+
+// jobs
 
 async function tasks(a: Args, link: SiteLink): Promise<void> {
   const r = await call<{

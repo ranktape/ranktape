@@ -1,10 +1,20 @@
 import { GSC, type GscRow } from '../db/clickhouse';
 import { localMidnight } from '../api/period';
 
+/** Google's days are Los Angeles days. */
 export const LA = 'America/Los_Angeles';
 const DAY = 86_400_000;
 
+/**
+ * Only the rows of each day's newest read. Every read of a day writes its query × page rows and then the
+ * day's total row (query '' and page ''), all with the same `read_at`; the total goes last, so it marks a
+ * finished read. A row that an earlier read had and the newest one doesn't keeps its old stamp, and stops
+ * counting here. FINAL on both sides, so the two agree on which read is the newest of a day ("the last
+ * inserted", as ReplacingMergeTree keeps it without a version column). Costs one read of the site's total
+ * rows: one per day.
+ */
 export const LATEST_READ = `(date, read_at) IN (SELECT date, read_at FROM ${GSC} FINAL WHERE site_id = {site:String} AND query = '' AND page = '')`;
+/** The same, for the days Google called final at that read. Every verdict reads only these. */
 export const FINAL_READ = `(date, read_at) IN (SELECT date, read_at FROM ${GSC} FINAL WHERE site_id = {site:String} AND query = '' AND page = '' AND final = 1)`;
 
 export const addDays = (day: string, n: number) =>
@@ -12,6 +22,14 @@ export const addDays = (day: string, n: number) =>
 export const daysFrom = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 
+/**
+ * Which days of an answer are final. Google's own line first: every day before `first_incomplete_date` is
+ * final, that day and the later ones still count. When an answer doesn't carry it (the reference only
+ * promises it when there is a day still being processed, and our questions sometimes have none), the rule is
+ * the reference's other promise: the same question asked with dataState "final" "will include only finalized
+ * data", so the days in that answer are final and every other day is still counting. Never a guess from the
+ * calendar: a slow week at Google would make a fresh day count as final.
+ */
 export function finalRule(
   firstIncomplete: string | null | undefined,
   finalAnswer: Iterable<string> | null,
@@ -21,6 +39,11 @@ export function finalRule(
   return (day) => settled.has(day);
 }
 
+/**
+ * One row per search and page. Google can list two spellings of one address ("/x" and "/x/"), and we keep
+ * them as one page; kept as two rows with the same key, the table would keep only one of them and lose the
+ * other's clicks.
+ */
 export function addUpSpellings(rows: GscRow[]): GscRow[] {
   const by = new Map<string, GscRow>();
   for (const r of rows) {
@@ -40,16 +63,32 @@ export function addUpSpellings(rows: GscRow[]): GscRow[] {
   return [...by.values()];
 }
 
+// "yesterday will probably end near…"
+
+/**
+ * How many pairs of (first read, final) a site needs before we say where a fresh day will end. The band below
+ * is a split-conformal 80% band: with n past pairs it uses the ⌊(n+1)/10⌋-th smallest and the ⌈9(n+1)/10⌉-th
+ * smallest of their growth, and then catches the final value at least 80% of the time on average, whatever
+ * the shape of Google's delays, as long as tomorrow's delays are like the past ones. The smallest n for which
+ * that band exists is 9, where it is simply the smallest and the largest growth and one odd day moves it a
+ * lot. 14 is two weeks: each weekday twice, and a band guaranteed to catch at least 13 in 15.
+ */
 export const MIN_PAIRS = 14;
+/** The newest pairs used: about two months, so a change in Google's delays shows within weeks. */
 const MAX_PAIRS = 60;
 
 export interface DayRead {
   date: string;
+  /** when we read it, ms */
   at: number;
   final: boolean;
   clicks: number;
 }
 
+/**
+ * A day Google changed after it had called it final: what it said first, what it says now, and when that
+ * changed.
+ */
 interface Revised {
   date: string;
   was: number;
@@ -57,6 +96,11 @@ interface Revised {
   at: number;
 }
 
+/**
+ * Days Google changed after calling them final, like a revised official statistic: the first final read
+ * against the latest. A day still counting that grows is not a revision (it was never called final); one that
+ * grows and then is called final is not either.
+ */
 export function revisedDays(reads: DayRead[]): Revised[] {
   const by = new Map<string, DayRead[]>();
   for (const r of reads) {
@@ -71,12 +115,19 @@ export function revisedDays(reads: DayRead[]): Revised[] {
     const first = list[0]!;
     const last = list[list.length - 1]!;
     if (last.clicks === first.clicks) continue;
+    // When it changed: the first final read that no longer said the first number.
     const changed = list.find((r) => r.clicks !== first.clicks)!;
     out.push({ date, was: first.clicks, now: last.clicks, at: changed.at });
   }
   return out.sort((a, b) => (a.date < b.date ? 1 : -1));
 }
 
+/**
+ * A read's stamp: when this site was read, in ms. Two reads of one site in the same millisecond still get
+ * different stamps (the newest read is the one that counts), and a site's stamps never go back. Kept per
+ * site: one stamp for the whole server carried a later read of one site into another site's reads, so their
+ * days looked older than they were.
+ */
 const lastStamp = new Map<string, number>();
 export function readStamp(site: string, t: number): number {
   const at = Math.max(Math.floor(t), (lastStamp.get(site) ?? 0) + 1);
@@ -84,6 +135,10 @@ export function readStamp(site: string, t: number): number {
   return at;
 }
 
+/**
+ * Whole days from the end of `date` in Los Angeles to the read: 0 is within the first 24 hours after the day
+ * ended.
+ */
 export function ageOf(date: string, at: number): number {
   const [y, m, d] = date.split('-').map(Number) as [number, number, number];
   return Math.floor((at - localMidnight(y, m, d + 1, LA).getTime()) / DAY);
@@ -92,9 +147,14 @@ export function ageOf(date: string, at: number): number {
 export interface Pair {
   date: string;
   seen: number;
+  /** the day's final clicks */
   final: number;
 }
 
+/**
+ * Past days read while still counting at this age, each with its final clicks. A day read twice at the same
+ * age gives its newest read. Oldest first.
+ */
 export function pairsAt(reads: DayRead[], finals: Map<string, number>, age: number, before: string): Pair[] {
   const seen = new Map<string, DayRead>();
   for (const r of reads) {
@@ -108,12 +168,19 @@ export function pairsAt(reads: DayRead[], finals: Map<string, number>, age: numb
 }
 
 export interface Band {
+  /** the middle: half the past days grew less than this, half more */
   likely: number;
   low: number;
   high: number;
   pairs: number;
 }
 
+/**
+ * Where a day seen at `clicks` will probably end, from past pairs at the same age. Each pair's growth is
+ * (final + 1) / (seen + 1): one is added to both, so a day first seen at 0 clicks still has a growth, and the
+ * same growth is applied to today. null when there are fewer than MIN_PAIRS: no number at all, never a
+ * made-up one.
+ */
 export function band(pairs: Pair[], clicks: number): Band | null {
   const used = pairs.slice(-MAX_PAIRS);
   const n = used.length;
@@ -131,6 +198,11 @@ export function band(pairs: Pair[], clicks: number): Band | null {
   };
 }
 
+/**
+ * The band, checked on this site's own past: for each past pair with enough pairs before it, was its final
+ * value inside the band those earlier pairs would have given? How often the band was right here, not in
+ * theory.
+ */
 export function backtest(pairs: Pair[]): { inside: number; of: number } {
   let inside = 0;
   let of = 0;
@@ -144,9 +216,14 @@ export function backtest(pairs: Pair[]): { inside: number; of: number } {
 }
 
 export interface Likely extends Band {
+  /** how often this band caught the final value on this site's own past days */
   checked: { inside: number; of: number };
 }
 
+/**
+ * Where a fresh day, read at `at` with `clicks` so far, will probably end. null until the site has enough
+ * pairs.
+ */
 export function likelyEnd(
   day: { date: string; at: number; clicks: number },
   reads: DayRead[],

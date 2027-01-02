@@ -1,22 +1,40 @@
 import { fromReferrer, normPath, type Confidence, type SocialPost } from './posts';
 
+/**
+ * Which post a visit came from, and how sure we are. Done when a report is read, from the visit and the posts
+ * known for its platform, so old visits benefit from posts found later and nothing is stored per hit.
+ *
+ *   exact        the visit's own address names the post (or one of the site's tracked links brought it)
+ *   very_likely  the only post, live before the visit, that links to the page the visitor landed on
+ *   likely       the best of several posts (landing page first, then how recent, then how popular)
+ *   maybe        weak: an older post, or one that links somewhere else on the site
+ */
+
 interface VisitClue {
+  /** when the visit started (ms) */
   at: number;
+  /** the visit's source name: Reddit, Hacker News… */
   platform: string;
+  /** referrer host and path ('' or '/' when the platform hid the page) */
   host: string;
   path: string;
+  /** the first page of the site they saw */
   landing: string;
 }
 
 export interface PostMatch {
   confidence: Confidence;
   post: SocialPost;
+  /** other posts it could have been, best first (likely and maybe only) */
   others: SocialPost[];
+  /** the evidence, in plain words */
   why: string;
 }
 
 const DAY = 86_400_000;
+/** Feeds and our clock can disagree a little. */
 const SKEW_MS = 2 * 60_000;
+/** Posts older than this at the time of the visit are not considered. */
 const MAX_AGE = 120 * DAY;
 const HALF_LIFE = 2 * DAY;
 
@@ -27,12 +45,17 @@ function engagement(p: SocialPost): number {
   return Math.min(1, Math.log10(1 + Math.max(0, p.score ?? 0) + Math.max(0, p.comments ?? 0)) / 3);
 }
 
+/** Higher is more likely. Landing on a page the post links to counts most. */
 function candidateScore(p: SocialPost, at: number, landing: string): number {
   const hit = p.targets.some((t) => normPath(t) === landing);
   return (hit ? 4 : 0) + 2 * 0.5 ** (Math.max(0, at - p.posted_at) / HALF_LIFE) + 0.6 * engagement(p);
 }
 
-function matchVisit(v: VisitClue, posts: SocialPost[]): PostMatch | null {
+/**
+ * Match one visit to the posts known for its platform (`posts` may hold other platforms' posts too). Returns
+ * null when nothing ties it to a post.
+ */
+export function matchVisit(v: VisitClue, posts: SocialPost[]): PostMatch | null {
   const landing = normPath(v.landing || '/');
   const ref = fromReferrer(v.host, v.path);
   const platform = ref?.post.platform ?? v.platform;
@@ -54,6 +77,7 @@ function matchVisit(v: VisitClue, posts: SocialPost[]): PostMatch | null {
     };
   }
 
+  // A community or profile page: we know where, so only posts from there count.
   let where = '';
   if (ref?.kind === 'place') {
     const c = ref.post.community.toLowerCase();
@@ -106,6 +130,7 @@ function matchVisit(v: VisitClue, posts: SocialPost[]): PostMatch | null {
   return { confidence, post: best.p, others, why };
 }
 
+/** Matching many visits against the same posts: posts are grouped by platform once. */
 export function matcher(posts: SocialPost[]): (v: VisitClue) => PostMatch | null {
   const byPlatform = new Map<string, SocialPost[]>();
   for (const p of posts) {
@@ -115,6 +140,7 @@ export function matcher(posts: SocialPost[]): (v: VisitClue) => PostMatch | null
   }
   const cache = new Map<string, PostMatch | null>();
   return (v) => {
+    // Visits that share these (to the minute) get the same answer.
     const k = `${v.platform}|${v.host}|${v.path}|${normPath(v.landing)}|${Math.floor(v.at / 60_000)}`;
     if (cache.has(k)) return cache.get(k)!;
     const ref = fromReferrer(v.host, v.path);

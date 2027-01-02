@@ -21,6 +21,13 @@ import { useOnscreen, type Onscreen } from '../onscreen';
 import { statsQuery } from '../router';
 import { DayOne, InsightDrawer, nextStep, pickTiles, SubjectIcon, TrackingAlarm } from './Home';
 
+/**
+ * Simple: nearly no words (simple.ts). Five numbers, one picture, one job, and under them only what belongs
+ * to the number that is pressed: where people come from, what they look at and the Earth; the stairs to first
+ * place; the AIs; where the money came from. A picture or a logo stands where a word would: the word shows
+ * when somebody points at it, and a screen reader always says it. Every number is the same one Pro shows,
+ * from the same question to the server.
+ */
 export function Simple() {
   const { canEdit, base, qs, setPro } = useApp();
   const phone = usePhone();
@@ -97,12 +104,13 @@ export function Simple() {
   );
 }
 
+/** The one job worth doing now, and beside it the next step of the setup while there is one. */
 function Next() {
   const { base, qs, site, canEdit } = useApp();
   const phone = usePhone();
   const q = useData<Insight[]>(`${base}/insights?${qs}`);
   const [open, setOpen] = useState<Insight | null>(null);
-  const key = `omh_setup_hidden_${site.id}`;
+  const key = `rt_setup_hidden_${site.id}`;
   const [hidden, setHidden] = useState(() => localStorage.getItem(key) === '1');
   const list = useData<Checklist>(hidden || !canEdit ? null : `${base}/checklist`);
   const step = list.data?.tracking ? nextStep(list.data, false) : null;
@@ -168,12 +176,20 @@ function Next() {
   );
 }
 
+/**
+ * Cards beside each other are as tall as each other: on a computer two of them, on a phone the three of the
+ * deck.
+ */
 const useHigh = () => (usePhone() ? 340 : 264);
 const Waits = ({ h }: { h: number }) => (
   <div className="grid place-items-center text-muted" style={{ height: h }}>
     <Spinner />
   </div>
 );
+/**
+ * A list of what there isn't: a picture of nothing says it without a word, and the word is there for who
+ * can't see it.
+ */
 const Nothing = ({ h, icon }: { h: number; icon: string }) => (
   <div className="grid place-items-center text-faint" style={{ height: h }}>
     <Icon name={icon} size={34} />
@@ -181,6 +197,7 @@ const Nothing = ({ h, icon }: { h: number; icon: string }) => (
   </div>
 );
 
+/** Logos in a row, a column over each, with what it gained and lost. */
 function Logos({
   rows,
   label,
@@ -237,6 +254,7 @@ const useSources = (where: Onscreen | null) => {
   ).data;
 };
 
+/** Where people come from. */
 function Sources() {
   const near = useOnscreen<HTMLElement>('sources');
   const rows = useSources(near.where);
@@ -258,6 +276,7 @@ function Sources() {
   );
 }
 
+/** Where the money came from. */
 function Earned() {
   const { site } = useApp();
   const near = useOnscreen<HTMLElement>('earned');
@@ -283,6 +302,7 @@ function Earned() {
   );
 }
 
+/** Which AIs send people. */
 function Helpers() {
   const { base, route } = useApp();
   const near = useOnscreen<HTMLElement>('helpers');
@@ -305,6 +325,7 @@ function Helpers() {
   );
 }
 
+/** What they look at: each page on a bar as long as the people who opened it. */
 function Pages() {
   const { base, route } = useApp();
   const high = useHigh();

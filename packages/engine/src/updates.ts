@@ -1,13 +1,24 @@
+/**
+ * Google is moving: the dates Google rolled out ranking updates (core, spam, Discover and the like), so a
+ * verdict whose days overlap one can say so. From Google's own Search Status Dashboard.
+ *
+ * Two things in the feed are not what they look like. An update can be "preannounced" weeks before it starts:
+ * until Google posts "Released", it hasn't begun, so it isn't listed.
+ */
+
 export const UPDATES_FEED = 'https://status.search.google.com/incidents.json';
 
 export interface GoogleUpdate {
   name: string;
+  /** YYYY-MM-DD (UTC) */
   start: string;
+  /** YYYY-MM-DD (UTC), or null while it is still rolling out */
   end: string | null;
   url: string;
 }
 
 const SITE = 'https://status.search.google.com/';
+/** The dashboard's "Ranking" product. */
 const RANKING = 'rGHU1u87FJnkP6W2GwMi';
 
 const at = (id: string) => `${SITE}incidents/${id}`;
@@ -95,9 +106,12 @@ export function parseIncidents(json: unknown): GoogleUpdate[] {
   return out.sort((a, b) => b.start.localeCompare(a.start));
 }
 
+/** An update Google has announced and not started yet. */
 export interface ComingUpdate {
   name: string;
+  /** YYYY-MM-DD (UTC), the day Google said so */
   said: string;
+  /** what it is about, in Google's own words, when they said */
   about: string | null;
   url: string;
 }
@@ -123,6 +137,7 @@ export function parseComing(json: unknown): ComingUpdate[] {
   return out.sort((a, b) => a.said.localeCompare(b.said));
 }
 
+/** The feed's list over the bundled one: the feed only goes back about a year, so older bundled dates stay. */
 export function mergeUpdates(fresh: GoogleUpdate[], bundled: GoogleUpdate[] = BUNDLED): GoogleUpdate[] {
   const byUrl = new Map<string, GoogleUpdate>();
   for (const u of bundled) byUrl.set(u.url, u);
@@ -130,6 +145,10 @@ export function mergeUpdates(fresh: GoogleUpdate[], bundled: GoogleUpdate[] = BU
   return [...byUrl.values()].sort((a, b) => b.start.localeCompare(a.start));
 }
 
+/**
+ * The updates rolling out on any day from `from` to `to` (YYYY-MM-DD, both counted). One still rolling runs
+ * to today.
+ */
 export function updatesBetween(list: GoogleUpdate[], from: string, to: string): GoogleUpdate[] {
   return list.filter((u) => u.start <= to && (u.end ?? '9999-12-31') >= from);
 }

@@ -17,20 +17,28 @@ export interface Comparison {
   fixed: CheckChange[];
   worse: CheckChange[];
   newlyMeasured: CheckChange[];
+  /** real searches that had no page before, and do now */
   pagesAdded: Array<{ keyword: string; page: string }>;
+  /** spellings that used to lead elsewhere, and now lead to you */
   spellingsWon: string[];
   spellingsLost: string[];
   rankChanges: Array<{ query: string; from: number | null; to: number | null }>;
   pagesNow: number;
   pagesBefore: number;
+  /** an honest note on how much this comparison can tell you */
   note: string;
 }
 
+/**
+ * Did this reading get into the site at all? A home page that would not open, or a firewall at the door, says
+ * nothing about the pages behind it: its score is not a score, and nothing on the site got better or worse.
+ */
 export const gotIn = (r: Pick<Report, 'checks'>): boolean =>
   !r.checks.some((c) => c.id === 'reachable' && c.status !== 'pass');
 
 const ORDER: Record<Status, number> = { fail: 0, warn: 1, pass: 2, info: 3, unknown: 3 };
 
+/** What changed between two tests. Every line comes straight from the two reports. */
 export function compareReports(before: Report, after: Report): Comparison {
   const prev = new Map(before.checks.map((c) => [c.id, c]));
   const fixed: CheckChange[] = [];

@@ -1,3 +1,9 @@
+/**
+ * Reads a MaxMind DB file (".mmdb", format 2.0: https://maxmind.github.io/MaxMind-DB/), the shape free lists
+ * of "which addresses are where" come in. The file is mapped, not loaded: 125 MB on disk costs a few MB of
+ * memory, because only the pages a lookup touches are read, and the computer may drop them again whenever it
+ * needs the room.
+ */
 export type Value = string | number | boolean | bigint | Uint8Array | null | Value[] | { [key: string]: Value };
 
 const MARK = new Uint8Array([0xab, 0xcd, 0xef, ...new TextEncoder().encode('MaxMind.com')]);
@@ -9,6 +15,7 @@ export class Mmdb {
   readonly version: number;
   readonly built: number;
   readonly kind: string;
+  /** where the values start: the tree, then 16 empty bytes */
   private readonly data: number;
   private readonly v4: number;
 
@@ -25,11 +32,13 @@ export class Mmdb {
       throw new Error('a MaxMind DB file of a kind this cannot read');
     this.data = (this.nodes * this.bits) / 4 + 16;
     if (this.data > at) throw new Error('a MaxMind DB file that was cut short');
+    // In a list of the new long addresses, the old short ones live 96 zeros down.
     let n = 0;
     if (this.version === 6) for (let i = 0; i < 96 && n < this.nodes; i++) n = this.step(n, 0);
     this.v4 = n;
   }
 
+  /** What the list says about an address, or null when it isn't in it (or isn't an address). */
   get(ip: string): Value | null {
     const b = bytesOf(ip);
     if (!b || (b.length === 16 && this.version === 4)) return null;
@@ -39,6 +48,7 @@ export class Mmdb {
     return this.read(this.data + (n - this.nodes) - 16, this.data)[0];
   }
 
+  /** One turn in the tree: left on a 0, right on a 1. */
   private step(node: number, right: number): number {
     const f = this.file;
     const at = (node * this.bits) / 4;
@@ -55,6 +65,7 @@ export class Mmdb {
     return f[o]! * 16777216 + f[o + 1]! * 65536 + f[o + 2]! * 256 + f[o + 3]!;
   }
 
+  /** The value at `at`, and where the next one starts. Pointers count from `base`. */
   private read(at: number, base: number, deep = 0): [Value, number] {
     if (deep > 12) throw new Error('a MaxMind DB value nested too deep');
     const f = this.file;
@@ -131,12 +142,17 @@ export class Mmdb {
   }
 }
 
+/**
+ * The description sits at the very end, after a mark: looked for backwards, in the last 128 KB as the format
+ * says.
+ */
 function lastMark(f: Uint8Array): number {
   for (let i = f.length - MARK.length; i >= Math.max(0, f.length - 131_072); i--)
     if (MARK.every((b, k) => f[i + k] === b)) return i;
   return -1;
 }
 
+/** An address as its 4 or 16 bytes. An old one written the new way (::ffff:1.2.3.4) is the old one. */
 export function bytesOf(ip: string): Uint8Array | null {
   const four = (s: string): number[] | null => {
     const p = s.split('.');

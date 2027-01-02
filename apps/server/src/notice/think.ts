@@ -1,3 +1,12 @@
+/**
+ * The brain, version 1: Guard → Detect → Diagnose → Doubt → Explain → Verify, for one site's night. No AI
+ * anywhere. The data comes in through `NightData`, so the whole chain runs in tests without a database
+ * (think.test.ts), and in production from ClickHouse and Postgres (data.ts).
+ *
+ * Cheap first: the series are scored (one or two small reads), and only a number that fired pays for the
+ * Guard's, the split's and the releases' reads. Most nights, for most sites, nothing fires and nothing more
+ * is read.
+ */
 import { createHash } from 'node:crypto';
 import type { Insight } from '../api/insights';
 import type { GoogleUpdate } from '../google/updates';
@@ -37,21 +46,28 @@ import type { WeeksFacts } from './weeks';
 import type { LinkNews } from '../linkmap/tell';
 
 export interface NightData {
+  /** the local day judged (yesterday, in the site's time zone) */
   day: string;
+  /** Google's day judged: its numbers arrive about two days late */
   googleDay: string;
+  /** each ending on its judged day, oldest first, consecutive days */
   series: SeriesIn[];
+  /** the weeks around the same date last year, per number, when the site is that old */
   lastYear: Partial<Record<Metric, SeriesIn>>;
+  /** what the series came from: kept in each receipt */
   seriesQuery: SplitQuery;
   guard(): Promise<GuardFacts>;
   split(metric: Metric, day: string): Promise<{ rows: SegRow[]; query: SplitQuery }>;
   deploys(): Promise<DeployFact[]>;
   updates(): Promise<GoogleUpdate[] | null>;
+  /** the local day's start and end, as instants */
   bounds(day: string): { dayStart: number; dayEnd: number };
 }
 
 export interface Receipt {
   facts: Facts | WeeksFacts | LinkNews;
   checks: Check[];
+  /** k is null when the site's days swing only as much as chance */
   detection:
     | (Pick<
         Detection,
@@ -74,7 +90,9 @@ export interface Receipt {
   diagnosis: Pick<Diagnosis, 'top' | 'release'> | null;
   queries: SplitQuery[];
   verdict: Verdict;
+  /** who wrote the words shown: the template, or a small AI model whose words passed the same check (write.ts) */
   words_by?: 'ai' | 'template';
+  /** sha256 of the facts, checks and queries: the same night read again gives the same hash */
   hash: string;
 }
 
@@ -89,9 +107,13 @@ export interface Finding {
 
 export interface Night {
   findings: Finding[];
+  /** numbers that fired, before any doubt */
   fired: number;
+  /** sentences the verifier refused (each is a bug, logged) */
   rejected: number;
+  /** why fired numbers were not said */
   skipped: string[];
+  /** the alarm budget's bar for the night, and the site's replayed alarm rate */
   bar: number;
   perMonth: number;
 }
@@ -106,6 +128,7 @@ const DAY = 86_400_000;
 const addDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 
+/** Spreads from normal on the same date last year (and the days either side): the holiday test's evidence. */
 function lastYearZ(s: SeriesIn | undefined, day: string): number[] | null {
   if (!s || !s.values.length) return null;
   const wd = s.days.map(weekdayOf);
@@ -158,6 +181,11 @@ function receiptOf(
   };
 }
 
+/**
+ * Words, verified. A refused template sentence is never shown: it is a bug, so it is logged and counted. When
+ * a small AI model is switched on (write.ts), it rewords the checked template and its words pass the same
+ * check, or the template is shown.
+ */
 async function say(
   id: string,
   facts: Facts,
@@ -199,6 +227,7 @@ async function say(
 
 export async function think(data: NightData): Promise<Night> {
   const night: Night = { findings: [], fired: 0, rejected: 0, skipped: [], bar: 0, perMonth: 0 };
+  // Detect (cheap): every series scored on its judged day, the bar set by the site's alarm budget.
   const xs = data.series
     .map((s) => {
       const t = s.values.length - 1;
@@ -216,6 +245,7 @@ export async function think(data: NightData): Promise<Night> {
   night.fired = hits.length;
   if (!hits.length) return night;
 
+  // Guard: is the day's data whole and trustworthy?
   const guard = await data.guard();
   let incident = false;
   for (const { x, d } of hits.slice(0, 3)) {
@@ -232,6 +262,7 @@ export async function think(data: NightData): Promise<Night> {
       : { id: 'tracking', state: 'ok', label: 'Tracking worked all day' };
     const bots = checkBots(g, d.metric, { now: d.value, expected: d.expected });
     if (tracking.state === 'doubt' || bots.state === 'doubt') {
+      // The day can't be judged. Saying why is itself worth saying, once a night.
       night.skipped.push(`${d.metric}: ${tracking.state === 'doubt' ? tracking.label : bots.label}`);
       if (incident) continue;
       const gap = g.hours ? silentHours(g.hours) : null;
@@ -283,21 +314,25 @@ export async function think(data: NightData): Promise<Night> {
       continue;
     }
 
+    // Diagnose: which part explains it?
     const { rows, query } = await data.split(d.metric, day);
     const diag = contributions(rows, { now: d.value, expected: d.expected });
 
+    // Doubt: try to explain it away.
     const deploys = await data.deploys();
     const google = checkGoogle(await data.updates(), day, googleRelevant(d.metric, diag));
     const release = checkRelease(deploys, data.bounds(day), diag);
     const onePage = checkOnePage(diag);
     const calendar = checkCalendar(day, d, lastYearZ(data.lastYear[d.metric], day));
     if (calendar.state === 'doubt' && !calendar.holiday && calendar.label.startsWith('Normal for a')) {
+      // The plain same-weekday median says this day was normal: it doesn't survive a second baseline.
       night.skipped.push(`${d.metric}: ${calendar.label}`);
       continue;
     }
     const checks: Array<Check & { earned?: boolean }> = [complete, tracking, bots, google, release, onePage, calendar];
     const level = levelOf(d, checks);
 
+    // Explain, from facts only.
     const top = diag.top;
     const change = Math.abs(d.value - d.expected);
     const without = top ? d.value - top.delta : null;
@@ -359,6 +394,7 @@ export async function think(data: NightData): Promise<Night> {
   return night;
 }
 
+/** The local day of an instant: the judged day or one of the 14 before it, by the site's own day bounds. */
 function dayOfMs(at: number, data: NightData, day: string): string {
   for (let i = 0; i <= 14; i++) {
     const d = addDays(day, -i);

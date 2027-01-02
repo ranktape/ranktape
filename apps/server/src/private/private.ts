@@ -11,12 +11,30 @@ import { siteBase } from '../links/routes';
 import { publish } from '../live/live';
 import { tell } from '../lib/fellback';
 
+/**
+ * Private pages: the parts of a website only its owner should open (an admin panel, a back office, a staff
+ * area).
+ *
+ * Three things happen for an address the owner names:
+ *  1. Visits there are kept out of every public number, so the owner's own work never looks like traffic.
+ *  2. Who opened it is remembered, by place and device only, and the owner is told when someone new does.
+ *  3. On request we open the address the way a stranger would and say what a stranger gets, and whether anything
+ *     gives the address away (robots.txt, the sitemap, search engines).
+ *
+ * This is a tripwire, not a lock: it sees what the tag on those pages reports. The lock is the website's own
+ * sign-in.
+ */
+
 export const MOST_AREAS = 20;
 const KEEP_PEOPLE = 400;
 const KEEP_MS = 180 * 86_400_000;
 
 const squeeze = (p: string): string => p.replace(/\/{2,}/g, '/');
 
+/**
+ * An address as the owner typed it (a path, or a whole link), made regular. Null when it can't be a private
+ * area.
+ */
 export function cleanPrivatePath(input: unknown): string | null {
   if (typeof input !== 'string') return null;
   let p = input.trim();
@@ -34,6 +52,7 @@ export function cleanPrivatePath(input: unknown): string | null {
   if (!p.startsWith('/')) p = '/' + p;
   p = squeeze(p);
   if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+  // "/" would hide the whole website from its own numbers.
   if (p.length < 2 || p.length > 200 || /[\s\u0000-\u001f*]/.test(p)) return null;
   return p;
 }
@@ -41,6 +60,10 @@ export function cleanPrivatePath(input: unknown): string | null {
 const inside = (path: string, area: string): boolean => path === area || path.startsWith(area + '/');
 
 const matchers = new Map<string, { key: string; match: (path: string) => string | null }>();
+/**
+ * The private area a path belongs to, or null. Upper and lower case count as the same address: many servers
+ * answer "/Admin" with the same page as "/admin".
+ */
 export function privateArea(site: Site, path: string): string | null {
   const list = site.settings.privatePaths;
   if (!list?.length) return null;
@@ -62,6 +85,8 @@ export function privateArea(site: Site, path: string): string | null {
   return m.match(path);
 }
 
+// who opened it
+
 export interface PrivateVisit {
   site: Site;
   area: string;
@@ -69,6 +94,7 @@ export interface PrivateVisit {
   ip: string;
   ua: ParsedUA;
   geo: Geo;
+  /** what the page answered, when the browser says (0 = not known) */
   status: number;
   now: number;
 }
@@ -79,6 +105,7 @@ interface PrivatePerson {
   first_at: number;
   last_at: number;
   visits: number;
+  /** visits where the page did open (it did not answer "not found" or "not allowed") */
   opened: number;
   country: string;
   region: string;
@@ -87,15 +114,26 @@ interface PrivatePerson {
   browser: string;
   os: string;
   last_path: string;
+  /** nobody from this place on this kind of device had been seen here before */
   fresh: number;
+  /** what the owner has been told about this one: 0 nothing, 1 "was turned away", 2 "opened it" */
   told: number;
 }
 
+/**
+ * A scrambled mark for "this browser on this network", so the same person counts once. The address itself is
+ * never kept, and the mark can't be turned back into it.
+ */
 const whoOf = (v: PrivateVisit): string =>
   hmac(config.appSecret, `private|${v.site.id}|${v.ip}|${v.ua.browser}|${v.ua.os}|${v.ua.device}`).slice(0, 20);
+/** What "someone new" means: a place and a kind of device not seen here before. */
 const kindOf = (v: { country: string; region: string; device: string; browser: string; os: string }): string =>
   [v.country, v.region, v.device, v.browser, v.os].join('|').toLowerCase();
 
+/**
+ * The kinds already seen per website. Filled from the database once, and only ever added to by
+ * `notePrivateVisit`.
+ */
 const seenKinds = new Map<string, Promise<Set<string>>>();
 function kindsOf(siteId: string): Promise<Set<string>> {
   let going = seenKinds.get(siteId);
@@ -109,17 +147,20 @@ function kindsOf(siteId: string): Promise<Set<string>> {
         os: string;
       }>('SELECT DISTINCT country, region, device, browser, os FROM private_people WHERE site_id = ?', siteId)
       .then((rows) => new Set(rows.map(kindOf)));
+    // A failed read is asked again next time, never remembered as "nobody was ever here".
     going.catch(() => seenKinds.delete(siteId));
     if (seenKinds.size > 5000) seenKinds.clear();
     seenKinds.set(siteId, going);
   }
   return going;
 }
+/** After anything else changes who is remembered (a website removed, people forgotten). */
 export function forgetPrivate(siteId?: string): void {
   if (siteId) seenKinds.delete(siteId);
   else seenKinds.clear();
 }
 
+/** One page view inside a private area. Never part of the website's public numbers. */
 export async function notePrivateVisit(v: PrivateVisit): Promise<void> {
   const place = {
     country: v.geo.country.slice(0, 2),
@@ -153,7 +194,10 @@ export async function notePrivateVisit(v: PrivateVisit): Promise<void> {
     v.path.slice(0, 300),
     fresh,
   );
+  // A ping for screens open on this site: they ask again, where only the owner can read who it was. It
+  // carries no address and no person, so a team member who can't see private pages learns nothing from it.
   publish(v.site.id, 'private', null);
+  // Someone new is rare: a good moment to let the oldest go.
   if (fresh) await prunePrivate(v.site.id, v.now);
 }
 
@@ -175,6 +219,7 @@ export async function privatePeople(siteId: string, now = Date.now(), days = 90)
   );
 }
 
+/** A website was removed, or stopped watching an address: what was remembered about it goes too. */
 export async function dropPrivate(siteId: string, area?: string): Promise<void> {
   if (area) await db.run('DELETE FROM private_people WHERE site_id = ? AND area = ?', siteId, area);
   else await db.run('DELETE FROM private_people WHERE site_id = ?', siteId);
@@ -199,6 +244,10 @@ export function describePerson(
   return [what || 'A browser', [on, where ? `in ${where}` : ''].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 }
 
+/**
+ * What the owner hasn't been told yet: someone new opened a private page, or was turned away from one. Each
+ * is said once; "was turned away" is said again as "opened it" if the same one later gets in.
+ */
 export async function privateNews(
   site: Site,
 ): Promise<Array<{ title: string; text: string; data: Record<string, unknown> }>> {
@@ -229,20 +278,33 @@ export async function privateNews(
   return out;
 }
 
+// what a stranger gets
+
+/**
+ * How often Google showed an address under a private area in 28 days (from the owner's own Search Console
+ * data).
+ */
 export const SHOWN_SQL = `SELECT sum(impressions) AS n FROM ${GSC} FINAL WHERE site_id = {site:String} AND date >= today() - 28 AND (lower(path(page)) = {a:String} OR startsWith(lower(path(page)), {b:String})) AND ${LATEST_READ}`;
+/** Which search and AI companies read an address under a private area in 30 days. */
 const READS_SQL = `SELECT org, count() AS n FROM ${BOT_HITS} WHERE site_id = {site:String} AND ts >= now() - INTERVAL 30 DAY AND (lower(path) = {a:String} OR startsWith(lower(path), {b:String})) GROUP BY org ORDER BY n DESC LIMIT 5`;
 
+/**
+ * `hidden`: a stranger is told there is nothing here. `locked`: refused. `sign-in`: sent to, or shown, a
+ * sign-in. `open`: a stranger gets a page. `unknown`: we could not tell, and say so.
+ */
 export type Door = 'hidden' | 'locked' | 'sign-in' | 'open' | 'unknown';
 interface PrivateFinding {
   id: 'door' | 'search' | 'robots' | 'sitemap' | 'google' | 'crawlers';
   state: 'good' | 'bad' | 'unknown';
   line: string;
+  /** what to change, for the owner's AI or developer */
   fix?: string;
 }
 export interface PrivateCheck {
   path: string;
   at: number;
   door: Door;
+  /** what the address answered to a stranger (0 = no answer) */
   status: number;
   findings: PrivateFinding[];
 }
@@ -260,6 +322,7 @@ const underArea = (address: string, area: string): boolean => {
   }
 };
 
+/** The addresses a sitemap lists: read as plain text between <loc> and </loc>, never run or followed blindly. */
 function locs(xml: string, max: number): string[] {
   const out: string[] = [];
   let at = 0;
@@ -282,6 +345,10 @@ function locs(xml: string, max: number): string[] {
 
 const AS_STRANGER = { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' };
 
+/**
+ * Open a private address the way a stranger's browser would (no sign-in, nothing remembered) and say what
+ * came back.
+ */
 export async function checkPrivate(
   site: Site,
   path: string,
@@ -292,6 +359,8 @@ export async function checkPrivate(
   const host = new URL(base).hostname.replace(/^www\./, '');
   const findings: PrivateFinding[] = [];
 
+  // the door itself. A hop that only tidies the address (https, www, a closing slash) is followed; any other
+  //    hop is the answer: a stranger is being sent somewhere else.
   let url = base + encodeURI(path);
   let page = await fetcher(url, { manual: true, timeoutMs: 8000, maxBytes: 200_000, headers: AS_STRANGER });
   let sentTo = '';
@@ -363,6 +432,7 @@ export async function checkPrivate(
         fix: 'Check who is signed in on the server before sending anything, and answer "not found" (404) to everyone else. If the page only protects itself after it loads, its code and its addresses are still handed to anyone.',
       });
     }
+    // Only a page that opens can end up in search results.
     findings.push(
       pageHides(page.text, page.headers)
         ? { id: 'search', state: 'good', line: 'It asks search engines not to list it.' }
@@ -377,12 +447,16 @@ export async function checkPrivate(
     findings.push({ id: 'door', state: 'unknown', line: `It answered ${s}, which says neither open nor closed.` });
   }
 
+  // anything that gives the address away. robots.txt is a public file: a line naming a hidden address is a
+  // signpost.
   const robots = await fetcher(`${base}/robots.txt`, { timeoutMs: 6000, maxBytes: 200_000, headers: AS_STRANGER });
   const area = path.toLowerCase();
   let sitemaps: string[] = [];
   if (robots.status >= 200 && robots.status < 300) {
     const parsed = parseRobots(robots.text.slice(0, 200_000));
     sitemaps = parsed.sitemaps;
+    // A line names the area when it is the area or something inside it ("/admin", "/admin/", "/admin/*",
+    // "/admin/users"). "/administrators" and "/a" say nothing about "/admin".
     const named = parsed.groups.some((g) =>
       g.rules.some((r) =>
         inside(
@@ -409,6 +483,7 @@ export async function checkPrivate(
     findings.push({ id: 'robots', state: 'unknown', line: 'We could not read your robots.txt.' });
   }
 
+  // the sitemap: a list handed to every search engine.
   const maps = [...new Set([...sitemaps.filter((m) => /^https?:\/\//i.test(m)), `${base}/sitemap.xml`])].slice(0, 3);
   let listed = false;
   let read = 0;
@@ -441,6 +516,8 @@ export async function checkPrivate(
         : { id: 'sitemap', state: 'unknown', line: 'We found no sitemap to look in.' },
   );
 
+  // has a search engine or an AI already been there? From what we have recorded ourselves; nothing is asked
+  // of Google.
   try {
     const under = { site: site.id, a: area, b: area + '/' };
     const [shown, reads] = await Promise.all([
@@ -487,26 +564,39 @@ export async function privateChecks(siteId: string): Promise<Record<string, Priv
     try {
       out[r.path] = JSON.parse(r.result) as PrivateCheck;
     } catch (e) {
+      // We wrote it ourselves, so unreadable means something broke. It is checked again.
       tell('[private] reading a saved check', siteId, e);
     }
   }
   return out;
 }
 
+// addresses that look private and are counted as traffic today
+
+/**
+ * First words of an address that usually mean "staff only". Fixed here; never built from anything outside.
+ * Written with no backslash, so it reads the same in our code and in the visits database.
+ */
 const LOOKS =
   '^/[._-]?(super-?admin|sys-?admin|admin|admin[-_]?(panel|area|portal|console|cp|login|dashboard)|administrator|wp-admin|wp-login[.]php|back-?office|backstage|staff|internal|cpanel|control-?panel|moderator)(/|$)';
 const LOOKS_PRIVATE = new RegExp(LOOKS);
 const looksPrivate = (path: string): boolean => LOOKS_PRIVATE.test(path.toLowerCase());
 
+/**
+ * The first part of every address opened in 30 days that looks like a staff area, with how many people opened
+ * it.
+ */
 const IDEAS_SQL = `SELECT concat('/', lower(arrayElement(splitByChar('/', path), 2))) AS p, uniq(visitor_id) AS people FROM ${EVENTS}
   WHERE site_id = {site:String} AND ts >= now() - INTERVAL 30 DAY AND type = 'pageview' AND match(lower(path), {looks:String})
   GROUP BY p ORDER BY people DESC LIMIT 20`;
 
 interface PrivateIdea {
   path: string;
+  /** different people who opened it in the last 30 days */
   people: number;
 }
 
+/** Addresses in the website's own traffic that look like a staff area and aren't watched yet. */
 export async function privateIdeas(site: Site): Promise<PrivateIdea[]> {
   let rows: Array<{ p: string; people: number }> = [];
   try {

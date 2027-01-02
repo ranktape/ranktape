@@ -1,13 +1,25 @@
+/**
+ * A page read once, from its first letter to its last: its words, the tags that open, the tags that close.
+ *
+ * Nothing here goes back, and nothing is looked for again once it wasn't there. So a broken page, or one made
+ * to keep a server busy, costs what any other page of its size does. What a page doesn't show is left out:
+ * comments, scripts, styles, drawings. It builds nothing, so it is ten times quicker than a whole tree of the
+ * page.
+ */
 export interface Piece {
   is: 'words' | 'open' | 'close';
+  /** the tag's name in small letters; nothing for words */
   tag: string;
+  /** the words, or what the tag holds after its name, from here to there in the page */
   from: number;
   to: number;
 }
 
 const SILENT = new Set(['script', 'style', 'noscript', 'svg', 'template', 'textarea']);
+/** Tags that never have an inside. */
 const ALONE = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
 
+/** Where a tag ends: the first ">" that isn't inside one of its values (class="[&>svg]:size-4"). -1: nowhere. */
 function endOf(html: string, from: number): number {
   const stop = /["'>]/g;
   for (stop.lastIndex = from; ; ) {
@@ -23,10 +35,14 @@ function endOf(html: string, from: number): number {
   }
 }
 
+/** Has this tag an inside? "<br>" and "<path/>" don't. */
 export const hasInside = (html: string, p: Piece): boolean => !ALONE.has(p.tag) && html[p.to - 1] !== '/';
 
+/** The pieces of a page, in order. */
 export function* onePass(html: string): Generator<Piece, void, undefined> {
+  /** tags that are not closed any more from here on */
   const never = new Set<string>();
+  /** Every value is closed. Once one isn't, a tag ends at the first ">", whatever it is in. */
   let tidy = true;
   const name = /[a-z][a-z0-9:-]*/iy;
   let at = 0;
@@ -36,6 +52,7 @@ export function* onePass(html: string): Generator<Piece, void, undefined> {
     if (lt < 0) break;
     const next = html.charCodeAt(lt + 1);
     if (next === 33 || next === 63) {
+      // "<!-- a note -->", "<!doctype html>", "<?xml version="1.0"?>"
       if (lt > said) yield { is: 'words', tag: '', from: said, to: lt };
       const note = html.startsWith('!--', lt + 1);
       const end = note ? html.indexOf('-->', lt + 4) : html.indexOf('>', lt);
@@ -64,6 +81,7 @@ export function* onePass(html: string): Generator<Piece, void, undefined> {
       continue;
     }
     yield { is: 'open', tag, from: inside, to: gt };
+    // Inside a title nothing is a tag; inside the silent ones nothing is for reading.
     if ((tag !== 'title' && !SILENT.has(tag)) || html[gt - 1] === '/' || never.has(tag)) continue;
     const close = new RegExp(`</${tag}\\s*>`, 'gi');
     close.lastIndex = at;
@@ -79,6 +97,7 @@ export function* onePass(html: string): Generator<Piece, void, undefined> {
   if (html.length > said) yield { is: 'words', tag: '', from: said, to: html.length };
 }
 
+/** How many words the page shows. */
 export function wordsOn(html: string): number {
   const body = html.search(/<body\b/i);
   const page = body > 0 ? html.slice(body) : html;

@@ -10,6 +10,12 @@ import { blindPrompt, inOrder, lost, type BlindView, type Row } from './blindAsk
 import { CopyPrompt } from './shared';
 import { BTN } from './trafficKit';
 
+/**
+ * The blind test (aiwatch/blind.ts): this page's lines among the lines of the pages that answer the same
+ * question, names off, shuffled. A dot is one round: did the AI use these words? The owner's own AI does it,
+ * so there is nothing to buy.
+ */
+
 const hostOf = (url: string): string => {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
@@ -62,6 +68,10 @@ function PageRow({ row, i, faint, label }: { row: Row; i: number; faint?: boolea
   );
 }
 
+/**
+ * What is under a question: every page that answers it, what the AI took from the best one, and how yours can
+ * win.
+ */
 function Open({ t, domain, cli, canEdit }: { t: BlindView; domain: string; cli: string; canEdit: boolean }) {
   const best = t.now.rows.find((r) => !r.yours);
   const before = t.first?.rows.find((r) => r.yours);
@@ -70,6 +80,7 @@ function Open({ t, domain, cli, canEdit }: { t: BlindView; domain: string; cli: 
       <ul>
         {t.now.rows.flatMap((r, i) => [
           <PageRow key={r.url} row={r} i={i} />,
+          // Where it began stands right under where it is now.
           ...(r.yours && before ? [<PageRow key="before" row={before} i={i} faint label="Before" />] : []),
         ])}
       </ul>

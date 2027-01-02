@@ -1,3 +1,7 @@
+/**
+ * Tiny user-agent parser (MIT-safe; we avoid ua-parser-js v2 because it is AGPL). Good enough for analytics
+ * breakdowns; not meant for feature detection.
+ */
 export interface ParsedUA {
   browser: string;
   os: string;

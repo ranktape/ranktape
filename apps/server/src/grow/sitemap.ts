@@ -17,6 +17,7 @@ export interface SitemapPage {
   code: number;
   google: GoogleState;
   why?: string;
+  /** when it first appeared in the list; absent for pages already there at the first check */
   since?: number;
 }
 
@@ -28,13 +29,18 @@ export interface SitemapCheck {
   found: boolean;
   sources: string[];
   problems: string[];
+  /** in the sitemap, more than we open in one go */
   total: number;
   checked: number;
   pages: SitemapPage[];
+  /** pages real visitors opened, that the sitemap doesn't mention */
   missing: string[];
   robotsPoints: boolean;
+  /** when the list was last read again and compared with these pages (it changes nothing when it is the same) */
   comparedAt?: number;
+  /** pages that left the list in the last week, and when */
   gone?: Array<{ path: string; at: number }>;
+  /** the last look never got in: when, and why. The pages here, if any, are from the look before it. */
   shut?: { at: number; why: string };
   bing: { ready: boolean; told: number; waiting: number };
   google: {
@@ -50,15 +56,20 @@ export interface SitemapCheck {
 
 const MAX_PAGES = 600;
 const MAX_INSPECT = 150;
+/** The list is read again at most this often for a site, when somebody looks at it. */
 const LIST_FRESH_MS = 10 * 60_000;
+/** Without anybody looking: every few hours. A site that was shut is tried again sooner. */
 const LIST_WATCH_MS = 6 * 3_600_000;
 const SHUT_WATCH_MS = 3_600_000;
+/** A list that did not change is still opened in full once a day: a page can break without leaving the list. */
 export const FULL_EVERY_MS = 24 * 3_600_000;
+/** How long a page counts as new, and a page that left the list is still named. */
 export const NEW_MS = 7 * 86_400_000;
 
 const running = new Map<string, SitemapCheck>();
 const comparing = new Set<string>();
 
+/** What happens once a full check is saved, kept here so nothing imports in a circle. */
 type AfterCheck = (site: Site, check: SitemapCheck, fetcher: Fetcher) => void | Promise<void>;
 const afterCheck: AfterCheck[] = [];
 export const onSitemapChecked = (fn: AfterCheck): void => void afterCheck.push(fn);
@@ -96,6 +107,7 @@ export async function openPage(url: string, fetcher: Fetcher): Promise<Pick<Site
   return { state: 'ok', code: res.status };
 }
 
+/** Start a check, or return the one already running. */
 export async function startSitemapCheck(site: Site, fetcher: Fetcher = engineFetcher): Promise<SitemapCheck> {
   const already = running.get(site.id);
   if (already) return already;
@@ -135,6 +147,8 @@ export async function startSitemapCheck(site: Site, fetcher: Fetcher = engineFet
       check.finishedAt = Date.now();
       if (check.state === 'running') check.state = 'done';
       else console.error('[sitemap] the check stopped', site.domain, check.error);
+      // Nothing was read, so nothing changed: a site that is down for a minute has not lost its sitemap or
+      // its pages.
       const missed = Boolean(check.shut) || check.state === 'failed';
       const kept: SitemapCheck =
         missed && before?.found
@@ -166,9 +180,17 @@ export async function startSitemapCheck(site: Site, fetcher: Fetcher = engineFet
 }
 
 type Said = { status: number; error?: string };
+/**
+ * No connection, a server that is down, or a firewall: what is behind it is not known, not even that it is
+ * missing.
+ */
 const noAnswer = (r: Said) => r.status === 0 || r.status === 403 || r.status === 429 || r.status >= 500;
 const whyShut = (r: Said) => (r.status === 0 ? r.error || 'It did not answer' : `It answered ${r.status}`);
 
+/**
+ * The site's own list of pages, read from robots.txt and the usual places. `shut`: why nobody could look,
+ * when nobody could.
+ */
 async function readList(site: Site, fetcher: Fetcher) {
   const origin = new URL(siteBase(site)).origin;
   const said = new Map<string, Said>();
@@ -186,6 +208,7 @@ async function readList(site: Site, fetcher: Fetcher) {
     const named = (robots?.sitemaps ?? []).map((u) => said.get(u)).find((r) => r && noAnswer(r));
     if (named) shut = whyShut(named);
     else if ([...said.values()].every(noAnswer)) {
+      // Some hosts answer 403 for a file that isn't there. The first page tells the two apart.
       const home = await fetcher(`${origin}/`, { timeoutMs: 12_000, maxBytes: 100_000 });
       if (noAnswer(home)) shut = whyShut(home);
     }
@@ -210,6 +233,8 @@ async function run(
   check.problems = map.errors;
   check.total = map.urls.length;
 
+  // The wall fills in as each page answers. A page keeps the day it first appeared in the list; a page that
+  // left it is named for a week. Only compared with a list that was read: a first check has nothing new.
   const urls = map.urls.slice(0, MAX_PAGES);
   const start = check.startedAt;
   const had = before?.found ? new Map(before.pages.map((p) => [p.path, p])) : null;
@@ -239,6 +264,8 @@ async function run(
     Object.assign(check.pages[i]!, await openPage(url, fetcher));
     check.checked++;
   };
+  // Its list can be served while nothing behind it answers. Then the site is down, its pages aren't broken
+  // one by one: three of them and the first page tell, and nobody knocks on the other hundreds.
   await pool(urls.slice(0, 3), 3, open);
   if (urls.length && check.pages.slice(0, 3).every((p) => noAnswer({ status: p.code }))) {
     const home = await fetcher(`${origin}/`, { timeoutMs: 12_000, maxBytes: 100_000 });
@@ -256,13 +283,17 @@ async function run(
   }
   await pool(urls.slice(3), 8, (url, i) => open(url, i + 3));
 
+  // Pages real people opened, that the sitemap doesn't list.
   const inMap = new Set(map.urls.map((u) => pathOf(u)));
   const seen = await db.all<{ path: string }>(
     'SELECT path FROM site_urls WHERE site_id = ? ORDER BY first_seen DESC LIMIT 2000',
     site.id,
   );
+  // Account, cart and checkout pages belong out of search, so they're not "missing".
   const PRIVATE =
     /^\/(checkout|cart|signup|sign-up|register|login|log-in|signin|sign-in|account|admin|dashboard|app|settings|api|auth|logout|reset|verify|thank|thanks|success|order|orders|billing)(\/|$|\?)/i;
+  // Somebody opened them once; that doesn't make them pages. Each is opened again, and only one that stands
+  // there by itself is missing: not a "not found", not an address that forwards, not a second way in.
   const unlisted = map.found
     ? seen
         .map((r) => r.path)
@@ -277,6 +308,7 @@ async function run(
   check.missing = unlisted.filter((p) => stands.has(p)).slice(0, 50);
   check.bing = await bingState(site);
 
+  // What Google says, if we're allowed to ask.
   const gsc = await gscState(site);
   check.google.connected = gsc.connected;
   check.google.canSubmit = gsc.canSubmit;
@@ -305,6 +337,13 @@ async function run(
   }
 }
 
+/**
+ * Keeps the check up to date by itself. The list (robots.txt and one or two small files) is read again and
+ * compared with the pages of the last check: a page added or removed, or a check over a day old, starts a
+ * full check; the same list only notes when it was compared. A list that can't be read now changes nothing:
+ * the daily full check says so. Never for a site that was never checked (its first look does that), never two
+ * at a time.
+ */
 export async function freshenSitemap(
   site: Site,
   opts: { fetcher?: Fetcher; now?: number; gapMs?: number } = {},
@@ -336,6 +375,7 @@ export async function freshenSitemap(
         return 'started';
       }
     }
+    // Only when that check is still the newest: a check that ended meanwhile is never written over.
     await db.run(
       'UPDATE grow_sitemap SET result = ? WHERE site_id = ? AND finished_at = ?',
       JSON.stringify({ ...last, comparedAt: now }),
@@ -348,6 +388,7 @@ export async function freshenSitemap(
   }
 }
 
+/** Every hour: the lists of a few sites not compared for a while, oldest first. */
 async function watchSitemaps(now = Date.now(), most = 12, fetcher?: Fetcher): Promise<number> {
   const rows = await db.all<{ site_id: string; at: number }>(
     'SELECT site_id, finished_at AS at FROM grow_sitemap ORDER BY finished_at ASC',
@@ -380,6 +421,7 @@ export function startSitemapWatch(): () => void {
   return () => clearInterval(t);
 }
 
+/** Tell Bing about every working page. IndexNow is free and made for exactly this. */
 export async function tellBing(site: Site): Promise<{ added: number }> {
   const check = await sitemapStatus(site);
   const paths = (check?.pages ?? []).filter((p) => p.state === 'ok').map((p) => p.path);
@@ -394,6 +436,10 @@ export async function tellBing(site: Site): Promise<{ added: number }> {
   return { added: paths.length };
 }
 
+/**
+ * Submit the sitemap through Search Console. This is the supported way to tell Google, unlike the Indexing
+ * API, which is only for job and livestream pages.
+ */
 export async function tellGoogle(site: Site): Promise<GoogleSitemap | null> {
   const check = await sitemapStatus(site);
   const url = check?.sources[0];

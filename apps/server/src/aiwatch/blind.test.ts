@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-blind-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-blind-'));
 
 const { createSite, db } = await import('../db/app');
 const b = await import('./blind');
@@ -33,6 +33,7 @@ const AGAINST = [
 ];
 const Q = 'how much does a wedding photographer cost';
 
+/** An AI that uses the notes with these words in them, and nothing else. */
 const answers = (rounds: Array<{ prompt: string }>, takes: RegExp) =>
   rounds.map(
     (r) =>
@@ -79,6 +80,7 @@ describe('a blind test through a connected AI', () => {
     expect(first.why.map((w) => w.says).join(' ')).toContain('“seamless”');
     expect(b.nextAfter(first)).toContain('blind_test again');
 
+    // The other pages change meanwhile: the second test still uses the words of the first.
     pages['https://knot.example/cost'] = '<main><p>Moved.</p></main>';
     opened = [];
     const two = await b.openBlind(site, {
@@ -127,6 +129,7 @@ describe('a blind test through a connected AI', () => {
       'Only 0 of 5 answers say which notes they used',
     );
     expect((await b.closeBlind(site, t.test, answers(t.rounds, /pay/))).now.rounds).toBe(5);
+    // Once counted it is over: an AI that now knows the letters can't answer it again.
     await expect(b.closeBlind(site, t.test, answers(t.rounds, /seamless/))).rejects.toThrow(
       'finished or older than a day',
     );

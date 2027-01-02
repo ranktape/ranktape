@@ -3,6 +3,13 @@ import { Lines } from '../../components/Lines';
 import { Sign } from '../../components/Sign';
 import { InfoTip } from '../../components/ui';
 
+/**
+ * What ChatGPT searched before answering (server: atlas/atlas.ts). Three meters, each a 0–100% track: the dot
+ * is the share seen, and the shaded part opens out from it to where the same questions will likely sit in
+ * later weeks (a 95% band with a day as its unit). Before a second day there is no honest band, so the track
+ * says so instead. "Up from" shows only when the last 7 days moved by more than day-to-day noise.
+ */
+
 interface Share {
   answers: number;
   yes: number;
@@ -11,6 +18,7 @@ interface Share {
   rate: number | null;
   low: number | null;
   high: number | null;
+  /** about how many more answers would narrow the band to ±15 points; a suggestion, never a purchase */
   more_answers: number | null;
 }
 
@@ -29,11 +37,13 @@ export interface AtlasData {
   knew: Share;
   lately: { found: Change; picked: Change; knew: Change };
   missed: Array<{ label: string; searches: string[]; times: number; days: number; returning: boolean }>;
+  /** the chance ChatGPT's next search for these questions is one already seen; null under 40 searches */
   coverage: number | null;
 }
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/** "in about 5 days" or "in about 2 weeks": the band's suggestion as time at today's pace of answers */
 function narrowsIn(share: Share): string | null {
   if (share.more_answers === null || !share.days) return null;
   const days = Math.ceil(share.more_answers / (share.answers / share.days));

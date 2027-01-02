@@ -1,3 +1,10 @@
+/**
+ * What a page is for, told from its address and the words on the link to it: a price list, a page against a
+ * rival, a free tool. A website is built out of about twenty such moves, whatever it sells, so two very
+ * different sites can be laid side by side. Each answers one question in a visitor's head: `line` is read
+ * after "they had", `asks` is the question, and `found` marks the ones people who never heard of you can come
+ * across in a search.
+ */
 export const KINDS = {
   prices: { name: 'Prices', line: 'a page with prices', asks: 'What does it cost?' },
   compare: {
@@ -48,13 +55,18 @@ export const KINDS = {
 } as const;
 export type Kind = keyof typeof KINDS;
 
+/** Pages every site has, or that aren't for visitors. They say nothing about how it grew. */
 const PLAIN = [
+  // The small print and the way in, whatever follows: "/privacy-policy", "/contact-us".
   /^(privacy|terms|legal|tos|cookies?|gdpr|dpa|imprint|impressum|security|trust|refunds?|disclaimer|accessibility|contacts?|thanks?|log-?in|log-?out|sign-?in|sign-?up|sign-?out|unsubscribe|forgot|reset)(-|$)/,
+  // The rest only as a whole word: "/image" holds files, "/image-converter" is a page somebody made.
   /^(status|register|registration|accounts?|auth|oauth|authenticate|authentication|dashboard|app|admin|settings|profile|cart|checkout|verify|password|search|404|500|home|index|feed|rss|robots|assets|static|images?|img|css|js|abuse|dmca|invite|downloads?|get-started|demo|book|start|subscribe|newsletter|tags?|categor(y|ies)|authors?|pages?|undefined|null)$/,
   /^(wp-(content|admin|includes|json|login)|cdn-cgi|sitemap|\.well-known)/,
 ];
+/** "/users/sign-in", "/users/password/new": the login pages a framework makes, not somebody's own page. */
 const LOGIN =
   /^(user$|(users?|members?|customers?|accounts?|u)\/(log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|password|auth|new|edit|confirmation|unlock|invitation|forgot-password|reset-password)(\/|$))/;
+/** A file is no page. */
 const FILE = /\.(pdf|xml|txt|json|png|jpe?g|gif|svg|ico|zip|css|js|webmanifest|rss)$/;
 function partsOf(path: string): string[] {
   const parts = path
@@ -69,6 +81,10 @@ function partsOf(path: string): string[] {
 const nobodys = (parts: string[]): boolean =>
   PLAIN.some((re) => re.test(parts[0]!)) || LOGIN.test(parts.join('/')) || FILE.test(parts.at(-1)!);
 
+/**
+ * The first word of an address, and what it says: the whole word, so "/testimonial-images" is no customer
+ * story.
+ */
 const word = (...names: string[]) => new RegExp(`^(${names.join('|')})$`);
 const FIRST: Array<[Kind, RegExp]> = [
   [
@@ -266,6 +282,7 @@ const FIRST: Array<[Kind, RegExp]> = [
     ),
   ],
 ];
+/** A part of the site with an address of its own: docs.example.com. */
 const DOOR: Array<[Kind, RegExp]> = [
   ['docs', /^(docs?|help|support|kb|faq|wiki|manual|knowledge(base)?|guide)$/],
   ['blog', /^(blog|news|journal|articles|magazine|medium)$/],
@@ -282,7 +299,12 @@ const DOOR: Array<[Kind, RegExp]> = [
 ];
 const TOOL =
   /(^|-)(calculator|generator|checker|converter|analy[sz]er|validator|grader|estimator|simulator|tester|compressor|counter|formatter|scanner|lookup)s?$|.-check$|^free-.+-(maker|builder|creator|finder|editor|test|tool)s?$/;
+/**
+ * A tool's name is short. "/2020/a-no-code-crud-generator-for-bootstrap-and-php" is an article about making
+ * one.
+ */
 const A_NAME = 4;
+/** What a machine asks for, and one person among many: neither is a page about the company or for developers. */
 const NOT_THAT =
   /^(api\/(v\d|auth|login|signup|oauth|graphql|rest|[\w-]+\/callback)|(people|story|founder)\/.|company\/(?!about|team|our-|story|mission|careers))/;
 const LANG =
@@ -290,10 +312,16 @@ const LANG =
 const ENGLISH = /^en([-_][a-z]{2})?$/;
 
 export interface Page {
+  /** the part of the address before the domain: "docs" in docs.example.com; nothing for the site itself */
   door: string;
+  /** "/blog/hello", without a closing slash */
   path: string;
 }
 
+/**
+ * Which page of the site an address is: its part ("docs") and its path, without the question mark and what
+ * follows.
+ */
 export function pageOf(url: string, site: string): Page | null {
   let u: URL;
   try {
@@ -307,11 +335,27 @@ export function pageOf(url: string, site: string): Page | null {
   return { door: host === site ? '' : host.slice(0, -site.length - 1), path };
 }
 
+/**
+ * A part of the first page with a name of its own: "/#pricing". Many a small site is one long page, and says
+ * it all there.
+ */
 export const isSection = (p: Page): boolean => p.path.startsWith('/#');
 
+/**
+ * Kinds whose folder also holds pages against a rival: "/blog/best-typeform-alternatives". A template by that
+ * name is a template.
+ */
 const WRITTEN = new Set<Kind | undefined>([undefined, 'blog', 'docs', 'compare']);
+/**
+ * "/products/roi-calculator" is one to use. "/blog/how-we-built-a-calculator" and "/use-cases/logo-generator"
+ * are to read.
+ */
 const MAY_HOLD_TOOLS = new Set<Kind | undefined>([undefined, 'tools', 'features', 'templates']);
 
+/**
+ * What a page is for, or null when its address doesn't say. `site` is whose page it is ("posthog.com"):
+ * "posthog-vs-matomo" is a page against a rival, "react-vs-vue" on the same blog is an article.
+ */
 export function kindOf({ door, path }: Page, site = ''): Kind | null {
   if (path.startsWith('/#'))
     return (
@@ -329,14 +373,17 @@ export function kindOf({ door, path }: Page, site = ''): Kind | null {
     const d = door.split('.').at(-1)!.toLowerCase();
     if (LANG.test(d)) return 'langs';
     const by = DOOR.find(([, re]) => re.test(d));
+    // The app itself, a login, a test copy: not a move.
     if (!by) return null;
     if (WRITTEN.has(by[0]) && parts.some((p) => against(p, site))) return 'compare';
+    // feedback.example.com/changelog is news, not a wish.
     return FIRST.find(([k]) => k === 'new')![1].test(parts[0] ?? '') ? 'new' : by[0];
   }
   if (!parts.length || nobodys(parts) || NOT_THAT.test(parts.join('/'))) return null;
   if (LANG.test(parts[0]!)) return 'langs';
   const first = parts[0]!;
   const by = FIRST.find(([, re]) => re.test(first));
+  // A page of its own at the top of the site is the makers': "/vs-matomo", "/paid-vs-free".
   if (
     WRITTEN.has(by?.[0]) &&
     parts.some((p) => against(p, parts.length === 1 ? '' : site) || (parts.length === 1 && /^(vs|versus)-/.test(p)))
@@ -350,6 +397,7 @@ export function kindOf({ door, path }: Page, site = ''): Kind | null {
     return 'tools';
   return by ? by[0] : null;
 }
+/** "x-alternative", "alternatives-to-x", or "a-vs-b" where one of the two is the site itself. */
 export function against(p: string, site: string): boolean {
   if (/.-alternatives?(-|$)|^alternatives?-(to|for)-/.test(p)) return true;
   const sides = p.split(/-(?:vs|versus)-/);
@@ -357,6 +405,8 @@ export function against(p: string, site: string): boolean {
   if (!site) return true;
   const bare = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '');
   const [label, whole] = [bare(site.split('.')[0]!), bare(site)];
+  // "acme" is getacme.com too. A short name has to be the whole side: "cal-vs-calendly", never the "cal" in
+  // "local-vs-global".
   return sides
     .map(bare)
     .some(
@@ -368,6 +418,7 @@ export function against(p: string, site: string): boolean {
     );
 }
 
+/** A page that tells nothing about how a site grew: the small print, a login, a file. */
 export const plain = ({ door, path }: Page): boolean => {
   if (door && door !== 'www') return !DOOR.some(([, re]) => re.test(door.split('.').at(-1)!.toLowerCase()));
   if (path.startsWith('/#')) return true;
@@ -375,6 +426,7 @@ export const plain = ({ door, path }: Page): boolean => {
   return !parts.length || nobodys(parts);
 };
 
+/** The part of the site a page is in: "/blog", "docs." It is what a move is called when its kind isn't known. */
 export const partOf = ({ door, path }: Page): string =>
   door && door !== 'www'
     ? `${door}.`

@@ -65,6 +65,7 @@ test('a site check finds the pages with a word swapped and the page with an old 
   const copied = s!.issues.find((i) => i.type === 'copied_page')!;
   expect(copied).toMatchObject({ severity: 'warning', count: 11 });
   expect(copied.pages[0]!.detail).toBe('Plumber in ___ | Acme (11 pages)');
+  // The report about 2019 is about 2019.
   expect(s!.issues.find((i) => i.type === 'old_year')!.pages.map((p) => new URL(p.url).pathname)).toEqual(['/taps']);
   expect(s!.aged!.pages).toEqual([
     {

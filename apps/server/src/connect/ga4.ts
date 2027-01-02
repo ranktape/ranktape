@@ -4,10 +4,16 @@ import type { Ask } from './composio';
 import { orElse } from '../lib/fellback';
 import { onlyBusy } from '../gsc/patience';
 
+/**
+ * Google Analytics: a site's history from before RankTape, and a second opinion on its numbers today. Five
+ * reports go out in one request, month by month, so a whole year costs a few requests.
+ */
 const ADMIN = 'https://analyticsadmin.googleapis.com/v1beta';
 const DATA = 'https://analyticsdata.googleapis.com/v1beta';
 
+/** How far back the first read goes. */
 export const GA4_MONTHS = 14;
+/** The last days change for a while after they happen, so each daily read asks for them again. */
 const FRESH_DAYS = 3;
 const DAY = 86_400_000;
 
@@ -36,6 +42,7 @@ const hostOf = (url: string | undefined): string | null => {
   }
 };
 
+/** Every property this login can read, with the website each one measures. */
 export async function ga4Properties(ask: Ask): Promise<Ga4Property[]> {
   const j = await json<{
     accountSummaries?: Array<{ propertySummaries?: Array<{ property?: string; displayName?: string }> }>;
@@ -60,6 +67,7 @@ export async function ga4Properties(ask: Ask): Promise<Ga4Property[]> {
   return out;
 }
 
+/** The property for this site, when there's exactly one it could be. Otherwise the owner picks. */
 export function matchGa4(domain: string, props: Ga4Property[]): Ga4Property | null {
   const d = domain.replace(/^www\./, '').toLowerCase();
   const same = props.filter((p) => p.host === d);
@@ -68,6 +76,7 @@ export function matchGa4(domain: string, props: Ga4Property[]): Ga4Property | nu
 }
 
 const METRICS = ['sessions', 'totalUsers', 'screenPageViews', 'keyEvents', 'purchaseRevenue'].map((name) => ({ name }));
+/** What each of the five reports is split by, and what we call it. */
 const SPLITS: Array<[string, string | null, number]> = [
   ['', null, 400],
   ['channel', 'sessionDefaultChannelGroup', 4_000],
@@ -84,6 +93,11 @@ interface Report {
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
 const num = (v: string | undefined) => Number(v ?? 0) || 0;
 
+/**
+ * One span of days: asks once, saves what came back. Reading the same days twice is safe, the newer read
+ * wins. Google cuts its days by the property's own clock, not the site's, and says in each report whose clock
+ * that is (`onZone`).
+ */
 export async function readGa4Span(
   site: Site,
   property: string,
@@ -136,9 +150,15 @@ export async function readGa4Span(
 interface Ga4Progress {
   backTo: string | null;
   backfillDone: boolean;
+  /** when the last read finished; the days since then are asked for, however many they are */
   readAt?: number | null;
 }
 
+/**
+ * Today's freshest days first, then a month at a time going back, newest first, so the screen fills as it
+ * goes. `onMonth` keeps where it got to, so after a restart, or Google saying "enough for today", the next
+ * read carries on from there. Two empty months in a row mean the property is younger than that.
+ */
 export async function syncGa4(
   site: Site,
   property: string,
@@ -152,6 +172,7 @@ export async function syncGa4(
   } = {},
 ): Promise<Ga4Progress & { rows: number; timeZone: string | null }> {
   const now = opts.now ?? Date.now();
+  // The newest days, and after a gap every day since the last read, a month at a time.
   const last = Math.min(now, Math.max(progress.readAt || now, now - GA4_MONTHS * 30 * DAY));
   let rows = 0;
   let timeZone: string | null = null;

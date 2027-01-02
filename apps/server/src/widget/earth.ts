@@ -7,11 +7,20 @@ import { tell } from '../lib/fellback';
 import { onlinePlaces, stats } from '../live/live';
 import { widgetSettings } from './widget';
 
+/**
+ * RankTape Earth on a customer's website: our planet with their live visitors on it.
+ *
+ * Honest in the same way as the live widget: every number is real and the owner can't type one in. The dots
+ * are rounded (about 50 km, or 500 km when the owner only wants countries shown), so nobody can be picked
+ * out.
+ */
+
 const MINUTES = 30;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
+/** Each choice: how far back, and how many bars it's drawn in (so one bar is span / bars). */
 export const SPANS: Record<EarthRange, { span: number; bars: number }> = {
   '30m': { span: 30 * MIN, bars: 30 },
   '1d': { span: DAY, bars: 24 },
@@ -21,6 +30,10 @@ export const SPANS: Record<EarthRange, { span: number; bars: number }> = {
   '60d': { span: 60 * DAY, bars: 30 },
 };
 
+/**
+ * Roughly where a country's visitors are, so pressing the country can turn the planet there. Rounded before
+ * it leaves the server.
+ */
 const WHERE_THEY_ARE = `avgIf(lat, lat != 0 OR lon != 0) AS la, avgIf(lon, lat != 0 OR lon != 0) AS lo`;
 interface CountryRow {
   code: string;
@@ -42,7 +55,9 @@ interface Country {
 
 interface Recent {
   last30: number;
+  /** people per minute, oldest first; the last one is the minute we're in */
   minutes: number[];
+  /** when the last minute started */
   end: number;
   countries: Country[];
   points: Array<[number, number, number]>;
@@ -50,6 +65,10 @@ interface Recent {
 
 const recentCache = new Map<string, { at: number; value: Promise<Recent> }>();
 
+/**
+ * The last half hour from the database. Asked at most every 20 seconds per site, however many people are
+ * looking.
+ */
 function recent(site: Site, step: number, now: number): Promise<Recent> {
   const key = `${site.id}|${step}`;
   const hit = recentCache.get(key);
@@ -63,6 +82,7 @@ function recent(site: Site, step: number, now: number): Promise<Recent> {
 async function readRecent(site: Site, step: number, now: number): Promise<Recent> {
   const end = Math.floor(now / 60_000) * 60_000;
   const empty: Recent = { last30: 0, minutes: new Array<number>(MINUTES).fill(0), end, countries: [], points: [] };
+  // Visits and what people do on the page count; a payment arriving from a webhook isn't someone on the site.
   const where = `site_id = {site:String} AND toDate(ts) >= toDate(now() - INTERVAL 31 MINUTE) AND ts > now() - INTERVAL 30 MINUTE AND type != 'revenue'`;
   try {
     const [all, perMinute, countries, points] = await Promise.all([
@@ -105,8 +125,11 @@ async function readRecent(site: Site, step: number, now: number): Promise<Recent
 
 interface Over {
   total: number;
+  /** people per bar, oldest first; the last one is the bar we're in */
   bars: number[];
+  /** ms per bar */
   bucket: number;
+  /** when the last bar started */
   end: number;
   countries: Country[];
   points: Array<[number, number, number]>;
@@ -114,15 +137,21 @@ interface Over {
 
 const overCache = new Map<string, { at: number; value: Promise<Over | null> }>();
 
+/** Is a days-back read for this site and choice being kept? (For the test that a failed read is not.) */
 export const daysBackKept = (siteId: string, range: string): boolean =>
   [...overCache.keys()].some((k) => k.startsWith(`${siteId}|${range}|`));
 
+/**
+ * Days back, for the card: asked at most every 5 minutes per site, however many people are looking. null when
+ * the database didn't answer, and that is not kept: the next look asks again.
+ */
 function over(site: Site, range: Exclude<EarthRange, '30m'>, step: number, now: number): Promise<Over | null> {
   const key = `${site.id}|${range}|${step}`;
   const hit = overCache.get(key);
   if (hit && now - hit.at < 5 * MIN) return hit.value;
   const value = readOver(site, range, step, now);
   overCache.set(key, { at: now, value });
+  // Everyone looking meanwhile shares this one read; only a good one is kept for the 5 minutes.
   void value.then((o) => {
     if (!o && overCache.get(key)?.value === value) overCache.delete(key);
   });
@@ -147,6 +176,7 @@ async function readOver(
     b: Math.round(bucket / 1000),
     step,
   };
+  // Counted the way the dashboard counts people (analytics/counted.ts), so the Earth and the dashboard agree.
   const where = `site_id = {site:String} AND toDate(ts) >= toDate({day:String}) AND ts >= {from:DateTime64(3, 'UTC')} AND ${OPENED_PAGE}`;
   try {
     const [all, perBar, countries, points] = await Promise.all([
@@ -183,6 +213,8 @@ async function readOver(
       points: points.map((p) => [Number(p.la), Number(p.lo), Number(p.n)]),
     };
   } catch (e) {
+    // Never a 0 standing in for a count nobody read: the card falls back to the last half hour, labelled as
+    // that.
     tell('[earth] the days back', site.domain, e);
     return null;
   }
@@ -197,6 +229,7 @@ function countryName(code: string): string {
   }
 }
 
+/** How far to round the dots for what the owner chose to show. 0 means no places at all. */
 const stepFor = (place: WidgetSettings['place']): number => (place === 'none' ? 0 : place === 'country' ? 5 : 0.5);
 
 export async function earthData(
@@ -207,11 +240,15 @@ export async function earthData(
   const w = widgetSettings(site);
   const e = w.earth;
   if (!e.enabled && !opts.preview) return { enabled: false };
+  // The dashboard's preview can ask for a time before the choice has finished saving.
   const chosen: EarthRange =
     opts.preview && opts.range && opts.range in SPANS ? (opts.range as EarthRange) : (e.range ?? '30m');
 
   const step = stepFor(w.place);
   const [r, o] = await Promise.all([recent(site, step, now), chosen === '30m' ? null : over(site, chosen, step, now)]);
+  // range is what the numbers cover, and the card's words follow it ("people in the last 7 days"). When the
+  // days back couldn't be read, it is the last half hour, said as that: never a too-small total under "the
+  // last 7 days".
   const range: EarthRange = o ? chosen : '30m';
   const look = {
     style: e.style,
@@ -225,15 +262,21 @@ export async function earthData(
     t: now,
   };
   const live = stats(site.id, now);
+  // The database is a few seconds behind what's in memory, and memory forgets at a restart: the larger is
+  // right.
   const last30 = Math.max(r.last30, live.visitors30m, live.online);
+  // For the same reason, whoever is on the site right now counts in this minute's bar.
   const minutes = [...r.minutes];
   minutes[MINUTES - 1] = Math.max(minutes[MINUTES - 1] ?? 0, live.online);
+  // What the card shows: the chosen time. last30 and minutes stay for cards a browser still has from before.
   const total = o ? Math.max(o.total, last30) : last30;
   const bars = o ? [...o.bars] : minutes;
   if (o) bars[bars.length - 1] = Math.max(bars[bars.length - 1] ?? 0, live.online);
 
   const path = (opts.path || '').split('?')[0]!.slice(0, 300);
   const hiddenHere = Boolean(path) && globSet(w.hidePaths)(path);
+  // A tag on a page always shows, even when it's quiet. Anyone who set their own higher minimum keeps it (1
+  // was the old default).
   if (!opts.preview && (hiddenHere || (e.minVisitors > 1 && total < e.minVisitors)))
     return { enabled: true, show: false, ...look };
 
@@ -275,6 +318,7 @@ export async function earthData(
     total,
     bars,
     bucket: o ? o.bucket : MIN,
+    /** when the last bar started; end is the same for the minutes */
     barsEnd: o ? o.end : r.end,
     end: r.end,
     countries,
@@ -284,11 +328,15 @@ export async function earthData(
   };
 }
 
+/**
+ * The one tag to paste, anywhere: what shows there is what the owner chose. The others fix it to a globe or a
+ * card.
+ */
 export function earthSnippets(site: Site): { tag: string; card: string; globe: string } {
   const script = `<script defer src="${config.appUrl}/js/earth.js" data-key="${site.public_key}"></script>`;
   return {
-    tag: `<div data-omh-earth></div>\n${script}`,
-    card: `<div data-omh-earth data-style="card"></div>\n${script}`,
-    globe: `<div data-omh-earth data-style="globe"></div>\n${script}`,
+    tag: `<div data-rt-earth></div>\n${script}`,
+    card: `<div data-rt-earth data-style="card"></div>\n${script}`,
+    globe: `<div data-rt-earth data-style="globe"></div>\n${script}`,
   };
 }

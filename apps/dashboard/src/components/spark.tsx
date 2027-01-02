@@ -1,5 +1,6 @@
 import { useId } from 'react';
 
+/** The last 30 days as one soft line. Grey and flat when nobody came. */
 export function Spark({ days, height = 72 }: { days: number[]; height?: number }) {
   const id = useId().replace(/:/g, '');
   const W = 300;
@@ -39,6 +40,7 @@ export function Spark({ days, height = 72 }: { days: number[]; height?: number }
   );
 }
 
+/** A smooth line through the points that never swings past them (monotone cubic). */
 export function monotonePath(p: Array<[number, number]>): string {
   const n = p.length;
   if (n < 2) return '';

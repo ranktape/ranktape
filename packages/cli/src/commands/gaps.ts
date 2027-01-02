@@ -30,6 +30,7 @@ import { bareDomain, ensureState, fromEnv, homeDir, readProject, reportsDir } fr
 import { slug } from './unanswered';
 import { bold, CliError, dim, flag, green, has, list, onOneLine, progress, say, type Args } from '../ui';
 
+/** One file, fetched once and kept: the map is read here, so what you sell is told to nobody. */
 export async function theMap(
   step: (s: string, detail?: string) => void = () => {},
   want: typeof LATEST_MAP = LATEST_MAP,
@@ -58,6 +59,7 @@ export async function theMap(
     if (createHash('sha256').update(all).digest('hex') !== want.sha256)
       throw new CliError('The map arrived damaged. Run it again.');
     mkdirSync(join(homeDir(), 'maps'), { recursive: true });
+    // Written beside and moved into place, so a stopped download is never taken for a map.
     writeFileSync(`${file}.part`, all);
     renameSync(`${file}.part`, file);
   }
@@ -68,6 +70,7 @@ export async function theMap(
   }
 }
 
+/** What a website sells, in the words people type, and the customers it has pages for already. */
 export async function whatItSells(
   site: string,
   fetcher: Fetcher,
@@ -117,6 +120,7 @@ const MONTHS = [
 export const monthOf = (crawl: string): string => {
   const [, year, week] = /(\d{4})-(\d{2})$/.exec(crawl) ?? [];
   if (!year) return crawl;
+  // The 4th of January is always in week 1; back to that week's Monday.
   const day = new Date(Date.UTC(Number(year), 0, 4 + (Number(week) - 1) * 7));
   day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
   return `${MONTHS[day.getUTCMonth()]} ${day.getUTCFullYear()}`;
@@ -131,6 +135,10 @@ const heard = <T>(x: T | null): T => {
 const DOTS = (often: Often): string =>
   often === null ? dim(' ? ') : `${green('●'.repeat(often))}${dim('·'.repeat(3 - often))}`;
 
+/**
+ * The answer as lines. `checked`: how many keywords were brought in, when they were; else they came from the
+ * box.
+ */
 export function gapLines(
   title: string,
   g: Gaps,
@@ -174,9 +182,12 @@ export function gapLines(
   return out;
 }
 
+/** Keywords from a file, from another program (-), or written right there with commas. */
 function keywordsIn(said: string): string[] {
   const text =
     said === '-' ? readFileSync(0, 'utf8') : existsSync(said) ? readFileSync(said, 'utf8') : said.replace(/,/g, '\n');
+  // A list as an AI writes it: numbers, dashes and quotes around the words, a table's other columns after
+  // them.
   const all = text.split('\n').map((l) =>
     l
       .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '')
@@ -189,6 +200,11 @@ function keywordsIn(said: string): string[] {
 }
 const AT_MOST = 500;
 
+/**
+ * ranktape gaps "what you sell" | yoursite.com          what people type about it, and how many websites have made that page
+ * ranktape gaps --check keywords.txt | - | "a, b, c"    the same two questions for keywords you have already
+ *   [--many 15] [--has "dentists, vets"] [--picture] [--country IN] [--no-google] [--json]
+ */
 export async function gapsCommand(
   a: Args,
   fetcher: Fetcher = defaultFetcher,

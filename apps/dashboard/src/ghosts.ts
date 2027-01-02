@@ -1,3 +1,4 @@
+/** What GET /:site/ai/ghosts answers (apps/server/src/analytics/ghosts.ts). */
 export interface Ghost {
   path: string;
   asked: number;
@@ -13,6 +14,7 @@ export interface Ghosts {
   caught: Array<{ path: string; since: number }>;
 }
 
+/** The whole job for the owner's AI: a redirect where there is a page, a question where there is none. */
 export function jobFor(domain: string, rows: Ghost[]): string {
   const go = rows.filter((r) => r.to?.how === 'page');
   const open = rows.filter((r) => r.to?.how !== 'page');

@@ -19,6 +19,7 @@ const answers = (text: string): typeof fetch =>
     });
   }) as unknown as typeof fetch;
 
+/** A web with giants, lonely websites and long gaps, the same every time. */
 function made(sites: number): Map<number, number[]> {
   let seed = 11;
   const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;

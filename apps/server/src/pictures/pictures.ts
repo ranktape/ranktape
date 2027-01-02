@@ -8,22 +8,39 @@ import { HttpError } from '../lib/http';
 import { openBucket } from '../ops/backup';
 import { enqueue } from '../ops/queue';
 
+/**
+ * Before and after pictures of a site's public page for each release. When a release goes live, a job asks a
+ * picture worker to picture the home page at 1280×800, the same size every time, and to mark what changed
+ * since the last release's picture. The pictures go to the bucket the backups use, under "pictures/"; the
+ * list of them is kept in the app database.
+ *
+ * Off unless PICTURES=1 says a worker runs somewhere and a bucket is set: no job is ever sent where none can
+ * be done.
+ */
+
 export const PICTURE_KIND = 'release-picture';
+/** How many releases' pictures each site keeps; older ones are removed from the bucket. */
 export const KEEP = 20;
 export const SIZE = { width: 1280, height: 800 } as const;
+/** CDNs take a moment to serve a new version everywhere: the picture waits this long after the release. */
 const SETTLE_MS = 3 * 60_000;
 
 export interface Picture {
   release: string;
   at: number;
+  /** the page pictured (the home page) */
   page: string;
   w: number;
   h: number;
+  /** what changed since the release before, in the picture's own pixels; null for a site's first picture */
   boxes: Box[] | null;
+  /** the share of the picture that changed, in percent */
   share: number;
+  /** the release whose picture this one was compared with */
   before: string | null;
 }
 
+/** Where pictures are kept: the backup bucket's "pictures/" folder. Tests put a stand-in here. */
 export interface PictureStore {
   put(key: string, bytes: Uint8Array): Promise<void>;
   get(key: string): Promise<Uint8Array | null>;
@@ -59,6 +76,7 @@ export async function picturesOf(siteId: string): Promise<Picture[]> {
   return (await kvGet<Picture[]>(listKey(siteId))) ?? [];
 }
 
+/** Asks for a release's picture, once however often it is asked. */
 export async function askForPicture(
   site: Pick<Site, 'id'>,
   release: Pick<Deploy, 'id' | 'at'>,
@@ -76,6 +94,7 @@ export async function askForPicture(
   ).added;
 }
 
+/** Keeps a release's pictures and its place in the list; the releases beyond the newest KEEP leave the bucket. */
 export async function keepPicture(
   siteId: string,
   p: Picture,
@@ -83,7 +102,7 @@ export async function keepPicture(
   marked: Uint8Array | null,
   store = pictureStore(),
 ): Promise<void> {
-  if (!store) throw new Error('No bucket for pictures: set the backup bucket on the Launch page.');
+  if (!store) throw new Error('No bucket for pictures: set BACKUP_S3_URL, BACKUP_S3_KEY and BACKUP_S3_SECRET in .env.');
   if (!SAFE.test(p.release)) throw new Error('A release id that is not safe in a file name');
   await store.put(fileOf(siteId, p.release, 'after'), after);
   if (marked) await store.put(fileOf(siteId, p.release, 'marked'), marked);
@@ -100,12 +119,14 @@ export interface Camera {
   compare(before: Uint8Array, after: Uint8Array): Promise<{ boxes: Box[]; share: number; marked: Uint8Array }>;
 }
 
+/** One release's picture: taken, compared with the newest earlier release's, kept. */
 export async function pictureRelease(siteId: string, release: string, at: number, camera: Camera): Promise<Picture> {
   const site = getSite(siteId);
   if (!site) throw new Error('The site is gone.');
   const store = pictureStore();
-  if (!store) throw new Error('No bucket for pictures: set the backup bucket on the Launch page.');
+  if (!store) throw new Error('No bucket for pictures: set BACKUP_S3_URL, BACKUP_S3_KEY and BACKUP_S3_SECRET in .env.');
   const after = await camera.shoot(`https://${site.domain}/`);
+  // A release pictured late (a retry) is still compared with the one before it, never with a newer one.
   const earlier = (await picturesOf(siteId))
     .filter((p) => p.release !== release && p.at <= at)
     .sort((x, y) => y.at - x.at)[0];
@@ -125,6 +146,7 @@ export async function pictureRelease(siteId: string, release: string, at: number
   return p;
 }
 
+// A new release asks for its picture. Registered here, so a release recorded anywhere is pictured.
 onDeploy((siteId, row) => {
   if (!row) return;
   const site = getSite(siteId);

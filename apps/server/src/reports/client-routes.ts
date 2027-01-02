@@ -27,9 +27,15 @@ import {
 } from './client';
 import { periodWords, reportStory } from '@ranktape/shared/src/clientReport';
 
+/**
+ * Client reports: the maker's side (signed in, under a site) and the client's side (a link with a long secret
+ * in it, and nothing else). A client can read the one report and answer it; the link opens nothing else of
+ * the site or the team.
+ */
 const esc = (s: string) =>
   s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
 
+/** The title and the preview a chat shows when the link is pasted. Null for a link that opens nothing. */
 export async function reportHead(token: string): Promise<string | null> {
   const row = await reportByToken(token);
   const facts = row ? factsOf(row) : null;
@@ -104,10 +110,12 @@ async function rowFor(c: Context<AppEnv>, min: 'viewer' | 'member'): Promise<{ s
 
 clientReportRoutes.get('/:site/client-reports/:id', async (c) => {
   const { row } = await rowFor(c, 'viewer');
+  // A person of the team opened it, so what the client answered is read.
   if (c.get('principal')?.kind === 'user') await noteRead(row);
   return c.json(whole(row));
 });
 
+/** What is written on it, what is left out, and that its link was taken to be sent. */
 clientReportRoutes.put('/:site/client-reports/:id', async (c) => {
   const { row } = await rowFor(c, 'member');
   const body = (await readJson<{ words?: unknown; sent?: unknown }>(c, 20_000)) ?? {};
@@ -119,12 +127,16 @@ clientReportRoutes.put('/:site/client-reports/:id', async (c) => {
   return c.json(whole(next));
 });
 
+/** Its link stops working at once. */
 clientReportRoutes.delete('/:site/client-reports/:id', async (c) => {
   const { row } = await rowFor(c, 'member');
   await db.run('DELETE FROM client_reports WHERE id = ?', row.id);
   return c.json({ gone: true });
 });
 
+// the client's side
+
+/** The same answer for a wrong link and a closed one: nobody learns which reports exist. */
 async function opened(c: Context<AppEnv>): Promise<ReportRow> {
   if (!limits.openReport.take(clientIp(c) || 'unknown')) throw new HttpError(429, 'One moment. Try again in a minute.');
   const row = await reportByToken(c.req.param('token')!);
@@ -139,6 +151,7 @@ openReportRoutes.get('/:token', async (c) => {
   const report = forClient(row, true);
   if (!report) throw new HttpError(500, 'This report could not be opened. Whoever sent it can make it again.');
   c.header('Cache-Control', 'private, no-store');
+  // The maker looking at their own report is not the client opening it.
   const p = c.get('principal');
   const maker = p
     ? await siteAccess(c, site.id, 'viewer').then(
@@ -167,6 +180,7 @@ openReportRoutes.post('/:token/reply', async (c) => {
   return c.json({ replies: got.replies });
 });
 
+/** A client answered: the people who can act on it hear it once an hour at most, each. */
 async function tellMakers(row: ReportRow, said: string, words: string): Promise<void> {
   const site = getSite(row.site_id);
   if (!site?.team_id) return;
@@ -192,6 +206,8 @@ async function tellMakers(row: ReportRow, said: string, words: string): Promise<
     });
   }
 }
+
+// for the owner's AI
 
 addTools(({ tool, access }) => {
   tool(

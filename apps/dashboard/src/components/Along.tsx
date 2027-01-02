@@ -15,6 +15,10 @@ type Coming =
 
 const n = (x: number) => x.toLocaleString('en-US');
 
+/**
+ * Two homes and the website's numbers on their way between them. The line behind them is how far they have
+ * come.
+ */
 function Road({ domain, back, far, moving }: { domain: string; back: boolean; far: number; moving: boolean }) {
   return (
     <div className="along" data-back={back} data-moving={moving} aria-hidden="true">
@@ -30,6 +34,10 @@ function Road({ domain, back, far, moving }: { domain: string; back: boolean; fa
   );
 }
 
+/**
+ * A website goes to another RankTape with everything it has, or comes from one (apps/server/src/move). The
+ * owner's own press.
+ */
 export default function Along({ onClose }: { onClose: () => void }) {
   const { site, base, reloadSites } = useApp();
   const [way, setWay] = useState<'take' | 'bring'>('take');

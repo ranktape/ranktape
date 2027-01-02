@@ -8,6 +8,12 @@ import { isMoment, MOMENT_WORDS, momentCondition } from './found';
 import { getGoal, goalCondition, listGoals } from './goals';
 import { PERSON, withKnown } from './person';
 
+/**
+ * Funnels: "of the people who did step 1, how many then did step 2, 3…", with the time between steps, a
+ * breakdown by any dimension, and, for each drop, where people went instead. Steps are pages (globs like
+ * /blog/*), events, saved goals, or moments we know by themselves (found.ts): came, signup, checkout, paid.
+ * Window: one visit, or N days.
+ */
 export interface FunnelStep {
   kind: 'page' | 'event' | 'goal' | 'moment';
   match: string;
@@ -61,6 +67,7 @@ async function stepCondition(site: Site, s: FunnelStep, i: number, params: Recor
   return `(type IN ('event', 'revenue') AND name = {s${i}:String})`;
 }
 
+/** SQL that computes, per visit/visitor, the time each step was first reached in order (0 = not reached). */
 async function stepTimes(
   site: Site,
   p: Period,
@@ -73,6 +80,7 @@ async function stepTimes(
   const { where, params } = await scope(site, p.from, p.to, f);
   const conds = await Promise.all(steps.map(async (s, i) => await stepCondition(site, s, i, params)));
   params.win = windowMs(w);
+  // Over more than one visit it is the person who counts, before their sign-up and after it (person.ts).
   const [key, who] =
     w === 'session'
       ? ['session_id', '']
@@ -167,6 +175,7 @@ export async function runFunnel(
   return result;
 }
 
+/** People who reached step `at` (1-based) but not the next one: where did they go instead? */
 export async function funnelDropoff(
   site: Site,
   p: Period,
@@ -199,6 +208,7 @@ export async function funnelDropoff(
   };
 }
 
+// saved funnels
 export async function listFunnels(siteId: string): Promise<SavedFunnel[]> {
   return (
     await db.all<SavedFunnel & { steps: string }>('SELECT * FROM funnels WHERE site_id = ? ORDER BY created_at', siteId)

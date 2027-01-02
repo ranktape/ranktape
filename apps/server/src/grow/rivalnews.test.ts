@@ -4,10 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-news-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-news-'));
 
 const { createSite, db } = await import('../db/app');
 const t = await import('./traffic');
+
+/**
+ * What is new on a competitor's list of pages: read again, compared with the read before, and kept as prints
+ * of the addresses (never a copy of their list). Nothing here touches the network: the files are made up.
+ */
 
 const files = new Map<string, { text: string }>();
 const opened: string[] = [];
@@ -23,6 +28,7 @@ const fetcher: Fetcher = async (url) => {
     redirected: false,
   };
 };
+/** A competitor's robots.txt and sitemap, as they stand now. */
 function serve(origin: string, paths: string[]) {
   files.set(`${origin}/robots.txt`, { text: `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml` });
   files.set(`${origin}/sitemap.xml`, {
@@ -68,6 +74,7 @@ describe("what is new on a competitor's list", () => {
     expect(second.news.competitors[0]).toMatchObject({ new_pages: 2 });
     expect(second.news.said).toContain('not on the list of pages that site publishes');
 
+    // Read again with nothing changed: the news of the read before is still said, and nothing is said twice.
     await t.readGaps(site, { fetcher, askBox: false });
     const third = await t.gapsView(site);
     expect(third.news.pages).toHaveLength(2);
@@ -109,8 +116,10 @@ describe("what is new on a competitor's list", () => {
     await t.readGaps(site, { competitors: ['acme-news.example'], fetcher, askBox: false });
     const now = Date.now();
     const before = opened.length;
+    // A day later it is not yet due for this site.
     await t.watchGapsDue(now + 86_400_000, fetcher, 50);
     expect(opened.slice(before).filter((u) => u === `${ACME}/robots.txt`)).toHaveLength(0);
+    // A week and a day later it is, and its competitors are read again.
     expect(await t.watchGapsDue(now + 8 * 86_400_000, fetcher, 500)).toBeGreaterThanOrEqual(1);
     expect(opened.slice(before).filter((u) => u === `${ACME}/robots.txt`).length).toBeGreaterThanOrEqual(1);
   });

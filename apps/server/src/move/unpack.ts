@@ -13,6 +13,13 @@ import { VERSION, type Header, type Line, type Row } from './pack';
 import { settingsFrom } from './settings';
 import { HOUSE_GOES, LIBRARY_GOES, ROWS_GO, ROWS_NUMBERED, type House } from './what';
 
+/**
+ * The other side of a move: reads what pack.ts sends and puts it in. Nothing is believed: who sends it may
+ * have written it by hand. It all waits beside the real tables until the sender's own count says that nothing
+ * is missing. Then the visits join, a month of a table in one step, and everything else in one step at the
+ * end. An hour this server counted by itself stays as it is, so two servers that counted side by side, or a
+ * website that comes back, never count a visit twice. Nor does trying again.
+ */
 const DB = config.clickhouseDb;
 const told = (n: number) => n.toLocaleString('en-US');
 const MOST_LINE = 128 * 1024 * 1024;
@@ -23,6 +30,7 @@ export interface Brought {
   from: string;
   id: string;
   at: number;
+  /** what came, table by table, and what of it stayed out because it was here already */
   counts: Record<string, number>;
   here: Record<string, number>;
 }
@@ -30,11 +38,13 @@ const doneKey = (site: string) => `brought:${site}`;
 export const broughtBefore = (site: string): Promise<Brought | null> => kvGet<Brought>(doneKey(site));
 
 export interface Progress {
+  /** rows in, and how many visits' rows there are */
   rows: number;
   of: number;
   [k: string]: unknown;
 }
 
+/** A link of ours, as somebody pastes it. */
 export function readLink(link: string): URL {
   let url: URL;
   try {
@@ -47,7 +57,12 @@ export function readLink(link: string): URL {
   return new URL(url.origin + url.pathname);
 }
 
+/**
+ * Opens the link at the other server. Only a public address: a pasted link must never reach into a private
+ * network.
+ */
 async function openLink(url: URL, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+  // Two servers on one computer, for the check. Never in production.
   const here = !config.isProd && url.hostname === 'localhost';
   const to = here
     ? { href: url.href }
@@ -69,13 +84,16 @@ async function openLink(url: URL, signal: AbortSignal): Promise<ReadableStream<U
   return res.body;
 }
 
+/**
+ * Line by line, cut at a real end of line and nowhere else: readline also cuts at the ones that hide inside
+ * words.
+ */
 async function* linesOf(pieces: AsyncIterable<string>, most = Infinity): AsyncGenerator<string> {
   let parts: string[] = [];
   let size = 0;
   let all = 0;
   for await (const piece of pieces) {
-    if ((all += piece.length) > most)
-      throw new MoveError("That website is bigger than this plan keeps. Write to us and we'll bring it over together.");
+    if ((all += piece.length) > most) throw new MoveError('That website is bigger than this server takes.');
     let from = 0;
     for (let at = piece.indexOf('\n'); at >= 0; at = piece.indexOf('\n', from)) {
       parts.push(piece.slice(from, at));
@@ -92,6 +110,7 @@ async function* linesOf(pieces: AsyncIterable<string>, most = Infinity): AsyncGe
   if (parts.join('').trim()) throw new Error('The line broke before the end.');
 }
 
+/** The lines again, out of the packed bytes. */
 export async function* unpacked(body: ReadableStream<Uint8Array>, most = Infinity): AsyncGenerator<Line> {
   const text = body
     .pipeThrough(new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>)
@@ -115,11 +134,16 @@ async function columnsOf(table: string): Promise<Column[]> {
 const asValue = (v: unknown, c: Column): unknown =>
   v === undefined ? null : v !== null && typeof v === 'object' && !(c.list && Array.isArray(v)) ? JSON.stringify(v) : v;
 
+/**
+ * What a row may say: an address is a web address or a page of the website, and of the library only what the
+ * owner wrote.
+ */
 function allowed(table: string, r: Row): boolean {
   if (typeof r.url === 'string' && r.url && !/^(https?:\/\/|\/)/i.test(r.url)) return false;
   return table !== 'grow_library' || LIBRARY_GOES.includes(String(r.doc));
 }
 
+/** Rows of the accounts database. One that is there already stays as it is. Says how many went in. */
 async function putRows(table: string, rows: Row[], site: string, columns: Map<string, Column[]>): Promise<number> {
   const cols = columns.get(table) ?? (await columnsOf(table));
   columns.set(table, cols);
@@ -128,6 +152,7 @@ async function putRows(table: string, rows: Row[], site: string, columns: Map<st
     for (const r of good)
       if (r.doc === 'tracked')
         r.value = JSON.stringify((JSON.parse(String(r.value)) as unknown[]).slice(0, MAX_TRACKED));
+  // Its seal was made with the id this website had over there.
   if (table === 'predictions') for (const r of good) r.born = r.born || r.site_id;
   const use = cols.filter((c) => good.some((r) => c.name in r));
   if (!use.length) return 0;
@@ -143,6 +168,7 @@ const beside = (site: string, table: string) => `${DB}.moving_${site.replace(/\W
 const dropBeside = (site: string) =>
   Promise.all(HOUSE_GOES.map(({ table }) => command(`DROP TABLE IF EXISTS ${beside(site, table)} SYNC`)));
 
+/** The rest waits in a file: a website with a million customers never stands in memory. */
 function waiting(site: string) {
   const dir = join(config.dataDir, 'moving');
   mkdirSync(dir, { recursive: true });
@@ -166,15 +192,19 @@ function waiting(site: string) {
   };
 }
 
+/** What the workspace may bring: everything, on a server of one's own. */
 async function most(site: Site): Promise<{ events: number; rows: number; bytes: number }> {
   return { events: Infinity, rows: Infinity, bytes: Infinity };
 }
 
 const literal = (s: string) => `'${s.replace(/\W/g, '')}'`;
 
+/** Takes out what no clock could have written, and the hours this server has already. */
 async function sift(site: string, t: House): Promise<void> {
   const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const out = [`toDate(${t.at}) < '2005-01-01'`, `toDate(${t.at}) > '${day(Date.now() + 86_400_000)}'`];
+  // Two alike become one by themselves in those that keep the newest. In the others an hour comes whole or
+  // not at all.
   if (!t.newest)
     for (const from of new Set([t.table, ...(t.visits ? ['events'] : [])]))
       out.push(
@@ -185,6 +215,7 @@ async function sift(site: string, t: House): Promise<void> {
 const rowsIn = async (table: string): Promise<number> =>
   Number((await query<{ n: number | string }>(`SELECT count() AS n FROM ${table}`))[0]?.n ?? 0);
 
+/** Puts a whole website in. Throws MoveError for what trying again wouldn't change. */
 export async function unpack(
   site: Site,
   from: string,
@@ -207,9 +238,7 @@ export async function unpack(
   const of = Object.values(first.expect).reduce((a, b) => a + Number(b), 0);
   const limit = await most(site);
   const tooMany = (n: number) =>
-    new MoveError(
-      `That website has ${told(n)} events, and this plan keeps ${told(limit.events)}. Write to us and we'll bring it over together.`,
-    );
+    new MoveError(`That website has ${told(n)} events, and this server takes ${told(limit.events)}.`);
   if (Number(first.expect.events ?? 0) > limit.events) throw tooMany(Number(first.expect.events));
 
   const house = new Map(HOUSE_GOES.map((t) => [t.table, t]));
@@ -238,20 +267,21 @@ export async function unpack(
       if (!('t' in line) || !Array.isArray(line.rows)) throw notOurs();
       counts[line.t] = (counts[line.t] ?? 0) + line.rows.length;
       if ((counts.events ?? 0) > limit.events) throw tooMany(counts.events!);
-      if ((all += line.rows.length) > limit.rows)
-        throw new MoveError(
-          "That website is bigger than this plan keeps. Write to us and we'll bring it over together.",
-        );
+      if ((all += line.rows.length) > limit.rows) throw new MoveError('That website is bigger than this server takes.');
       if (ROWS_GO.includes(line.t)) {
         await rest.put(line);
         continue;
       }
+      // A table this version doesn't have: counted, and left out.
       if (!house.has(line.t)) continue;
       if (!made.has(line.t)) {
         await command(`CREATE TABLE ${beside(site.id, line.t)} AS ${DB}.${line.t}`);
         made.add(line.t);
+        // Rows past their last day are counted too: they go the next time the real table is tidied, and
+        // nothing is missing.
         await command(`SYSTEM STOP TTL MERGES ${beside(site.id, line.t)}`);
       }
+      // Nine quiet years may come in one piece, and a newer server may know a column more.
       await insertRows(
         beside(site.id, line.t),
         line.rows.map((r) => ({ ...r, site_id: site.id })),
@@ -268,6 +298,7 @@ export async function unpack(
       if (t.newest ? !there : there !== counts[t.table])
         throw new Error(`Of ${t.table}, ${there} of ${counts[t.table]} were saved.`);
     }
+    // Every step from here may be taken again: what has joined is here, and stays out the next time.
     for (const t of HOUSE_GOES) {
       if (!made.has(t.table)) continue;
       const table = beside(site.id, t.table);
@@ -318,6 +349,7 @@ export async function unpack(
   } finally {
     rest.drop();
     await dropBeside(site.id).catch((e: Error) => console.error('[move] clearing up:', e.message));
+    // What a step that failed had changed in memory is read again.
     await Promise.all([reloadSites(), loadLinks()]);
   }
 }

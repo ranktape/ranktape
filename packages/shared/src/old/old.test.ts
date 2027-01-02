@@ -19,6 +19,7 @@ const refused = async (work: Promise<unknown>) => {
 const day = (date: string, people: number, visits: number, views: number): OldDay => ({ date, people, visits, views });
 
 describe('Plausible', () => {
+  // The first lines of the example in its own document, which its full export is written in.
   const VISITORS =
     '"date","visitors","pageviews","bounces","visits","visit_duration"\r\n"2023-02-09",119,304,77,134,21070\r\n"2023-02-10",166,325,117,180,21467\r\n"2023-02-11",117,233,92,128,16506\r\n';
   const days = [day('2023-02-09', 119, 134, 304), day('2023-02-10', 166, 180, 325), day('2023-02-11', 117, 128, 233)];
@@ -123,6 +124,7 @@ describe('Umami', () => {
     expect(r.days).toEqual(inUtc);
   });
   test("moments are written in UTC and shown in the site's own days", async () => {
+    // 23:50 on 1 March in London is 05:20 on the 2nd in India.
     expect((await read('website_event.csv', CSV, 'Asia/Kolkata')).days).toEqual([
       day('2026-03-01', 1, 2, 3),
       day('2026-03-02', 1, 1, 2),
@@ -168,6 +170,7 @@ describe('Umami', () => {
 
 describe('Fathom', () => {
   test('its export by day, with no split', async () => {
+    // Two NUL bytes, and other columns it can add, change nothing.
     expect(
       await read(
         'pageviews-site-totals.csv',
@@ -211,6 +214,7 @@ describe('Fathom', () => {
 });
 
 describe('Matomo', () => {
+  // Made by Matomo's own public demo.
   const REAL =
     'Date,Unique visitors,Users,Visits,Actions,Visits with Conversions,Bounces,Total time spent by visitors (in seconds),Maximum actions in one visit,Bounce Rate,Actions per Visit,Avg. Visit Duration (in seconds)\n2026-12-01,11783,1,14722,33440,1105,9846,2575898,59,67%,2.3,175\n2026-12-02,11336,6,14222,32748,975,9479,2466014,62,67%,2.3,173\n2026-12-03,11227,1,14230,33687,1061,9385,2608993,75,66%,2.4,183';
   const days = [

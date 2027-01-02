@@ -1,3 +1,14 @@
+/**
+ * Where the RankTape tag goes on each platform, as the few steps each one really takes. Shared by the
+ * dashboard (the steps on screen, and the prompt it hands someone's AI) and the server (what an AI hears from
+ * get_setup_status), so the screen and the AI never name different menus.
+ *
+ * Sources for the AI site builders: Bolt, "add extra analytics … by embedding their tracking code", in Code
+ * view or by asking Bolt, and "changes … aren't automatically applied to your published site": Publish menu →
+ * Update. Lovable: ask its chat, then publish, top right. The other platforms' steps were checked against
+ * their own screens when they were first written (components/setup.tsx, before this file).
+ */
+
 export type InstallPlatform =
   | 'html'
   | 'nextjs'
@@ -14,19 +25,28 @@ export type InstallPlatform =
 
 export interface GuideStep {
   text: string;
+  /** where it's done, one click away */
   open?: { href: string; label: string };
 }
 
 export interface InstallGuide {
   id: InstallPlatform;
   name: string;
+  /** the brand logo's name in the dashboard ('HTML' draws a code sign) */
   logo: string;
+  /** an AI builds the site in its own chat: it adds the tag when asked, so there is no menu to find */
   builder?: boolean;
+  /** WordPress gets our plugin instead of a line to paste */
   plugin?: boolean;
   steps: (domain: string) => GuideStep[];
+  /** the one thing that quietly stops it working, said once */
   note?: string;
 }
 
+/**
+ * What to ask an AI that edits the site's code for you (Lovable, Bolt, Replit, v0…). One request, nothing to
+ * explain.
+ */
 export const builderAsk = (tag: string): string =>
   `Add this script tag inside the <head> of index.html (or the root layout every page shares), exactly as written, so it loads on every page. Change nothing else.\n\n${tag}`;
 
@@ -167,8 +187,10 @@ export const GUIDES: InstallGuide[] = [
 
 export const guideFor = (platform?: string | null): InstallGuide => GUIDES.find((g) => g.id === platform) ?? GUIDES[0]!;
 
+/** The tag, in the form this platform takes it: Next.js gets its own Script component. */
 export const TAG_FILE = '/tape.js';
-export const OUR_TAG = /\/(?:tape|js\/omh)\.js\b/;
+/** Either address of our tag, in a page's code or on its own. */
+export const OUR_TAG = /\/(?:tape|js\/rt)\.js\b/;
 
 export function tagFor(platform: InstallPlatform, tag: string, attribution = false): string {
   const t = attribution ? tag.replace('></script>', ' data-attribution="true"></script>') : tag;
@@ -177,6 +199,7 @@ export function tagFor(platform: InstallPlatform, tag: string, attribution = fal
   return `import Script from 'next/script';\n\n// in app/layout.tsx, inside <body>\n<Script ${attrs} strategy="afterInteractive" />`;
 }
 
+/** The steps as numbered lines, for a prompt or a message to an AI. */
 export const stepsText = (g: InstallGuide, domain: string): string =>
   g
     .steps(domain)

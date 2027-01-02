@@ -8,6 +8,7 @@ const { removeServerKey, setServerKey } = await import('./keys');
 
 class Undo extends Error {}
 
+/** Runs the checks inside a transaction that is thrown away, so other tests keep their data. */
 async function thenUndo(fn: () => Promise<void>): Promise<void> {
   try {
     await db.tx(async () => {
@@ -43,6 +44,7 @@ describe('app database backup', () => {
     expect(dump.rows).toBe(Object.values(before).reduce((a, b) => a + b, 0));
 
     await thenUndo(async () => {
+      // Refuses to mix a backup into a database that already has accounts.
       await expect(restoreAppDb(dump.data)).rejects.toThrow(/already has accounts/);
       const r = await restoreAppDb(dump.data, { replace: true });
       expect(r.rows).toBe(dump.rows);
@@ -72,6 +74,7 @@ describe('what health says about the copies', () => {
     expect(
       await said({ at, uploaded: false, clickhouse: 'skipped: set BACKUP_S3_URL to back analytics up every day' }),
     ).toEqual({ on: false, hoursAgo: 26, away: false, visits: null });
+    // A bucket that is set and wasn't reached is a fault; no bucket at all is a choice.
     await setServerKey('backup_url', 'https://bucket.example/copies');
     expect(await said({ at, uploaded: false, clickhouse: 'skipped' })).toEqual({
       on: true,

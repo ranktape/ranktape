@@ -8,18 +8,32 @@ import { isList, isToml, neverRuns, rulesIn } from './neverruns';
 import { addressOf, isHtmlPage, isPageFile, isShared, moveOf, saysMoves, takesOver } from './sitefiles';
 import type { Theme } from './theme';
 
+/**
+ * The gate: what does this change do to the site's place on Google? Every other check looks at a page as it
+ * is. This one looks at the difference between what is live and what is about to be, because the costly
+ * mistakes are made there: a page taken away with nothing in its place, a noindex that was only for a test,
+ * one canonical address for every page.
+ *
+ * It stops only for what it can prove from the files, and says the rest as notes. It never opens the network,
+ * so an AI can run it after every change.
+ */
 export interface GateChange {
   path: string;
+  /** its path before, when it was renamed */
   from?: string;
+  /** what is live (null: a new file) and what is here now (null: the file is gone) */
   was: string | null;
   now: string | null;
 }
 export interface GateInput {
   changes: GateChange[];
+  /** every file of the site as it is now */
   files: string[];
   read: (path: string) => string;
+  /** files that hold these words, letter by letter */
   grep: (words: string) => string[];
   theme?: Theme | null;
+  /** how many new pages may go live, when somebody counted (pace.ts) */
   pace?: PaceReport | null;
 }
 export type GateId =
@@ -44,16 +58,20 @@ export type GateId =
   | 'tells';
 export interface GateFinding {
   id: GateId;
+  /** what is asked for by name in `ranktape gate ok <key>` */
   key: string;
+  /** true: the work isn't done while this stands. false: worth a look */
   stop: boolean;
   file: string;
   line: number;
   what: string;
   fix: string;
+  /** the rule it rests on, in rulebook.ts */
   claim?: string;
 }
 export interface GateReport {
   ok: boolean;
+  /** pages that are new, changed or gone */
   pages: number;
   stops: GateFinding[];
   notes: GateFinding[];
@@ -61,11 +79,13 @@ export interface GateReport {
 
 const PRIVATE =
   /(^|\/)(log-?in|sign-?(in|up|out)|register|account|dashboard|admin|app|checkout|cart|basket|thank[\w-]*|success|confirm|verify|reset|unsubscribe|preview|drafts?|staging|internal|private|test|search|settings|profile|auth|404|500|error)(\/|\.|$)/i;
+/** Written for a copy that isn't the live one: a preview, a test server. */
 const ENV =
   /process\.env|import\.meta\.env|NODE_ENV|VERCEL_ENV|CONTEXT|\bpreview\b|\bstaging\b|isProd|production|vercel\.app|netlify\.app|pages\.dev/i;
 const COMMENT = /^\s*(\/\/|\*|\/\*|#(?!\s*\w+:)|<!--|\{\/\*)/;
 
 const linesOf = (text: string) => text.split('\n');
+/** The lines that weren't there before, numbered from 1. */
 function newLines(was: string | null, now: string): Map<number, string> {
   const before = new Map<string, number>();
   for (const l of linesOf(was ?? '')) before.set(l.trim(), (before.get(l.trim()) ?? 0) + 1);
@@ -78,15 +98,24 @@ function newLines(was: string | null, now: string): Map<number, string> {
   });
   return out;
 }
+/**
+ * This line only counts for some hosts: `if (host is staging)`, `has: [{ type: 'host' }]`. Then it isn't the
+ * live site by accident.
+ */
 function onlySome(text: string, line: number): boolean {
   const above = linesOf(text).slice(Math.max(0, line - 9), line);
   for (let i = above.length - 1; i >= 0; i--) {
     if (/\bif\s*\(.*(host|env|stag|preview|prod)/i.test(above[i]!) || /\bhas\s*:.*['"]host['"]/.test(above[i]!))
       return true;
+    // Here this rule or function begins: what stands above is about something else.
     if (/^\s*(export\b|(async\s+)?function\b)|["']?\bsource["']?\s*:/.test(above[i]!)) return false;
   }
   return false;
 }
+/**
+ * A switch in a shared file, `{noindex && <meta …>}`: it hides only the pages that ask for it, unless it is
+ * on by itself.
+ */
 function switched(text: string, line: number): boolean {
   const upTo = linesOf(text)
     .slice(Math.max(0, line - 3), line)
@@ -102,6 +131,7 @@ const near = (text: string, line: number, by = 4): string =>
     .slice(Math.max(0, line - 1 - by), line + by)
     .join('\n');
 
+/** The few lines on top of a Markdown page, and what stands under them. */
 export function headAndBody(text: string): { head: Map<string, string>; body: string } | null {
   const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
   if (!m) return null;
@@ -112,6 +142,7 @@ export function headAndBody(text: string): { head: Map<string, string>; body: st
   }
   return { head, body: m[2]! };
 }
+/** The title somebody wrote into this file, when it stands there in plain words. */
 export function titleIn(text: string): string | null {
   const t =
     headAndBody(text)?.head.get('title') ??
@@ -130,10 +161,17 @@ const plain = (text: string): string =>
     .replace(/<[^>]+>|\{[^{}]*\}/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+/**
+ * What a reader sees of it, line by line where it was: no comments, and no code samples, where example.com is
+ * the right name.
+ */
 function onPage(path: string, text: string): string {
   const blank = (m: string) => m.replace(/[^\n]/g, ' ');
+  // "Set it with `TODO`" is a forgotten one, wherever it stands.
   const sample = (m: string) =>
     /\b(TODO|FIXME)\b/.test(m) && !/(\/\/|\/\*|#|--)\s*(TODO|FIXME)\b/.test(m) ? m : blank(m);
+  // Most of what a component is given nobody reads. These are read. An example in a form field
+  // ("you@example.com") is help, not a leftover.
   const unread = (a: string, k: string) =>
     /^(href|src|alt|title|subtitle|heading|content|text|quote|name|author|label|aria-label|caption|description)$/i.test(
       k,
@@ -161,6 +199,7 @@ const drafty = (text: string | null): boolean =>
   /^(true|yes)$/i.test(headAndBody(text ?? '')?.head.get('draft') ?? '') ||
   /^false$/i.test(headAndBody(text ?? '')?.head.get('published') ?? '');
 
+/** Where a page moved is written in one of these, whichever the site has. */
 function redirectWords(files: string[], read: (path: string) => string, from: string, to: string): string {
   const has = (re: RegExp) => files.find((f) => re.test(f));
   const next = has(/(^|\/)next\.config\.\w+$/);
@@ -177,6 +216,7 @@ function redirectWords(files: string[], read: (path: string) => string, from: st
     return `In ${vercel}, under "redirects": { "source": "${from}", "destination": "${to}", "permanent": true }`;
   return `Add a permanent (301) redirect from ${from} to ${to} where your host keeps them`;
 }
+/** The page that says most of the same in its address. Never the home page: Google reads that as "gone". */
 function closest(gone: string, there: Iterable<string>): string | null {
   const parts = (a: string) =>
     new Set(
@@ -209,6 +249,7 @@ export function gate(input: GateInput): GateReport {
     files.some((f) => /(^|\/)package\.json$/.test(f)) &&
     !files.some((f) => /(^|\/)next\.config\.\w+$/.test(f)) &&
     !['"next"', '"vinext"'].some((w) => grep(w).some((f) => /(^|\/)package\.json$/.test(f)));
+  // In an app with a router the address is a line of code, and index.html is around every page.
   const routing = filesDecide(files) ? [] : [...new Set(ROUTE_WORDS.flatMap((w) => grep(w)))].filter(mayRoute);
   const routingWas = filesDecide(files)
     ? []
@@ -245,11 +286,13 @@ export function gate(input: GateInput): GateReport {
   const pages = changed.filter((c) => isPage(c.path) || (c.from && isPage(c.from)));
   const fresh = pages.filter((c) => c.was === null && c.now !== null && !drafty(c.now));
 
+  /** Does this file link to it? Where addresses are written down, the line that makes the page is no link. */
   const links = (f: string, address: string) =>
     new RegExp(
       `${routing.includes(f) ? '\\b(?:to|href)["\']?\\s*[=:]\\s*\\{?\\s*' : ''}["'\`]${address.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\`#?/]`,
     ).test(read(f));
 
+  // a page that is live and won't be
   for (const c of pages) {
     const old = c.from ?? c.path;
     if (
@@ -262,7 +305,10 @@ export function gate(input: GateInput): GateReport {
       continue;
     const address = at(old);
     const now = c.now === null ? null : at(c.path);
+    // The same address from another file: nothing moved.
     if (address && (addresses.has(address.toLowerCase()) || address === now)) continue;
+    // It went along with its whole folder, to where we can't say the address: a project was put in order, no
+    // page was taken away.
     const tail = old.split('/').slice(-2).join('/');
     if (files.some((f) => f !== old && f.endsWith(`/${tail}`) && isPage(f) && !at(f))) continue;
     const slug = (address ?? old.replace(/\.\w+$/, '').replace(/\/(index|page)$/, ''))
@@ -288,6 +334,8 @@ export function gate(input: GateInput): GateReport {
       )
     )
       continue;
+    // One file that makes many pages may make this one now, and a Markdown page's address is set in a config
+    // we can't be sure of.
     const taken = address ? files.find((f) => takesOver(f, address)) : undefined;
     const same = address
       ? null
@@ -323,6 +371,7 @@ export function gate(input: GateInput): GateReport {
     });
   }
 
+  // The same, where the address is a line of code.
   const before = routesIn(routingWas);
   for (const r of routes.sure && coded ? before.routes : []) {
     if (
@@ -331,8 +380,10 @@ export function gate(input: GateInput): GateReport {
       routes.routes.some((x) => x.address.toLowerCase() === r.address.toLowerCase())
     )
       continue;
+    // One address it stood for, to hold against the patterns: "/blog/x" for "/blog/:slug".
     const one = r.address.replace(/[:$]\w+\??/g, 'x').replace(/\/[*$]$/, '/x');
     if (moveOf(one, sending(moving)) || routes.routes.some((x) => x.many?.test(one))) continue;
+    // The same page at another address: the component it showed, or the file that was moved.
     const itself = input.changes.find((c) => c.path === r.file);
     const heir = routes.routes.find(
       (x) =>
@@ -364,6 +415,7 @@ export function gate(input: GateInput): GateReport {
     });
   }
 
+  // a redirect that never runs
   if (changed.some((c) => isList(c.path) || isToml(c.path))) {
     const now = moving.filter((m) => isList(m.path) || isToml(m.path));
     const was = now.map((m) => {
@@ -372,6 +424,7 @@ export function gate(input: GateInput): GateReport {
     });
     const slept = new Set(neverRuns(was).map((x) => `${x.path} ${x.from}`));
     for (const x of neverRuns(now)) {
+      // It slept before this change, or the app itself sends that address on.
       if (
         slept.has(`${x.path} ${x.from}`) ||
         routes.routes.some((y) => y.sendsTo && y.address.toLowerCase() === x.from.toLowerCase())
@@ -393,12 +446,14 @@ export function gate(input: GateInput): GateReport {
     }
   }
 
+  // the whole site at another address
   const pairs = new Map<string, { to: string; file: string; line: number }>();
   for (const c of changed) {
     if (!c.was || !c.now || !(isShared(c.path) || saysMoves(c.path) || OWN_ADDRESS.test(c.path))) continue;
     const [before, after] = [ownHosts(c.was, c.path), ownHosts(c.now, c.path)];
     const lost = [...before.keys()].filter((h) => !after.has(h) && !NOT_HOME.test(h));
     const won = [...after.keys()].filter((h) => !before.has(h) && !NOT_HOME.test(h));
+    // One out, one in, on the lines where a site says its own name.
     if (lost.length === 1 && won.length === 1 && bare(lost[0]!) !== bare(won[0]!) && !pairs.has(lost[0]!))
       pairs.set(lost[0]!, { to: won[0]!, file: c.path, line: after.get(won[0]!)! });
   }
@@ -417,6 +472,7 @@ export function gate(input: GateInput): GateReport {
     });
   }
 
+  // what a change hides
   for (const c of changed) {
     if (c.now === null) continue;
     const text = c.now;
@@ -426,6 +482,7 @@ export function gate(input: GateInput): GateReport {
     const added = newLines(c.was, text);
     const address = page ? at(c.path) : null;
     const covers = shared ? 'every page that uses this file' : (address ?? 'this page');
+    // The folder that holds every page is called app/ or pages/, which says nothing about this one.
     const apart = PRIVATE.test(address ?? c.path.replace(/^(.*\/)?(app|pages|routes|content)\//i, '')) || drafty(text);
 
     if (/(^|\/)robots\.txt$/i.test(c.path)) {
@@ -588,6 +645,7 @@ export function gate(input: GateInput): GateReport {
       }
     }
 
+    // A new date on old words.
     const [a, b] = [headAndBody(c.was ?? ''), headAndBody(text)];
     if (page && a && b && !drafty(c.was)) {
       const years = (s: string) =>
@@ -621,6 +679,7 @@ export function gate(input: GateInput): GateReport {
       }
     }
 
+    // What reads as made up: only on lines this change brought.
     if (page || isPage(c.path)) {
       const before = new Set(guardText(c.path, onPage(c.path, c.was ?? ''), input.theme ?? null).map((g) => g.found));
       for (const g of guardText(c.path, onPage(c.path, text), input.theme ?? null)) {
@@ -685,6 +744,7 @@ export function gate(input: GateInput): GateReport {
       claim: 'g-sitemap-discover',
     });
 
+  // pages that are new
   const titles = new Map<string, string>();
   for (const c of fresh) {
     const address = at(c.path);
@@ -694,6 +754,7 @@ export function gate(input: GateInput): GateReport {
         titles.get(title.toLowerCase()) ??
         grep(title).find((f) => f !== c.path && isPage(f) && titleIn(read(f))?.toLowerCase() === title.toLowerCase());
       titles.set(title.toLowerCase(), c.path);
+      // A page in another language, or a second version of the docs, keeps the title on purpose.
       if (twin && !otherShelf(twin, c.path))
         add({
           id: 'twin',
@@ -721,6 +782,7 @@ export function gate(input: GateInput): GateReport {
         fix: 'Link to it from the page people read just before they need it.',
       });
   }
+  // One new page that says what an old one says, and the old one is still open: two of ours for one question.
   for (const c of fresh) {
     const address = at(c.path);
     if (!address || address === '/') continue;
@@ -778,6 +840,7 @@ export function gate(input: GateInput): GateReport {
         claim: 'g-no-mass-ai-pages',
       });
   }
+  // One file that makes many pages, new, or with new rows in its list.
   const wasOf = new Map(input.changes.map((c) => [c.path, c.was ?? '']));
   const manyFrom = (f: string) =>
     (/[[$]/.test(f) && (isPageFile(f) || takesOverAny(f))) ||
@@ -830,21 +893,34 @@ export function gate(input: GateInput): GateReport {
 
 const routesTold = (r: CodeRoute, files: Array<{ path: string; text: string }>) =>
   files.some((f) => f.path === r.file && /createFileRoute\(/.test(f.text));
+/**
+ * Fewer words of its own than this, and a page is the others with a name swapped. One true sentence has about
+ * a dozen.
+ */
 const OWN_WORDS = 8;
+/**
+ * What a page says about itself on its frame, `<Base title="…" description="…">`: on a short page that is
+ * half of it.
+ */
 const heads = (text: string): string =>
   [...text.matchAll(/\b(?:title|description)=\{?["'`]([^"'`]+)/g)].map((m) => m[1]!).join(' ');
 const takesOverAny = (f: string): boolean =>
   /(^|\/)(app|pages|routes)\/(.*\/)?(\[[^/]+\](\/page)?|[^/]*\$[^/]*)\.(tsx|jsx|ts|js|astro|vue|svelte|mdx?)$|\[[^/]+\]\/\+page\.svelte$/i.test(
     f,
   ) && !/(^|\/)api\//.test(f);
+/** A file that is part of the app: where addresses live in code, its name says nothing about its address. */
 const CODE_FILE = /\.(tsx|jsx|ts|js|mjs|vue)$/i;
+/** "Every address gets index.html" is how such an app is served at all. It sends nobody on. */
 const sending = (files: Array<{ path: string; text: string }>) =>
   files.map((f) => ({ path: f.path, text: f.text.replace(/^.*\/index\.html.*$/gm, '') }));
+/** Two days later is a date put right; months later is an old page made to look new. */
 const A_MONTH = 28 * 86_400_000;
+/** Four words in a row, all of them: how two texts are held against each other. */
 const fours = (text: string): string[] => {
   const w = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   return w.slice(3).map((_, i) => w.slice(i, i + 4).join(' '));
 };
+/** The start of each sentence a page has in plain words, as it stands in the file, so git can look it up. */
 const proseIn = (text: string): string[] =>
   linesOf(text)
     .flatMap((l) => l.split(/<[^>]+>|\{[^{}]*\}/))
@@ -858,10 +934,13 @@ const proseIn = (text: string): string[] =>
     )
     .map((l) => l.slice(0, 60));
 
+/** The files where a site writes down its own address, besides layouts and settings. */
 const OWN_ADDRESS =
   /(^|\/)(robots|sitemap|site|seo|metadata|constants|site[-_.]?(config|metadata|data)|config\/(site|seo|index))\.\w+$/i;
 const SAYS_OWN = /\b(metadataBase|site_?url|base_?url|app_?url|canonical\w*|sitemap|domain|host)\b|\bsite\s*[:=]/i;
+/** In a list of a site's own pages every `url` is its own; anywhere else it may be a partner's. */
 const OWN_PAGES = /(^|\/)(robots|sitemap)\.\w+$/i;
+/** A copy for testing, a made-up name, or somebody else's house. */
 const NOT_HOME =
   /(^|\.)(localhost|example\.\w+|vercel\.app|netlify\.app|pages\.dev|workers\.dev|herokuapp\.com|github\.io|lovable\.app|schema\.org|w3\.org|sitemaps\.org|googleapis\.com|gstatic\.com|google\.com|githubusercontent\.com|github\.com|twitter\.com|x\.com|linkedin\.com|youtube\.com|npmjs\.com)$|^(127|10|192\.168)\.|your-?(site|domain|app)/i;
 const bare = (host: string) => host.replace(/^www\./, '');
@@ -882,6 +961,7 @@ const lineOf = (text: string, re: RegExp): number => {
   const at = text.search(re);
   return at < 0 ? 1 : linesOf(text.slice(0, at)).length;
 };
+/** Apache writes an address without its first slash, between ^ and $. */
 const htaccess = (files: Array<{ path: string; text: string }>) =>
   files
     .filter((f) => /htaccess$/.test(f.path))
@@ -893,6 +973,7 @@ const inAliases = (text: string, slug: string): boolean => {
   const at = text.search(/\b(aliases|redirect_from|redirects?)\b/);
   return at >= 0 && text.slice(at, at + 600).includes(slug);
 };
+/** Two pages on different shelves: another language, another version. */
 function otherShelf(a: string, b: string): boolean {
   const shelf = (p: string) =>
     p
@@ -912,6 +993,7 @@ function reaches(
 ): boolean {
   if (to === '/' || w.addresses.has(to.toLowerCase()) || /\.\w{2,5}$/.test(to)) return true;
   if (w.files.some((f) => takesOver(f, to)) || moveOf(to, w.moving)) return true;
+  // Markdown pages get their address from a config: a file by that name is enough to stay quiet.
   const last = to.split('/').pop()!.toLowerCase();
   return w.files.some(
     (f) =>

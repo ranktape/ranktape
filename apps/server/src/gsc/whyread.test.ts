@@ -70,6 +70,7 @@ describe('the words on the receipt', () => {
     expect(notesFor(slip, { ...quiet, releases: [{ says: 'Footer', day: '2026-12-10', pages: ['/about'] }] })).toEqual(
       [],
     );
+    // A domain alone is its home page.
     expect(notesFor(line('place', -5, { searches: [{ ...slip.searches[0]!, page: 'a.example' }] }), around)[0]).toBe(
       'You changed / on 3 Dec: “New title”.',
     );
@@ -82,6 +83,7 @@ describe('the words on the receipt', () => {
     expect(year(1000, 1300)).toEqual([]);
     expect(year(1000, 970)).toEqual([]);
     expect(year(30, 10)).toEqual([]);
+    // The calendar, when it is a real part of it and pulls the same way.
     const cal = (calendar: number, clicks = -80) => notesFor(line('demand', clicks), { ...quiet, calendar });
     expect(cal(-40)).toEqual(['About 40 of it is the calendar: other weekdays than before.']);
     expect([cal(-6), cal(40), cal(-40, 80)]).toEqual([[], [], []]);

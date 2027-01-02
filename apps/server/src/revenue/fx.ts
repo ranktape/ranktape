@@ -2,6 +2,7 @@ import { config } from '../config';
 import { db } from '../db/app';
 import { tell } from '../lib/fellback';
 
+/** Approximate euro rates: a fallback only (offline, or currencies the ECB doesn't cover). */
 const FALLBACK: Record<string, number> = {
   EUR: 1,
   USD: 1.1,
@@ -34,6 +35,7 @@ const FALLBACK: Record<string, number> = {
   RON: 5,
   BGN: 1.9558,
   ISK: 150,
+  // Not published by the ECB (approximate):
   AED: 4.04,
   SAR: 4.13,
   QAR: 4.0,
@@ -62,6 +64,7 @@ const FALLBACK: Record<string, number> = {
 
 let latest: { day: string; rates: Record<string, number> } | null = null;
 
+/** The newest saved rates, read once at start-up. */
 export async function loadRates(): Promise<void> {
   const row = await db.get<{ day: string; rates: string }>('SELECT day, rates FROM fx_rates ORDER BY day DESC LIMIT 1');
   if (row) latest = { day: row.day, rates: JSON.parse(row.rates) };
@@ -90,6 +93,7 @@ async function refreshRates(fetcher: typeof fetch = fetch): Promise<boolean> {
     latest = parsed;
     return true;
   } catch (e) {
+    // The rates we already have stay in use; the next try is in 12 hours.
     tell("[fx] reading the day's exchange rates", 'the European Central Bank', e);
     return false;
   }
@@ -103,6 +107,7 @@ function eurRate(cur: string): { rate: number; approximate: boolean } | null {
   return fb ? { rate: fb, approximate: true } : null;
 }
 
+/** Convert an amount between currencies. Unknown currencies are returned unchanged (and flagged). */
 export function convert(
   amount: number,
   from: string,
@@ -127,6 +132,7 @@ export function startFxLoop(): () => void {
   return () => clearInterval(t);
 }
 
+/** Currencies whose smallest unit is the whole unit (Stripe/Paddle style "minor units"). */
 const ZERO_DECIMAL = new Set([
   'BIF',
   'CLP',

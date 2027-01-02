@@ -221,6 +221,8 @@ describe('was it luck', () => {
   });
 
   test('against a case small enough to count by hand', () => {
+    // Two rounds without, then two with: of the six ways to draw four rounds in two pairs, one gives a gap
+    // this wide.
     expect(byLuck([0, 0], [0.5, 0.5], 20_000)).toBeCloseTo(1 / 6, 1);
   });
 
@@ -243,6 +245,7 @@ describe('why', () => {
     expect(r.map((x) => x.id)).toEqual(['price', 'empty', 'ask', 'words']);
     expect(r[0]!.says).toStartWith('You were asked what it costs');
     expect(r[3]!.says).toContain('“wedding”, “photographer”');
+    // No advice without a claim in the rulebook that still counts.
     for (const x of r) expect(counts(claimOf(x.because)!, '2026-12-27')).toBe(true);
   });
 

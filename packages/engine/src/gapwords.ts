@@ -1,3 +1,8 @@
+/**
+ * The words of the map (gapmap.ts): what a phrase means, whatever its wording. The map was built with these
+ * very lines, so a change to what `rootsOf` or `pageKey` gives needs a new map.
+ */
+
 const IDLE = new Set(
   'a an the for to of in on with and or your my our is are by at from do does can you i it its that this their us we be s t into as using use best top good great'.split(
     ' ',
@@ -8,6 +13,7 @@ const KIND = new Set(
     ' ',
   ),
 );
+/** Endings that aren't endings: cut, these words would become other words. */
 const WHOLE = new Set(
   (
     'news business process access address express press glass class gas bus plus campus status virus analysis basis lens canvas series species always this less is us ' +
@@ -29,10 +35,12 @@ function stem(word: string): string {
   else if (w.endsWith('ed') && w.length > 4 && /[aeiouy]/.test(w.slice(0, -2))) w = undouble(w.slice(0, -2));
   else if (w.endsWith('er') && w.length > 5) w = undouble(w.slice(0, -2));
   if (w.endsWith('graphy')) w = w.slice(0, -1);
+  // "invoice" and "invoicing", "schedule" and "scheduler" meet here.
   return w.length > 3 && w.endsWith('e') ? w.slice(0, -1) : w;
 }
 const undouble = (w: string): string => (w.length > 3 && /([bdfgmnprt])\1$/.test(w) ? w.slice(0, -1) : w);
 
+/** '' for a word that says nothing by itself. */
 const root = (w: string): string => (IDLE.has(w) || /^(19|20)\d\d$/.test(w) ? '' : KIND.has(w) ? 'app' : stem(w));
 
 const wordsOf = (s: string): string[] =>
@@ -43,12 +51,14 @@ const wordsOf = (s: string): string[] =>
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 
+/** Words that change nothing about what is meant. */
 const NOTHING = new Set(
   'free cheap cheapest affordable online popular new why what how which when who where top'
     .split(' ')
     .flatMap((w) => [w, root(w)]),
 );
 
+/** The roots of a phrase, sorted, each once: "The best invoicing software" is "app invoic". */
 export const rootsOf = (s: string): string[] =>
   [
     ...new Set(
@@ -58,6 +68,10 @@ export const rootsOf = (s: string): string[] =>
     ),
   ].sort();
 
+/**
+ * One customer under many names: "dental practices", "a dentist" and "dental office" are the same people, so
+ * a page for one of them is a page for all.
+ */
 const SAME: Record<string, string> = {};
 const same = (key: string, words: string) => words.split(' ').forEach((w) => (SAME[w] = SAME[root(w)] = key));
 same('dentist', 'dentist dental dentistry dentistri orthodontic orthodontist orthodont');
@@ -111,10 +125,13 @@ same('mom', 'mom mum mother mommy');
 same('develop', 'develop developer programmer engineer software');
 same('market', 'market marketer marketing');
 same('design', 'design designer');
+/** Words as they are written, and as they are kept. */
 const rooted = (words: string): Set<string> => new Set(words.split(' ').flatMap((w) => [w, root(w)]));
+/** Words that only say it is a business: gone when another word says which. */
 const ORG = rooted(
   'business company firm practic practice clinic offic office own owner agency agenci shop team professional pro store servic service organization organisation industry industri provid provider people person studio enterpris group brand site websit website entrepreneur a an the your my our',
 );
+/** "Local businesses" and "small companies" are small businesses. */
 const SMALL = rooted('local small little tiny');
 const JOINT: Array<[string[], string]> = [
   [['law', 'firm'], 'lawyer'],
@@ -129,6 +146,7 @@ const JOINT: Array<[string[], string]> = [
   [['employ', 'self'], 'freelanc'],
   [['hair', 'salon'], 'salon'],
 ];
+/** Nobody in particular: no kind of customer. */
 const NOBODY = rooted(
   'me you her him us them all everyon everyone anyone someon one two three sale rent life success future futur free fun real home today work time world love god job way day week month year use good best better change chang purpos reason case need self own thing it he she his hers any every each next first last full high low big more most less long term now yourself myself herself himself that this these those',
 );
@@ -142,10 +160,15 @@ export function customerKey(roots: string[]): string {
   const small = w.some((x) => SMALL.has(x)) && w.some((x) => ORG.has(x));
   const rest = w.filter((x) => !ORG.has(x) && !SMALL.has(x));
   if (small && !rest.length) return 'smb';
+  // "Home office": without the office nothing particular is left, so it stays whole.
   if (!rest.length || rest.every((x) => NOBODY.has(x))) return w.join(' ');
   return [...new Set(rest.map((x) => SAME[x] ?? x))].sort().join(' ');
 }
 
+/**
+ * Trades a word like "office", "practice" or "firm" adds nothing to: "dental practice software" is software
+ * for dentists.
+ */
 const TRADES = new Set(
   'dentist lawyer doctor vet realtor therapist surgeon nonprofit accountant salon plumb electric roof landscap clean construction restaurant gym church school photograph physio psycholog chiropract manufactur insuranc recruit hotel farm florist'.split(
     ' ',
@@ -158,6 +181,10 @@ const PAIRS: Array<[string, string, string]> = [
   ['employ', 'self', 'freelanc'],
 ];
 
+/**
+ * One word's root, and the lists behind `pageKey`: for the build of the map (studies/gaps), which does the
+ * same in SQL over 200 million pages.
+ */
 export const rootOf = root;
 export const KEY_WORDS = {
   same: SAME,
@@ -168,6 +195,10 @@ export const KEY_WORDS = {
   nothing: [...NOTHING],
 };
 
+/**
+ * What a page is about, as one key: "The 10 best CRM tools for dental practices", "dentist-crm-software" and
+ * "CRM for a dentist" are the same page to make, so they are counted together.
+ */
 export function pageKey(phrase: string): string[] {
   let w = [
     ...new Set(
@@ -185,13 +216,19 @@ export function pageKey(phrase: string): string[] {
   return [...new Set(w)].sort();
 }
 
+/**
+ * Said in many addresses, and no customer anybody could write a page for: they help to tell products apart,
+ * and are never named.
+ */
 const VAGUE = rooted(
   'growth lead leads hire win cause project custom customer cash profit cure success plan action result part start one min entry deal mind word nothing something everything anything other hope read age under show thought performance excellence meeting large small grow back living service peace soul human humanity product development innovation test impact beyond record star truth mission hero joy happiness speed edge goal open quality list report return sign color share nation utility practice submission inspiration promotion occasion tomorrow later later profitability value values worth help result results reason benefit benefits purpose experience improvement connection collaboration implementation transformation conversion efficiency excellence balance strength power control moment journey dream smile fun fund right normal normality common general special common others everybody someone anybody person people individual individuals public crowd group groups member members user users client clients owner newbies industry company companies brand brands enterprise corporate organization organisation team east',
 );
 const WIDE = rooted('all every any each else sale next first better best many more only different same');
+/** Not named to anybody: people's misery, politics, and what no honest page is made for. */
 const UNKIND = rooted(
   'rape murder suicide abuse porn sex sexual escort gun guns war terror kill death dead trump obama biden president congress senate election governor mayor gaza israel palestine ukraine russia muslim jews christian casino gambling bet betting slot slots cannabis weed drug drugs erectile essay cheating hack hacks crack divorce bankruptcy homeless refugees disaster tragedy',
 );
+/** May this customer be named as a page to make? */
 export const canBeNamed = (key: string): boolean => {
   const w = key.split(' ');
   return (

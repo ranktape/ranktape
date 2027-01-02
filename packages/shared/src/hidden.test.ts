@@ -36,6 +36,7 @@ describe('hidden AI visits, on made-up sites where the truth is known', () => {
     }
     expect(found).toBeGreaterThan(SITES * 0.9);
     expect(held / found).toBeGreaterThanOrEqual(0.9);
+    // Right on average, not only wide.
     expect(Math.abs(sum / found - 200)).toBeLessThan(20);
   });
 

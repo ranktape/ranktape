@@ -1,3 +1,7 @@
+/**
+ * The one line that ties a sale to its exact visit, for each payment company: shown when a company is
+ * connected (dashboard, components/setup.tsx) and in the docs (site/src/docs), so both always say the same.
+ */
 export const REF_CODE: Record<string, string> = {
   stripe: `// Stripe Checkout and Payment Links: nothing to add.
 // A card form of your own? Its sales only count with this. Send the visit from the browser when it starts:

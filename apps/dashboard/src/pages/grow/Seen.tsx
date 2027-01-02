@@ -3,8 +3,17 @@ import { OrgIcon } from '../../components/logos';
 import { shortDate } from '../../format';
 import type { PageSeen, ReleasePrediction, SeenMark } from './types';
 
+/**
+ * The Seen-It Clock and the release's prediction, on a release in Before / after.
+ *
+ * Each engine's logo sits in a ring. While the engine hasn't read the new page, the ring fills as its usual
+ * wait passes (the days in which it re-reads half of pages), so "not yet" on day 3 of ChatGPT's usual 28
+ * looks as normal as it is. A dashed ring: RankTape can't see that engine on this site.
+ */
+
 const DAY = 86_400_000;
 
+/** How far round the ring goes: closed once read, else the share of the usual wait that has passed. */
 function share(m: SeenMark, since: number, now: number): number {
   if (m.state === 'seen') return 1;
   if (m.state === 'unknown' || !m.usual) return 0;
@@ -65,6 +74,7 @@ function Ring({ m, since, now, size, i }: { m: SeenMark; since: number; now: num
   );
 }
 
+/** For the release's row: one ring per engine, over every page the release changed. */
 export function SeenGlance({ pages, now }: { pages: PageSeen[]; now: number }) {
   if (!pages.length) return null;
   const since = Math.min(...pages.map((p) => p.since));
@@ -93,6 +103,11 @@ export function SeenGlance({ pages, now }: { pages: PageSeen[]; now: number }) {
 
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
+/**
+ * For the open release: each page it changed, with one mark per engine in words. The page's sentence shows
+ * only while an engine hasn't read it (that is when it needs explaining); engines RankTape can't see are said
+ * once, at the end.
+ */
 export function SeenPages({ pages, blind, now }: { pages: PageSeen[]; blind: string; now: number }) {
   return (
     <div>
@@ -136,6 +151,10 @@ const GRADE: Record<ReleasePrediction['grade'], { label: string; icon: string; t
   cant_tell: { label: "Can't tell yet", icon: 'history', tone: null },
 };
 
+/**
+ * The prediction locked when the release went live, and its grade. Graded first: it is the one thing that was
+ * said.
+ */
 export function Predicted({ p }: { p: ReleasePrediction }) {
   const g = GRADE[p.grade];
   return (

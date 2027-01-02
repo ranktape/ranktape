@@ -9,12 +9,19 @@ import { climb } from './climb';
 import { CopyPrompt } from './shared';
 import { BTN, Chevron, ShowAll } from './trafficKit';
 
+/**
+ * The stairs: one step for each question a stranger's first look is answered. How high a step is, is how many
+ * of 100 launches that stood there grew. You stand on yours, the ones you watch stand where they stood a year
+ * in.
+ */
+
 const HIGH = Math.max(...LAUNCHES.steps.map((s) => s.grew));
 const many = (n: number) =>
   n === 0 ? 'none of a visitor’s questions' : n === 1 ? 'one question of a visitor' : `${n} of a visitor’s questions`;
 
+/** Where somebody stood when they looked last, so the next look shows the way up from there. */
 function useBefore(id: string, now: number | null): number | null {
-  const key = `omh-stairs:${id}`;
+  const key = `rt-stairs:${id}`;
   const [before] = useState(() => {
     try {
       const n = localStorage.getItem(key);
@@ -32,6 +39,7 @@ function useBefore(id: string, now: number | null): number | null {
   return before;
 }
 
+/** The mark of a question whose launches grew more often. The (i) beside the list says it once, in words. */
 const Grew = () => <Icon name="arrowRight" size={16} strokeWidth={2.25} className="-rotate-90 text-[var(--d1)]" />;
 
 function Row({ a, domain }: { a: Asked; domain: string }) {
@@ -118,6 +126,7 @@ export function Stairs({
   const open = useMemo(() => openAsks(front), [front]);
   const said = front.asks.filter((a) => a.yours === 'said');
   const list = all ? open : open.slice(0, 4);
+  // Where each of the others stood when it was about a year old.
   const then = useMemo(
     () =>
       others.flatMap((o) => (o.tape?.year ? [{ host: o.host, name: o.name, at: stepFor(o.tape.year.length) }] : [])),

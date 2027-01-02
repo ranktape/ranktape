@@ -11,8 +11,13 @@ import { Face } from './face';
 import { goes, lands } from './landing';
 import { WorldMap } from './WorldMap';
 
+/** Where the Earth's map files are served (versioned, so browsers keep them for good). */
 export const EARTH_ASSETS = '/assets/earth/v1/';
 
+/**
+ * Said only when the planet is slow to arrive (a slow connection), so an empty sky never looks broken. Quiet
+ * words over the space, gone the moment the planet shows.
+ */
 export function EarthLoading({ ready }: { ready: boolean }) {
   const [late, setLate] = useState(false);
   useEffect(() => {
@@ -28,6 +33,7 @@ export function EarthLoading({ ready }: { ready: boolean }) {
   );
 }
 
+/** Degrees a second: turning among its people, and alone on a screen (once round in under three minutes). */
 const SPIN = 7.5;
 const CALM_SPIN = 2.2;
 
@@ -37,11 +43,14 @@ export interface GlobeVisitor {
   lon: number | null;
   country: string;
   source: string;
+  /** past: a replayed visit (no live dot) */
   state: 'active' | 'idle' | 'past';
+  /** closed the page a moment ago: gone in a few seconds, unless another page opens */
   leaving?: boolean;
   revenue: number;
   name: string;
   path: string;
+  /** what picks their face (defaults to id) */
   face?: string;
 }
 
@@ -52,29 +61,51 @@ interface GlobeDot {
 }
 
 export interface LiveGlobeHandle {
+  /** Turn to a place: leaned in, or as far back as `zoom` says (1: the whole planet). */
   focus(lat: number, lon: number, zoom?: number): void;
+  /** Back to the whole globe. */
   overview(): void;
   zoomBy(f: number): void;
+  /** Whole planet, north up. */
   reset(): void;
+  /** A ring where something just happened (arrival, click, payment); payments can float a label. */
   ripple(lat: number, lon: number, kind: 'arrive' | 'money' | 'click', label?: string): void;
+  /** Someone new: a rock from space strikes where they are, and only then their face. */
   arrive(id: string, lat: number, lon: number, struck?: () => void): void;
+  /**
+   * Someone goes: their face closes into a light, and it leaves the planet. Before they are taken off the
+   * list.
+   */
   depart(id: string): void;
+  /** Light the planet as the sun was at this moment (replay); null: the sun right now. */
   sunAt(ms: number | null): void;
 }
 
+/** Where the card at the top left ends (pages/Live.tsx). */
 const CARD = 400;
 
+/** What else is on the screen. */
 interface Room {
   aside: boolean;
   calm: boolean;
   card: boolean;
 }
 
+/**
+ * Where the planet sits: centred and big, the whole of it in view on a computer (it floats in space). Room is
+ * kept only for what's open: the people panel on desktop, the top card on phones.
+ */
 function layout(w: number, h: number, { aside, calm, card }: Room): { pad: EarthPadding; fit: number } {
+  // Alone on the screen: in the middle, with room for the stars.
   if (calm) return { pad: { top: 0, bottom: 0, left: 0, right: 0 }, fit: w < h ? 0.43 : 0.36 };
+  // On a phone the card is one small pill until it's opened: then the planet moves down for it.
   if (w < 640) return { pad: { top: card ? 196 : 56, bottom: 60, left: 0, right: 0 }, fit: 0.47 };
   if (w < 1024) return { pad: { top: Math.min(190, h * 0.16), bottom: 70, left: 0, right: 0 }, fit: 0.47 };
+  // The whole planet floats in space with its glowing air around it; the bar at the top is see-through over
+  // it.
   const right = aside ? 392 : 0;
+  // Whole means whole: where the card at the left would cover its edge, the planet moves over, if there is
+  // room beside it.
   const r = 0.45 * (h - 24);
   const left = Math.max(0, 2 * (CARD + r * 1.06) - (w - right));
   return { pad: { top: 24, bottom: 0, left: w - right - left > r * 1.95 ? left : 0, right }, fit: 0.45 };
@@ -95,12 +126,18 @@ export const LiveGlobe = forwardRef<
     visitors: GlobeVisitor[];
     selected: string | null;
     onSelect: (id: string | null) => void;
+    /** replay mode: dots instead of people */
     dots: GlobeDot[] | null;
+    /** live people per country (for the flat fallback map) */
     countries: Map<string, number>;
     initial?: { lat: number; lon: number };
+    /** the people panel is open on the right (desktop) */
     aside?: boolean;
+    /** nothing but the planet and its people, for a whole screen of it */
     calm?: boolean;
+    /** the card at the top is open (a phone) */
     card?: boolean;
+    /** leaned in, or back at the whole planet */
     onLean?: (leaned: boolean) => void;
   }
 >(function LiveGlobe(
@@ -113,6 +150,7 @@ export const LiveGlobe = forwardRef<
   const [failed, setFailed] = useState(() => !hasWebGL());
   const [ready, setReady] = useState(false);
   const [narrow, setNarrow] = useState(false);
+  // Smaller faces on a small planet, and when there is a crowd.
   const size = narrow || visitors.length > 36 ? 34 : 44;
   const sizeNow = useRef(size);
   sizeNow.current = size;
@@ -126,8 +164,10 @@ export const LiveGlobe = forwardRef<
   room.current = { aside, calm, card };
   const lean = useRef(onLean);
   lean.current = onLean;
+  /** people whose rock is still in the air */
   const falling = useRef(new Set<string>());
 
+  // create the planet once
   useEffect(() => {
     if (failed || !box.current || !layer.current) return;
     const b = box.current;
@@ -167,6 +207,7 @@ export const LiveGlobe = forwardRef<
       setNarrow(width < 640);
       const l = layout(width, height, room.current);
       e.setLayout(l.pad, l.fit);
+      // On a phone the page's own top stands over the sky; the stars begin below it, with no line.
       e.setSkyTop(width < 1024 && !room.current.calm ? 90 : 0);
     };
     fit();
@@ -177,10 +218,13 @@ export const LiveGlobe = forwardRef<
       e.dispose();
       earth.current = null;
     };
+    // The planet is created once; props are applied by the effects below. eslint-disable-next-line
+    // react-hooks/exhaustive-deps
   }, [failed]);
 
   useEffect(() => earth.current?.setTheme(theme), [theme]);
 
+  // Opening or closing the people panel glides the planet over; alone on the screen it comes to the middle.
   useEffect(() => {
     const b = box.current;
     if (!b || !earth.current) return;
@@ -198,6 +242,7 @@ export const LiveGlobe = forwardRef<
     if (calm) earth.current?.reset();
   }, [calm]);
 
+  // people
   useEffect(() => {
     const e = earth.current;
     const host = layer.current;
@@ -209,7 +254,7 @@ export const LiveGlobe = forwardRef<
       let el = nodes.current.get(v.id);
       if (!el) {
         el = document.createElement('div');
-        el.className = falling.current.has(v.id) ? 'omh-marker falls' : 'omh-marker';
+        el.className = falling.current.has(v.id) ? 'rt-marker falls' : 'rt-marker';
         el.dataset.at = String(Date.now());
         el.style.visibility = 'hidden';
         el.addEventListener('click', (ev) => {
@@ -243,10 +288,12 @@ export const LiveGlobe = forwardRef<
     if (changed) setVersion((n) => n + 1);
   }, [visitors, ready, size]);
 
+  // The chosen person's pin sits above its neighbours.
   useEffect(() => {
     for (const [id, el] of nodes.current) el.classList.toggle('is-sel', id === selected);
   }, [selected, visitors]);
 
+  // replay dots
   useEffect(() => earth.current?.setDots(dots), [dots, ready]);
 
   useImperativeHandle(ref, () => ({
@@ -262,6 +309,7 @@ export const LiveGlobe = forwardRef<
     arrive(id, lat, lon, struck) {
       const e = earth.current;
       if (!e) return struck?.();
+      // Their face waits for the rock, unless it was already there.
       const el = nodes.current.get(id);
       if (!el || Date.now() - Number(el.dataset.at) < 1500) {
         falling.current.add(id);
@@ -270,6 +318,7 @@ export const LiveGlobe = forwardRef<
       e.arrive(lat, lon, () => {
         if (falling.current.delete(id)) {
           lands(nodes.current.get(id));
+          // Only now do the others make room.
           const pin = shown.current.get(id);
           if (pin) pin.apart = sizeNow.current + 3;
         }
@@ -291,6 +340,7 @@ export const LiveGlobe = forwardRef<
     },
     sunAt(ms) {
       earth.current?.setClockSkew(ms === null ? 0 : ms - Date.now());
+      // The planet is lit all round; in a replay its night side shows, so you see the sun move over the day.
       earth.current?.setNight(ms !== null);
     },
   }));
@@ -298,6 +348,7 @@ export const LiveGlobe = forwardRef<
   const byId = useMemo(() => new Map(visitors.map((v) => [v.id, v])), [visitors]);
 
   if (failed) {
+    // No WebGL (old device, locked-down browser): the flat map still shows where people are.
     return (
       <div className="flex h-full items-center px-6">
         <WorldMap
@@ -316,7 +367,7 @@ export const LiveGlobe = forwardRef<
       <EarthLoading ready={ready} />
       <div
         ref={box}
-        className={`omh-globe absolute inset-0 isolate z-[1] transition-opacity duration-700 ${calm ? 'calm' : ''} ${ready ? 'opacity-100' : 'opacity-0'}`}
+        className={`rt-globe absolute inset-0 isolate z-[1] transition-opacity duration-700 ${calm ? 'calm' : ''} ${ready ? 'opacity-100' : 'opacity-0'}`}
       >
         <div ref={layer} className="pointer-events-none absolute inset-0 overflow-hidden" />
         {[...nodes.current].map(([id, node]) => {
@@ -326,7 +377,7 @@ export const LiveGlobe = forwardRef<
           return createPortal(
             <div
               style={{ width: size, height: size }}
-              className={`omh-pin face ${v.leaving ? 'leaving' : v.state === 'idle' ? 'idle' : v.state === 'active' ? 'live' : ''} ${sel ? 'sel' : ''}`}
+              className={`rt-pin face ${v.leaving ? 'leaving' : v.state === 'idle' ? 'idle' : v.state === 'active' ? 'live' : ''} ${sel ? 'sel' : ''}`}
               title={v.path ? `${titleCase(v.name)} · ${v.path}` : titleCase(v.name)}
             >
               <Face seed={v.face ?? v.id} size={size} />

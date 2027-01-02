@@ -29,6 +29,7 @@ interface Issue {
   severity: Severity;
   title: string;
   fix: string;
+  /** the rulebook's claim behind the tip (engine's rulebook.ts) */
   rule?: string;
   count: number;
   priority: number;
@@ -228,7 +229,7 @@ export default function AuditPage() {
                 </h2>
                 <p
                   className="mt-1 flex flex-wrap gap-x-3 text-[15px] text-muted"
-                  title={`${plural(s.pages ?? latest.pages_crawled, 'page')} checked${s.limited ? ', as many as your plan reads' : ''}`}
+                  title={`${plural(s.pages ?? latest.pages_crawled, 'page')} checked${s.limited ? ', as many as AUDIT_PAGES allows' : ''}`}
                 >
                   <span>{plural(s.pages ?? latest.pages_crawled, 'page')}</span>
                   {latest.finished_at && <span>{timeAgo(latest.finished_at)}</span>}
@@ -300,6 +301,8 @@ export default function AuditPage() {
               )}
             </h3>
             {issues.length ? (
+              // What is wrong, and how much of the site it touches. How to mend it, and where, is one press
+              // away.
               <Lines
                 rows={issues}
                 first={12}

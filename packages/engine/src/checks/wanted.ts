@@ -3,6 +3,7 @@ import { make, plural, some, type Ctx } from './ctx';
 import { KIND } from '../category';
 import { STOP, words } from '../text';
 
+/** Do your pages use the words people actually search? */
 export function wantedChecks(c: Ctx): Check[] {
   const { crawl, keywords, category, places, brand } = c;
   const out: Check[] = [];
@@ -17,7 +18,9 @@ export function wantedChecks(c: Ctx): Check[] {
   const home = crawl.home;
   if (!home) return out;
 
+  // Say what you are, where it counts
   if (/\balternatives?$/.test(category)) {
+    // "DocSend alternative" is what one page of theirs is about, not what they are.
     add(
       'category-words',
       5,
@@ -34,9 +37,11 @@ export function wantedChecks(c: Ctx): Check[] {
       const need = telling.length ? telling : every;
       return need.filter((w) => there.has(stem(w))).length >= need.length / 2;
     };
+    // A fault only when the owner told us what they are.
     const told: Check['status'] = c.context.category ? 'warn' : 'info';
     const inTitle = says(home.title);
     const inH1 = says(home.h1.join(' '));
+    // A headline can be a promise, as long as the line right under it says plainly what you are.
     const inSub = says(home.subhead);
     if (inTitle && inH1) {
       add(
@@ -64,6 +69,8 @@ export function wantedChecks(c: Ctx): Check[] {
         'A clever line can win attention, but what you are needs to be in both places: people search for the plain words.',
         {
           evidence: [{ url: home.finalUrl, saw: `Title: ${home.title}\nMain heading: ${home.h1[0] ?? 'none'}` }],
+          // When the first lines only hint at the category, the "five seconds" check already asks for this same
+          // change.
           fix:
             inTitle && c.human.whatItIs.partial
               ? undefined
@@ -118,9 +125,11 @@ export function wantedChecks(c: Ctx): Check[] {
     return out;
   }
 
+  // Real searches, real pages
   const relevant = keywords.keywords.filter((k) => k.intent !== 'brand' && k.fit >= 0.6);
   const covered = relevant.filter((k) => k.page);
   const share = relevant.length ? covered.length / relevant.length : 0;
+  // What only you do comes before what everybody wants: the page you can win, not the most typed.
   const missing = relevant
     .filter((k) => !k.page)
     .sort((a, b) => Number(b.reach === 'specialty') - Number(a.reach === 'specialty') || b.demand - a.demand);
@@ -148,6 +157,7 @@ export function wantedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Specialty
   const special = keywords.keywords.filter((k) => k.reach === 'specialty' && k.intent !== 'brand');
   const specialCovered = special.filter((k) => k.page);
   if (special.length) {
@@ -185,6 +195,7 @@ export function wantedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Questions
   if (keywords.questions.length) {
     add(
       'questions',
@@ -206,6 +217,7 @@ export function wantedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Compare intent
   const buying = relevant.filter((k) => k.intent === 'compare' || k.intent === 'buy');
   const buyingMissing = buying.filter((k) => !k.page);
   if (buying.length) {
@@ -221,6 +233,7 @@ export function wantedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Google data
   add(
     'gsc',
     3,

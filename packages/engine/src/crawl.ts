@@ -32,10 +32,15 @@ export interface Crawl {
   host: string;
   home: PageFacts | null;
   homeHtml: string;
+  /**
+   * the home page arrived empty and its host gave a plain copy: the words in it, and the words the page had
+   * itself
+   */
   homeCopy?: CopySeen;
   homeHeaders: Headers;
   homeStatus: number;
   homeError: string;
+  /** a firewall answered instead of the site */
   challenged: boolean;
   usedBrowserUa: boolean;
   pages: PageFacts[];
@@ -43,10 +48,16 @@ export interface Crawl {
   robotsStatus: number;
   sitemap: SitemapInfo;
   sitemapSample: UrlProbe[];
+  /**
+   * by the page's one name (normalizeUrl); `as` is the address as the link has it, and that is the one we
+   * open
+   */
   linkedFrom: Map<string, { from: string; text: string; count: number; as: string }>;
   broken: Array<{ url: string; status: number; from: string; text: string }>;
   redirecting: Array<{ url: string; to: string; from: string }>;
   checkedLinks: number;
+  /** `drawsItself`: it comes with scripts and hardly any words, so a person may see more than we do */
+  /** signIn: a made-up address asks who you are first, so nothing is known about missing pages */
   notFound: {
     status: number;
     words: number;
@@ -56,18 +67,27 @@ export interface Crawl {
     drawsItself?: boolean;
     signIn?: boolean;
   };
+  /** no page we read links to it in its HTML, and yet it is there (posthog.com draws its menu in the browser) */
   unlinked?: { contact?: string; legal?: string };
+  /** the browser tab has an icon, named in the page or at /favicon.ico */
   icon: boolean;
+  /** what the tool that made the site left on it (leftovers.ts) */
   leftovers: Leftover[];
   http: { checked: boolean; redirectsToHttps: boolean; status: number };
+  /** named: the other address opens too, and says which one is the real one */
   www: { checked: boolean; variant: string; status: number; sameSite: boolean; named?: true };
 }
 
 const SKIP =
   /\.(pdf|jpe?g|png|gif|svg|webp|avif|ico|css|js|mjs|json|xml|rss|txt|zip|gz|dmg|exe|pkg|msi|deb|rpm|apk|mp4|webm|mov|mp3|wav|woff2?|ttf|otf)(\?|$)/i;
+/** Pages that tell a stranger the most. We read these first. */
 const KEY_PAGES =
   /\/(pricing|plans|features?|product|products|about|contact|blog|docs?|documentation|guides?|compare|vs|alternatives?|faq|help|reviews?|testimonials?|customers?|case-studies|download|security|changelog|terms|privacy|shop|services?)(\/|$)/i;
 
+/**
+ * Query values that pick a different page (WordPress ?p=12, ?page_id=, a product id). Anything else is the
+ * same page.
+ */
 const PAGE_PARAMS = /^(p|page_id|id|cat|category|product|post|article|item|lang|hl)$/i;
 
 export function normalizeUrl(raw: string): string {
@@ -79,7 +99,9 @@ export function normalizeUrl(raw: string): string {
   return u.toString();
 }
 
+/** An answer that says "not you" or "not so fast": the site is there, and it kept this test out. */
 const keptOut = (status: number): boolean => [401, 403, 429, 430, 503].includes(status);
+/** Hung up on, without a word: some doors do that to whoever doesn't look like a browser. */
 const hungUp = (r: FetchResult): boolean =>
   r.status === 0 &&
   /ECONNRESET|socket hang up|other side closed|EPIPE|socket connection was closed/i.test(r.error ?? '');
@@ -93,6 +115,7 @@ async function openHome(input: string, fetcher: Fetcher): Promise<{ res: FetchRe
   for (const url of candidates) {
     let res = await fetcher(url);
     let browser = false;
+    // Some firewalls refuse anything that doesn't look like a browser. Try once more before giving up.
     if (keptOut(res.status) || hungUp(res) || challengeSeen(res)) {
       const again = await fetcher(url, { headers: { 'User-Agent': BROWSER_UA } });
       if (again.status === 200 && !challengeSeen(again)) {
@@ -110,9 +133,16 @@ function emptySitemap(): SitemapInfo {
   return { found: false, sources: [], urls: [], lastmods: new Map(), errors: [], compressed: false };
 }
 
+/**
+ * How much of a site's sitemaps is read. The defaults suit a site's own; somebody else's gets a lighter
+ * touch.
+ */
 export interface SitemapLimits {
+  /** sitemap files opened */
   files?: number;
+  /** addresses kept */
   urls?: number;
+  /** bytes read of each file */
   bytes?: number;
   timeoutMs?: number;
 }
@@ -147,6 +177,7 @@ export async function readSitemaps(
   while (queue.length && opened < most.files && out.urls.length < most.urls) {
     const item = queue.shift()!;
     if (seen.has(item.url)) continue;
+    // Once we have a real sitemap, there's no need to guess other addresses.
     if (item.guess && out.found) continue;
     seen.add(item.url);
     opened++;
@@ -160,11 +191,13 @@ export async function readSitemaps(
       headers: { Accept: 'application/xml,text/xml,*/*' },
     });
     if (res.status !== 200) {
+      // "Not so fast" is said to us, not to Google.
       if (!item.guess && surelyDead(item.url, res.status)) out.errors.push(`${item.url} answered ${res.status}`);
       continue;
     }
     const isIndex = /<sitemapindex[\s>]/i.test(res.text);
     const isSet = /<urlset[\s>]/i.test(res.text);
+    // Google takes three kinds of lists: XML, a feed (RSS, Atom) and a plain list of addresses.
     const listed = isIndex || isSet || item.guess ? [] : otherList(res.text, item.url);
     if (listed.length) {
       out.found = true;
@@ -231,6 +264,7 @@ export function otherList(text: string, from: string): string[] {
   return lines.length && lines.every((l) => /^https?:\/\/\S+$/.test(l)) ? lines.flatMap(mine) : [];
 }
 
+/** Evenly spread, so a big sitemap gets checked from start to end. */
 function spread<T>(items: T[], n: number): T[] {
   if (items.length <= n) return items;
   const step = items.length / n;
@@ -246,10 +280,17 @@ export interface CrawlOptions {
   fetcher: Fetcher;
   maxPages?: number;
   local?: boolean;
+  /** keep each page's words without the menu and the footer too, for the check for copied pages (made.ts) */
   ownWords?: boolean;
   onProgress?: (e: ProgressEvent) => void;
+  /** the home page is read; the other pages are still to come */
   onHome?: (c: Crawl) => void;
+  /** robots.txt and the sitemap are read too. Waited for, so the site is never asked by two of us at once. */
   beforePages?: (c: Crawl) => Promise<void>;
+  /**
+   * every page we open is read; links and the sitemap are still to be checked, which on a big site takes as
+   * long again
+   */
   onPages?: (c: Crawl) => void;
 }
 
@@ -276,6 +317,7 @@ async function sectionSitemaps(out: Crawl, fetcher: Fetcher): Promise<void> {
   }
 }
 
+/** Walk the site the way a search engine would: robots.txt, the sitemap, then the links on each page. */
 export async function crawl(opts: CrawlOptions): Promise<Crawl> {
   const { fetcher, onProgress } = opts;
   const maxPages = Math.max(1, opts.maxPages ?? 30);
@@ -332,6 +374,7 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
     return neverDrawn(res) ? { ...facts, unseen: true } : res.copy ? { ...facts, fromCopy: true } : facts;
   };
 
+  // An error page, or a security check, is not the site: judged as one, it "had no name in its title".
   if (out.challenged || first.status >= 400) {
     opts.onHome?.(out);
     return out;
@@ -350,6 +393,7 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
     iconOf(out.home.finalUrl, out.home.favicon, fetcher),
   ]);
   out.icon = icon.found;
+  // The website of the tool itself wears its own picture.
   out.leftovers = leftoversIn({
     title: out.home.title,
     description: out.home.description,
@@ -384,11 +428,14 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
   };
   remember(out.home);
 
+  // Links first, because that's how people and crawlers move. A page has one name here, and is always opened
+  // by the address its link or the sitemap gives.
   const listedAs = new Map(out.sitemap.urls.map((u) => [normalizeUrl(u), u]));
   const asGiven = (url: string) => out.linkedFrom.get(url)?.as ?? listedAs.get(url) ?? url;
   let frontier: Array<{ url: string; depth: number }> = [...out.linkedFrom.keys()].map((url) => ({ url, depth: 1 }));
   let viaSitemap = false;
   while (out.pages.length < maxPages) {
+    // One entry per page, at the shallowest depth it was found: many pages link to the same few.
     const shallowest = new Map<string, { url: string; depth: number }>();
     for (const f of frontier)
       if (!seen.has(f.url) && (!shallowest.has(f.url) || shallowest.get(f.url)!.depth > f.depth))
@@ -455,6 +502,7 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
   await sectionSitemaps(out, fetcher);
   opts.onPages?.(out);
 
+  // Links on the pages we read, that we didn't open ourselves.
   onProgress?.({ step: 'Checking links' });
   const crawled = new Set(out.pages.map((p) => normalizeUrl(p.url)));
   const brokenSeen = new Set(out.broken.map((b) => b.url));
@@ -466,12 +514,15 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
     let res = await fetcher(url, { method: 'HEAD', headers: headersFor(), timeoutMs: 8000 });
     if (res.status === 405 || res.status === 501 || res.status === 403 || res.status === 0)
       res = await fetcher(url, { headers: headersFor(), timeoutMs: 8000, maxBytes: 200_000 });
+    // Some servers answer a quick look (HEAD) with "not found" and a real one with the page: only what a real
+    // look says counts.
     if (surelyDead(url, res.status))
       res = await fetcher(url, { headers: headersFor(), timeoutMs: 8000, maxBytes: 200_000 });
     if (surelyDead(url, res.status)) out.broken.push({ url: key, status: res.status, from: hit.from, text: hit.text });
   });
   out.checkedLinks = out.linkedFrom.size;
 
+  // A spread of sitemap addresses, to see whether what you tell search engines is true.
   if (out.sitemap.urls.length) {
     onProgress?.({ step: 'Checking the pages in your sitemap' });
     const byUrl = new Map(out.pages.map((p) => [normalizeUrl(p.url), p]));
@@ -501,6 +552,7 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
     });
   }
 
+  // What happens on an address that doesn't exist? Should be a real "not found".
   const probeUrl = `${origin}/ranktape-check-${Math.random().toString(36).slice(2, 10)}`;
   const nf = await fetcher(probeUrl, { headers: headersFor(), timeoutMs: 8000, maxBytes: 800_000 });
   if (nf.status > 0) {
@@ -516,6 +568,7 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
     };
   }
 
+  // Before anything is said to be missing, we knock where it usually lives.
   const links = out.pages.flatMap((p) => p.links);
   const knock = async (there: boolean, paths: string[], says: RegExp): Promise<string | undefined> => {
     if (there) return undefined;
@@ -523,6 +576,7 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
       const res = await fetcher(`${origin}${path}`, { headers: headersFor(), timeoutMs: 8000, maxBytes: 800_000 });
       if (res.status !== 200 || !isHtml(res.headers.get('content-type') ?? '', res.text)) continue;
       const f = toFacts(res, `${origin}${path}`, 1);
+      // A site that answers every address with its front page has said nothing.
       if (says.test(`${f.title} ${f.h1.join(' ')}`) && f.title !== out.notFound.title) return f.finalUrl;
     }
     return undefined;
@@ -558,6 +612,8 @@ export async function crawl(opts: CrawlOptions): Promise<Crawl> {
         same = false;
       }
     }
+    // Both open, and the second one names the first as the real one: search engines follow that (Google:
+    // rel="canonical").
     const names = w.status === 200 && !same ? toFacts(w, `https://${variant}/`, 0).canonical : '';
     out.www = {
       checked: true,

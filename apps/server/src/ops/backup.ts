@@ -12,16 +12,22 @@ const DIR = resolve(config.dataDir, 'backups');
 const KEEP = 7;
 const DAY = 86_400_000;
 const PAGE = 5000;
+/** Not worth keeping: the migration log is rebuilt, website icons are fetched again when needed. */
 const SKIP = new Set(['schema_migrations', 'icons']);
 
 const stamp = (d: Date) => d.toISOString().slice(0, 16).replace(/-/g, '').replace('T', '-').replace(':', '');
+/** A ClickHouse string literal. */
 const lit = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+/** A Postgres identifier. */
 const ident = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
 export interface Bucket {
   client: S3Client;
+  /** https://host/bucket/folder (no trailing slash) */
   base: string;
+  /** the folder inside the bucket: '' or 'folder/' */
   prefix: string;
+  /** what signed calls need (bucket-copies.ts) */
   origin: string;
   name: string;
   region: string;
@@ -29,12 +35,14 @@ export interface Bucket {
   secret: string;
 }
 
+/** The region a bucket's address names (AWS, Backblaze, Wasabi). Cloudflare R2 and the rest take "auto". */
 function bucketRegion(host: string): string {
   if (/^s3\.amazonaws\.com$/i.test(host)) return 'us-east-1';
   const m = /^s3[.-]([a-z0-9-]{2,40})\.(?:amazonaws\.com|backblazeb2\.com|wasabisys\.com)$/i.exec(host);
   return m ? m[1]!.toLowerCase() : 'auto';
 }
 
+/** A bucket from its address (https://host/bucket/folder) and its two keys. */
 export function openBucket(url: string, key: string, secret: string): Bucket {
   const u = new URL(url);
   const [name, ...rest] = u.pathname.split('/').filter(Boolean);
@@ -69,11 +77,14 @@ function keepNewest(dir: string, pattern: RegExp, keep: number): void {
   for (const f of old) rmSync(resolve(dir, f), { force: true, recursive: true });
 }
 
+// the app database
+
 async function publicTables(): Promise<string[]> {
   const rows = await db.all<{ name: string }>(
     "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
   );
   const present = rows.map((r) => r.name).filter((t) => !SKIP.has(t));
+  // In the order the schema creates them, so a restore never adds a row before the one it points to.
   const created = [
     ...MIGRATIONS.map((m) => m.sql)
       .join('\n')
@@ -94,6 +105,10 @@ const encode = (v: unknown): unknown => (v instanceof Uint8Array ? { $bytes: Buf
 const decode = (v: unknown): unknown =>
   v && typeof v === 'object' && '$bytes' in v ? Buffer.from(String((v as { $bytes: string }).$bytes), 'base64') : v;
 
+/**
+ * Every app table as gzipped JSON lines: a {"table", "columns"} line, then one array per row. Read in one
+ * snapshot, so the copy is consistent while the server keeps writing.
+ */
 export async function dumpAppDb(): Promise<{ data: Uint8Array; tables: number; rows: number }> {
   const lines: string[] = [];
   let tables = 0;
@@ -117,6 +132,11 @@ export async function dumpAppDb(): Promise<{ data: Uint8Array; tables: number; r
   return { data: Bun.gzipSync(new TextEncoder().encode(lines.join('\n') + '\n')), tables, rows };
 }
 
+/**
+ * Loads a backup made by dumpAppDb into this database, in one transaction (all or nothing). Run it with the
+ * server stopped. Refuses a database that already has accounts unless `replace` is set, which empties the app
+ * tables first. Columns the backup has but this schema doesn't are left out.
+ */
 export async function restoreAppDb(
   data: Uint8Array,
   opts: { replace?: boolean } = {},
@@ -163,6 +183,7 @@ export async function restoreAppDb(
       if (batch.length >= 500) await flush();
     }
     await flush();
+    // New rows continue numbering after the restored ones.
     const ids = await db.all<{ t: string; c: string }>(
       "SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND is_identity = 'YES'",
     );
@@ -178,12 +199,16 @@ export async function restoreAppDb(
 
 interface BackupResult {
   at: string;
+  /** the app database copy on the server's disk */
   file: string;
   tables: number;
   rows: number;
   uploaded: boolean;
+  /** where ClickHouse is writing its backup (it finishes in the background), or why it didn't */
   clickhouse: string;
+  /** files of old copies taken out of the bucket this time */
   removed?: number;
+  /** why old copies couldn't be taken out (they stay until the next day's try) */
   removeError?: string;
 }
 
@@ -232,6 +257,8 @@ async function runBackup(
     uploaded,
     clickhouse,
   };
+  // Copies beyond the newest seven leave the bucket, so deleted accounts leave the backups too. Today's copy
+  // is the newest, so it stays even while ClickHouse is still writing it.
   if (b) {
     try {
       result.removed = await (opts.removeOld ?? removeOldCopies)(b);
@@ -243,6 +270,7 @@ async function runBackup(
   return result;
 }
 
+/** Recent ClickHouse backups and whether they finished. */
 async function clickhouseBackups(limit = 5) {
   return query<{
     name: string;
@@ -258,13 +286,18 @@ async function clickhouseBackups(limit = 5) {
   );
 }
 
+/** What the last backups did. */
 interface BackupsSeen {
   lastAt: number | null;
+  /** the accounts copy went to the bucket */
   uploaded: boolean;
+  /** the visitor numbers' copy: done, still being made, failed, or never tried */
   analytics: 'done' | 'making' | 'failed' | null;
+  /** why old copies couldn't be taken out of the bucket last time, if they couldn't */
   removeError: string | null;
 }
 
+/** Throws when the app database can't be asked: "no answer" must never read as "no copy". */
 async function backupsSeen(): Promise<BackupsSeen> {
   const last = await kvGet<BackupResult>('backup:last');
   let analytics: BackupsSeen['analytics'] = null;
@@ -281,9 +314,16 @@ async function backupsSeen(): Promise<BackupsSeen> {
   };
 }
 
+/**
+ * For /api/health, so anyone who looks after the server sees from outside whether a dead disk would lose
+ * something.
+ */
 export interface Copies {
+  /** a bucket is set: copies are meant to leave this server */
   on: boolean;
+  /** hours since the last copy, or null when none was ever made */
   hoursAgo: number | null;
+  /** the copy is somewhere else than this server */
   away: boolean;
   visits: BackupsSeen['analytics'];
 }
@@ -291,6 +331,7 @@ export interface Copies {
 const LOOK_EVERY = 5 * 60_000;
 let copies: BackupsSeen | null = null;
 
+/** Null while it isn't known. */
 export const copiesNow = (now = Date.now()): Copies | null =>
   copies && {
     on: Boolean(config.backup.s3Url),
@@ -303,6 +344,7 @@ export async function readCopies(): Promise<void> {
   copies = await backupsSeen();
 }
 
+/** At the start and every 5 minutes: health is asked far too often to look each time. Returns the stop. */
 export function startCopies(): () => void {
   const look = () =>
     void readCopies().catch((e) =>
@@ -313,12 +355,17 @@ export function startCopies(): () => void {
   return () => clearInterval(timer);
 }
 
+/**
+ * One a day. But a bucket switched on an hour after the day's copy must not wait until tomorrow for its first
+ * one: until then everything still lives on one disk.
+ */
 export const copyIsDue = (
   last: { at: string; uploaded?: boolean } | null,
   hasBucket: boolean,
   now = Date.now(),
 ): boolean => !last || now - Date.parse(last.at) >= DAY - 30 * 60_000 || (hasBucket && !last.uploaded);
 
+/** Once a day (production, or whenever a bucket is configured). */
 export function startBackupLoop(): () => void {
   if (!config.isProd && !config.backup.s3Url) return () => {};
   const tick = () => void due().catch((e) => console.error('[backup] check failed:', (e as Error).message));

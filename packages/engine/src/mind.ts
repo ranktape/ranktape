@@ -1,8 +1,11 @@
 export interface MindChange {
+  /** YYYY-MM-DD */
   date: string;
   was: string;
   now: string;
+  /** the claims behind the change (rulebook.ts) */
   because: string[];
+  /** the checks that changed with it, as "section:id" */
   checks: string[];
 }
 

@@ -15,6 +15,7 @@ test('a dot above it sends the name to the side, and it never covers another dot
   const d = at('invoice software india', 300, 200);
   const near = [at('a', 330, 182), at('b', 260, 183)];
   expect(placeLabels([d], [d, ...near], edge)[0]).toMatchObject({ anchor: 'start', x: 312, y: 205 });
+  // Dots all around: no name is better than a name on somebody else's dot.
   const round = [at('up', 300, 182), at('right', 340, 200), at('left', 260, 200), at('down', 300, 222)];
   expect(placeLabels([d], [d, ...round], edge)).toEqual([]);
 });

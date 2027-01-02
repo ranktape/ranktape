@@ -5,6 +5,7 @@ import { adsKeyword, call, PRICE, VOLUME_KEPT_MS, volumeKey, type VolumeNumber }
 
 const DAY = 86_400_000;
 const KEEP_MS = 28 * DAY;
+/** Deeper than page three nobody looks, and nobody is worth chasing. */
 export const DEEPEST = 30;
 export const MOST_ROWS = 1000;
 
@@ -15,26 +16,37 @@ const WANTS: Record<string, Wants> = {
   navigational: 'find',
 };
 
+/** What is known about a keyword. null: not known, which is never the same as none. */
 interface KeywordFacts {
+  /** searches a month, from Google Ads */
   volume: number | null;
+  /** dollars for a click on an ad */
   cpc: number | null;
+  /** how many advertisers want it: LOW, MEDIUM, HIGH */
   competition: string | null;
+  /** how hard page one is, 0 to 100, from the links of the pages standing there */
   difficulty: number | null;
   wants: Wants | null;
+  /** monthly searches, oldest first, at most the last 12 months */
   months: number[];
+  /** the newest of those months, YYYY-MM */
   month: string | null;
 }
 
 export interface TheirSearch extends KeywordFacts {
   q: string;
+  /** place among Google's ordinary results */
   place: number;
+  /** against the time Google was looked at before */
   move: 'up' | 'down' | 'new' | 'same';
   url: string;
   title: string;
+  /** when Google was looked at (ms) */
   seen: number;
 }
 
 interface TheirSearches {
+  /** how many searches they were seen in, of which `rows` are the ones that bring them the most */
   total: number;
   rows: TheirSearch[];
 }
@@ -69,6 +81,7 @@ function factsOf(k: Loose): KeywordFacts {
 
 const priceOf = (rows: number) => PRICE.labsTask + rows * PRICE.labsRow;
 
+/** The searches one website was seen in on Google, page one to three, the ones that bring it the most first. */
 export async function theirSearches(
   q: { host: string; market: Pick<Market, 'location' | 'language'>; rows?: number },
   site: string | null,
@@ -92,6 +105,7 @@ export async function theirSearches(
           location_code: q.market.location,
           language_code: q.market.language,
           item_types: ['organic'],
+          // "invoice maker" and "invoices maker" are one row, not two we pay for.
           ignore_synonyms: true,
           filters: ['ranked_serp_element.serp_item.rank_group', '<=', DEEPEST],
           order_by: ['ranked_serp_element.serp_item.etv,desc'],
@@ -107,6 +121,7 @@ export async function theirSearches(
         const place = num(item.rank_group);
         const seen = when(el.last_updated_time);
         const words = text(k.keyword).trim();
+        // Without a place or a day it says nothing that could be checked.
         if (!words || place === null || place < 1 || seen === null || el.is_lost === true) continue;
         const c = (item.rank_changes ?? {}) as Loose;
         out.push({
@@ -124,8 +139,13 @@ export async function theirSearches(
   });
 }
 
+/** Keywords one question may hold (their docs). */
 const FACTS_AT_ONCE = 700;
 
+/**
+ * What is known about up to 700 keywords, made with adsKeyword. One they have no row for is null: it is
+ * searched too rarely, or never was, and that is what a screen says.
+ */
 async function keywordFacts(
   keywords: string[],
   market: Pick<Market, 'location' | 'language'>,
@@ -158,6 +178,11 @@ async function keywordFacts(
   });
 }
 
+/**
+ * Up to 700 keywords' numbers, kept one by one in the same pool as Google Ads' own answers. Cheaper than a
+ * Google Ads task while fewer than 650 wait ($0.012 and $0.00012 each, against $0.09), and it also says how
+ * hard page one is.
+ */
 export const FACTS_CHEAPER_UNDER = 650;
 export async function buyFacts(
   keywords: string[],

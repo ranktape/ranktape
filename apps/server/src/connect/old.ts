@@ -5,6 +5,15 @@ import { OUTSIDE, command, insertRows, query, type OutsideRow } from '../db/clic
 import { tell } from '../lib/fellback';
 import { integrationFor } from '../revenue/integrations';
 
+/**
+ * Old numbers: what Google Analytics, Plausible, Umami, Fathom or Matomo counted before RankTape did. Only
+ * this file does, and connect.ts for its one line on the tile.
+ */
+
+/**
+ * Who may stand on the chart. Supabase keeps its new accounts in the same table, and those are nobody's
+ * visits.
+ */
 const NAMES: Record<string, string> = {
   ga4: 'Google Analytics',
   ...Object.fromEntries(OLD_TOOLS.map((t) => [t.id, t.name])),
@@ -21,6 +30,7 @@ function known(tz: unknown): tz is string {
   }
 }
 
+/** Whether two zones have the same time all year, whatever they are called (Calcutta and Kolkata). */
 export function sameClock(a: string, b: string, year = new Date().getUTCFullYear()): boolean {
   if (a === b) return true;
   if (!known(a) || !known(b)) return false;
@@ -31,6 +41,7 @@ export function sameClock(a: string, b: string, year = new Date().getUTCFullYear
 
 const cityOf = (tz: string): string => tz.split('/').pop()!.replaceAll('_', ' ');
 
+/** A tool with numbers here: all it has of days that ended before `today`. */
 const setsOf = (siteId: string, tools: string[], today: string) =>
   query<{ provider: string; first_day: string; last_day: string; all_visits: number; all_views: number }>(
     `SELECT provider, toString(min(date)) AS first_day, toString(max(date)) AS last_day, sum(visits) AS all_visits, sum(views) AS all_views
@@ -39,6 +50,11 @@ const setsOf = (siteId: string, tools: string[], today: string) =>
     { site: siteId, tools, today },
   );
 
+/**
+ * Every tool with numbers here, and its days from `from` to `to`. A day that isn't over is left out: half a
+ * day drawn as a whole one looks like a crash. Google's days end by the property's own clock, which can be
+ * hours behind the site's.
+ */
 export async function oldNumbers(site: Site, from: string, to: string, now = new Date()): Promise<OldLine[]> {
   const today = localDateKey(now, site.timezone);
   let sets = await setsOf(site.id, Object.keys(NAMES), today);
@@ -73,8 +89,13 @@ export async function oldNumbers(site: Site, from: string, to: string, now = new
   }));
 }
 
+/** The database takes an insert into at most 100 months at once, and an old site has more. */
 const MONTHS_AT_ONCE = 60;
 
+/**
+ * Days read out of a tool's file, on the owner's own computer. A day that was here from the same tool is
+ * written over.
+ */
 export async function keepOld(site: Site, tool: OldTool, raw: unknown, now = new Date()): Promise<OldDay[] | null> {
   const days = cleanDays(raw, localDateKey(now, site.timezone));
   if (!days) return null;
@@ -101,5 +122,6 @@ export async function keepOld(site: Site, tool: OldTool, raw: unknown, now = new
   return days;
 }
 
+/** Gone when this returns: the chart is asked again straight after. */
 export const dropOld = (site: Site, tool: OldTool): Promise<void> =>
   command(`DELETE FROM ${OUTSIDE} WHERE site_id = {site:String} AND provider = {tool:String}`, { site: site.id, tool });

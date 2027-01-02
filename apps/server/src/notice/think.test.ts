@@ -7,6 +7,11 @@ import type { Facts } from './explain';
 import { think, type NightData } from './think';
 import { verify } from './verify';
 
+/**
+ * The whole night, Guard → Detect → Diagnose → Doubt → Explain → Verify, on made-up data in place of the
+ * databases.
+ */
+
 const DAY = 86_400_000;
 const JUDGED = '2026-12-22';
 const days = (n: number, last = JUDGED) =>
@@ -15,6 +20,7 @@ const days = (n: number, last = JUDGED) =>
   );
 const D = days(180);
 
+/** About 200 visits a day, fewer at weekends, ordinary day-to-day swings; the judged day's value set by hand. */
 function visits(last?: number, seed = 7): SeriesIn {
   const r = rng(seed);
   const values = D.map((d) => nb([0, 6].includes(weekdayOf(d)) ? 120 : 200, 60, r));
@@ -31,6 +37,7 @@ const normalGuard: GuardFacts = {
   hours: { now: new Array(24).fill(8), usual: new Array(24).fill(8) },
   bots: { now: 10, visits: 200, usualShare: 0.05 },
 };
+/** The split for a drop to 90: Google lost 100 of its usual 110, everything else as usual. */
 const googleDrop: SegRow[] = [
   { dim: 'all', value: '', now: 90, base: 5600 },
   { dim: 'source', value: 'Google', now: 10, base: 3080 },
@@ -82,6 +89,7 @@ describe('a drop from Google', () => {
     expect(n.rejected).toBe(0);
     const f = n.findings[0]!;
     expect(f.id).toBe('visits-down-2026-12-22');
+    // Google couldn't be checked (the stand-in): never "sure", and the tick says so.
     expect(f.level).toBe('likely');
     expect(f.insight.confidence).toBe('medium');
     expect(f.insight.checks?.find((c) => c.label === 'Couldn’t check Google updates')?.state).toBe('unknown');
@@ -91,6 +99,7 @@ describe('a drop from Google', () => {
     expect(f.insight.action).toMatchObject({ view: 'overview', filters: { source: 'Google' } });
     expect(f.insight.band?.recent.length).toBe(28);
     expect(f.insight.band?.value).toBe(90);
+    // The receipt holds the facts, the seven checks and both queries, and its words pass the check again.
     expect(f.receipt.checks.map((c) => c.id)).toEqual([
       'complete',
       'tracking',

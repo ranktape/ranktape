@@ -3,11 +3,23 @@ import { EVENTS, query } from '../db/clickhouse';
 import { valuedEventGoals } from '../analytics/goals';
 import { NET_REVENUE } from '../analytics/money';
 
+/**
+ * "Estimated value" of a visitor who is on the site right now, learned from the site's own last 30 days.
+ * Explainable on purpose:
+ *
+ *   value = revenue-per-visit for visits at the same stage (left after 1 page / exploring / reached a money page)
+ *           × how this traffic channel performs compared with the average  (capped at one average order)
+ *
+ * Money pages are found automatically: pages whose visits convert at least twice as often as average. Revenue
+ * includes payments plus the value of goals the owner gave a value to.
+ */
 interface ValueModel {
   at: number;
   sessions: number;
   revenue: number;
+  /** average order value */
   aov: number;
+  /** revenue per visit, overall */
   rps: number;
   byChannel: Record<string, number>;
   stage: { bounce: number; explore: number; money: number };
@@ -25,6 +37,7 @@ const EMPTY: ValueModel = {
   moneyPages: [],
 };
 const REFRESH_MS = 10 * 60_000;
+/** visits needed before a channel/stage gets its own number (pulls small samples toward average) */
 const PRIOR = 30;
 
 const models = new Map<string, ValueModel>();
@@ -101,6 +114,7 @@ async function buildModel(site: Site): Promise<ValueModel> {
   };
 }
 
+/** The cached model (refreshed in the background every 10 minutes). Never blocks. */
 export function valueModel(site: Site): ValueModel {
   const m = models.get(site.id);
   if ((!m || Date.now() - m.at > REFRESH_MS) && !loading.has(site.id)) {
@@ -116,10 +130,12 @@ export function valueModel(site: Site): ValueModel {
   return m ?? EMPTY;
 }
 
+/** The model if one is ready, never starting a build: for a visit to a site nobody is watching live. */
 export function readyModel(site: Site): ValueModel {
   return models.get(site.id) ?? EMPTY;
 }
 
+/** Whether a site's model is being worked out now (tests). */
 export const modelLoading = (siteId: string): boolean => loading.has(siteId);
 
 interface ValueInput {
@@ -137,6 +153,7 @@ export function estimateValue(m: ValueModel, v: ValueInput): number {
   return round2(Math.min(m.aov, stage * lift));
 }
 
+/** Plain-English explanation (for tooltips and the MCP tools). */
 export function explainValue(m: ValueModel): string {
   if (!m.rps) return 'Not enough sales or valued goals in the last 30 days to estimate value yet.';
   return `Based on your last 30 days (${m.sessions.toLocaleString('en-US')} visits): visits that reach a money page (${m.moneyPages.slice(0, 3).join(', ') || 'none found yet'}) are worth ${round2(m.stage.money)} on average, exploring visits ${round2(m.stage.explore)}, one-page visits ${round2(m.stage.bounce)}; adjusted by how each channel converts and capped at one average order (${round2(m.aov)}).`;

@@ -179,6 +179,7 @@ describe('did Google move, or did you?', () => {
       'November 2026 core update',
       'September 2026 spam update',
     ]);
+    // One week is no picture of a change.
     expect(google({ days: days('2026-12-22', 9, () => 3) }).picture).toBeNull();
   });
 });
@@ -388,16 +389,19 @@ describe('do the AI apps name you?', () => {
     });
     expect(l.jobs[0]!.worth).toBeGreaterThan(l.jobs[1]!.worth);
     expect(l.jobs[0]!.how).toContain('User-agent: OAI-SearchBot\nAllow: /');
+    // Named most often already: the door is still shut, so it isn't good.
     expect(namedLook({ ...base, answers: read(28, 22, [{ name: 'Contoso', n: 19 }]), shut })).toMatchObject({
       state: 'act',
       jobs: [{ id: 'named:shut' }],
     });
+    // Nobody has picked a question yet: the door is known all the same.
     expect(namedLook({ ...base, asks: false, shut })).toMatchObject({
       state: 'act',
       short: 'Kept out',
       says: 'Your robots.txt keeps ChatGPT search out.',
       jobs: [{ id: 'named:shut' }],
     });
+    // Nobody comes from AI yet, which is what a shut door looks like.
     expect(namedLook({ ...base, people: 0, shut }).jobs[0]!.worth).toBeGreaterThanOrEqual(40);
   });
   test('a server that turns them away is told apart from a robots.txt, and several are named together', () => {
@@ -497,6 +501,7 @@ describe('is your domain getting stronger?', () => {
       },
       { id: 'links:blog.example', title: 'Get a link from blog.example', effort: '20 min' },
     ]);
+    // The list's own order stands, and the way in is the place's own guide.
     expect(l.jobs[0]!.worth).toBeGreaterThan(l.jobs[1]!.worth);
     expect(l.jobs[0]!.how).toContain('https://wordpress.org/plugins/developers/add/');
     expect(l.jobs[1]!.how).toContain('Find the page there that names them');
@@ -525,6 +530,7 @@ describe('is your domain getting stronger?', () => {
       links({ domain: domain({ found: [], past: when, move }) }, 1_522_195).says;
     expect(at('up')).toBe('Yes. The new map of the web has you at #1,522,195, up from #2,400,000.');
     expect(at('as others')).toBe('Not this month. You stand at #1,522,195.');
+    // Last month's news is not this month's.
     expect(at('up', [{ ...past[0]!, at: MONDAY - 40 * DAY }])).toBe('Not this month. You stand at #1,522,195.');
   });
   test('a link that went away comes back first: they said yes once already', () => {
@@ -546,6 +552,7 @@ describe('is your domain getting stronger?', () => {
       page: 'https://press.example/post',
       worth: 20.5,
     });
+    // One that brought nobody and counted for nothing isn't worth a week.
     expect(l.jobs.map((j) => j.id)).not.toContain('links:back:nobody.example');
   });
   test('ahead of every rival we know, links can wait', () => {
@@ -580,6 +587,7 @@ describe('is your domain getting stronger?', () => {
         null,
       ).says,
     ).toBe('Yes. A new link from lists.example gave you a place: #7,100,000.');
+    // Nobody named as a rival: nobody whose links could be looked through. Said, instead of an empty list.
     expect(links({ domain: d, next: [], noRivals: true }, null)).toMatchObject({
       state: 'act',
       more: 'Name a rival, and the places that link to them are found for you.',
@@ -817,6 +825,7 @@ describe('what do people do after the click?', () => {
   });
 });
 
+// Google's page one for a search: these pages first, articles on other sites below them.
 const pageOne = (q: string, first: Array<{ url: string; title: string }>): PageOneLook => ({
   q,
   at: at('2026-12-26'),
@@ -870,6 +879,7 @@ const build = (
     },
   });
 };
+/** What the picture shows for these results. */
 const tiles = (n: number, place: (host: string) => number | null = () => null) =>
   pageOne('', calculators(n)).results.map(({ url }, i) => ({
     is: i < n ? 'tool' : 'text',
@@ -886,6 +896,7 @@ describe('what should you build next?', () => {
 
   test('a tool people ask Google for, on the page Google already shows, with page one drawn as it was seen', () => {
     const l = build(late, [pageOne('late fee calculator', calculators(7))]);
+    // The search and how often it was seen stand in the picture, so the words don't say them again.
     expect(l).toMatchObject({
       state: 'act',
       short: 'Late fee calculator',
@@ -980,6 +991,7 @@ describe('what should you build next?', () => {
         measure: { was: 0 },
       },
     ]);
+    // A name too long for its tile: the tile says what sort of thing.
     expect(build([typed('late payment interest and fee calculator', { volume: 1900 })]).short).toBe('A calculator');
     expect(l.jobs[0]!.how).toContain('Search for “late fee calculator” first and look at the first ten results.');
   });
@@ -1006,6 +1018,7 @@ describe('what should you build next?', () => {
       says: 'Nothing new. /late-fee-calculator is what “late fee calculator” asks for.',
       picture: null,
     });
+    // Its own page there is drawn as its own.
     const mine = calculators(7).map((r, i) =>
       i === 4 ? { ...r, url: 'https://www.acme.example/late-fee-calculator' } : r,
     );

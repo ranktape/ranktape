@@ -3,6 +3,7 @@ import { compactName, mentionsName } from '../text';
 import type { Check } from '../types';
 import { make, plural, some, type Ctx } from './ctx';
 
+/** Do people reach you when they type your name, even misspelled? */
 export function namedChecks(c: Ctx): Check[] {
   const { crawl, brand, stack, places } = c;
   const out: Check[] = [];
@@ -18,6 +19,8 @@ export function namedChecks(c: Ctx): Check[] {
   if (!home) return out;
   const C = compactName(brand.name);
 
+  // One name, one spelling Other spellings the site names on purpose ("also written Clip Fen", alternateName)
+  // are help for people, not a slip.
   const declared = new Set(
     crawl.pages
       .flatMap((p) =>
@@ -35,6 +38,7 @@ export function namedChecks(c: Ctx): Check[] {
         'i',
       ).test(p.text),
     );
+  // "umami" in a logo and "a bear" in a sentence are the same spelling in small letters.
   const all = brand.writtenAs
     .filter((f) => compactName(f) === C)
     .filter((f, i, l) => l.findIndex((g) => g.toLowerCase() === f.toLowerCase()) === i);
@@ -99,6 +103,7 @@ export function namedChecks(c: Ctx): Check[] {
     );
   }
 
+  // The search box and your exact name
   if (!c.suggestWorked) {
     add(
       'name-known',
@@ -149,6 +154,7 @@ export function namedChecks(c: Ctx): Check[] {
     }
   }
 
+  // Misspellings
   const tested = brand.variants.filter((v) => Object.keys(v.suggested).length > 0);
   if (tested.length) {
     const reaching = tested.filter((v) => v.reachesYou);
@@ -190,6 +196,7 @@ export function namedChecks(c: Ctx): Check[] {
         'Search boxes correct people back to your name.',
       );
     } else {
+      // Every short name is a letter away from something else. Worth knowing, and nobody's fault.
       add(
         'misspellings',
         0,
@@ -221,6 +228,7 @@ export function namedChecks(c: Ctx): Check[] {
     }
   }
 
+  // Names too close to yours
   const collisions = tested.filter((v) => !v.reachesYou && v.leadsTo === v.typed && !v.typed.includes(' '));
   if (collisions.length) {
     add(
@@ -245,6 +253,7 @@ export function namedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Search rank
   const ranked = [brand.exact, ...brand.variants].filter((v) => v && (v.rank !== null || v.topResult));
   if (ranked.length && brand.exact) {
     const exact = brand.exact;
@@ -309,6 +318,7 @@ export function namedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Pages for "name + something"
   const missing = brand.intents.filter((i) => !i.covered);
   if (missing.length) {
     add(
@@ -346,6 +356,7 @@ export function namedChecks(c: Ctx): Check[] {
     );
   }
 
+  // Lookalike addresses
   const taken = brand.typoDomains.filter((d) => d.taken);
   if (brand.typoDomains.length) {
     add(

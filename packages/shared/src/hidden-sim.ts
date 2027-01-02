@@ -1,10 +1,16 @@
 import type { Direct, Landing, Read } from './hidden';
 
+/**
+ * Made-up sites where the truth is known, to try the finding of hidden AI visits (hidden.ts) on: in its
+ * tests, and in `bun run claims`. Never used on a real site's numbers.
+ */
+
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const FROM = Date.parse('2026-11-01T00:00:00Z');
 
+/** The same numbers every run. */
 export function dice(seed: number) {
   let a = seed >>> 0;
   return () => {
@@ -15,6 +21,7 @@ export function dice(seed: number) {
   };
 }
 
+/** A moment on some day, busier in the afternoon and on some days than others, for reads and people alike. */
 function moment(rand: () => number, days: number, busy: number[]) {
   for (;;) {
     const at = rand() * days * DAY;
@@ -48,6 +55,7 @@ export function madeUp({
   const busy = Array.from({ length: days }, () => 0.4 + 0.6 * rand());
   const pages = ['/pricing', '/guide', '/compare', '/'];
   const page = () => pages[Math.floor(rand() ** 1.6 * pages.length)]!;
+  // From the answer to the page: most within a few minutes, some later.
   const wait = () => -Math.log(1 - rand() * 0.98) * 3 * MIN + 5_000;
   const r: Read[] = Array.from({ length: reads }, () => ({
     path: page(),
@@ -70,6 +78,7 @@ export function madeUp({
   };
   sent(d, hidden, 'h');
   sent(n, named, 'n');
+  // A post takes off: for five hours both people and AI reads pour onto one page.
   if (spike) {
     const start = FROM + 12 * DAY + 9 * HOUR;
     const burst = () => start + 5 * HOUR * rand() ** 1.7;

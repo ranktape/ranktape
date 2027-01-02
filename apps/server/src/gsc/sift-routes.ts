@@ -7,8 +7,10 @@ import { limits } from '../lib/ratelimit';
 import { addTools, ToolError } from '../mcp/server';
 import { askedSift, siftAll, siftLike, siftSite } from './sift';
 
+/** The sieve over Google's searches (sift.ts), for the Searches screen, the command line and the owner's AI. */
 export const siftRoutes = new Hono<AppEnv>();
 
+/** ?say= plain words or a formula, ?sift= the parts as JSON, ?days= */
 export function siftOf(c: Context<AppEnv>): Sift {
   let parts: unknown;
   const raw = c.req.query('sift');
@@ -27,6 +29,7 @@ export function siftOf(c: Context<AppEnv>): Sift {
   });
 }
 
+/** Asking Google itself takes a moment of somebody's daily share there, so not without end. */
 function slowly(siteId: string, s: Sift): void {
   if ((s.country || s.device) && !limits.askGoogle.take(siteId))
     throw new HttpError(429, 'That is many questions to Google in a minute. Try again shortly.');
@@ -42,8 +45,11 @@ siftRoutes.get('/:site/sift', async (c) => {
   return c.json(await siftSite(site, s, { dots: c.req.query('dots') === '1' }));
 });
 
+// for an AI
+
 const IDS = LENSES.map((l) => l.id) as [LensId, ...LensId[]];
 
+/** The answer in the words an AI needs. `job` is the whole request, ready to do. */
 function said(domain: string, a: SiftAnswer, limit: number) {
   if (a.state === 'none')
     return {

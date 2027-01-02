@@ -1,161 +1,73 @@
 import { db } from '../db/app';
 
-export type Meter = 'events' | 'ai' | 'keywords' | 'looks' | 'visitors' | 'waiting';
-type Counter = Meter | `s:${string}` | `d:${string}`;
+/**
+ * What was bought for a workspace this month, held against the limits in .env (limits.ts): keywords whose numbers were asked for,
+ * and looks at Google and ChatGPT. Counted in memory the moment it happens and saved every minute, so nobody waits for the
+ * database while something is bought for them.
+ */
+export type Meter = 'keywords' | 'looks';
 
 const pending = new Map<string, number>();
-const going = new Map<string, number>();
-let saving: Promise<void> | null = null;
+const monthOf = (at: Date): string => at.toISOString().slice(0, 7);
+const keyOf = (teamId: string, month: string, what: Meter): string => `${teamId}|${month}|${what}`;
 
-interface Saved {
-  at: number;
-  n: Promise<number>;
-  asked: { begun: boolean };
-  got?: number;
-}
-const saved = new Map<string, Saved>();
-const reading = new Set<Promise<number>>();
-const AGAIN_MS = 3_600_000;
-
-function monthKey(d = new Date()): string {
-  return d.toISOString().slice(0, 7);
-}
-const keyOf = (teamId: string, month: string, what: Counter) => `${teamId}|${month}|${what}`;
-
-export function count(teamId: string, what: Counter, n = 1, now = new Date()): void {
-  const k = keyOf(teamId, monthKey(now), what);
+/** Below zero gives one back: a look that came to nothing was not bought. */
+export function count(teamId: string, what: Meter, n = 1, now = new Date()): void {
+  const k = keyOf(teamId, monthOf(now), what);
   pending.set(k, (pending.get(k) ?? 0) + n);
 }
 
-async function save(batch: Array<[string, number]>): Promise<void> {
-  const rows = batch.map(([k, n]) => [...(k.split('|') as [string, string, Counter]), n] as const);
-  const put = async (events: boolean) => {
-    const some = rows.filter((r) => (r[2] === 'events') === events);
-    for (let i = 0; i < some.length; i += 500) {
-      const chunk = some.slice(i, i + 500);
-      const from = `FROM (VALUES ${chunk.map(() => '(?, ?, ?, ?::bigint)').join(', ')}) AS v(team_id, month, what, n) WHERE EXISTS (SELECT 1 FROM teams t WHERE t.id = v.team_id)`;
+let line: Promise<unknown> = Promise.resolve();
+/** One after another: a save and a question never overlap, so a number is in the database or in memory, never in both. */
+function inLine<T>(job: () => Promise<T>): Promise<T> {
+  const mine = line.then(job);
+  line = mine.catch(() => undefined);
+  return mine;
+}
+
+export const flushUsage = (): Promise<void> =>
+  inLine(async () => {
+    for (const [k, n] of [...pending]) {
+      const [team, month, what] = k.split('|');
+      // A workspace that was deleted meanwhile has no row in teams, and nothing is kept for it.
       await db.run(
-        events
-          ? `INSERT INTO usage (team_id, month, events) SELECT v.team_id, v.month, v.n ${from} ON CONFLICT (team_id, month) DO UPDATE SET events = usage.events + excluded.events`
-          : `INSERT INTO meters (team_id, month, what, n) SELECT v.team_id, v.month, v.what, v.n ${from} ON CONFLICT (team_id, month, what) DO UPDATE SET n = meters.n + excluded.n`,
-        ...chunk.flat(),
+        `INSERT INTO meters (team_id, month, what, n) SELECT t.id, ?::text, ?::text, ?::bigint FROM teams t WHERE t.id = ?
+         ON CONFLICT (team_id, month, what) DO UPDATE SET n = meters.n + excluded.n`,
+        month,
+        what,
+        n,
+        team,
       );
-      for (const [team, month, what, n] of chunk) {
-        const k = keyOf(team, month, what);
-        going.delete(k);
-        const had = saved.get(k);
-        if (had?.asked.begun)
-          saved.set(
-            k,
-            kept({ ...had, n: had.n.then((x) => x + n), ...(had.got === undefined ? {} : { got: had.got + n }) }),
-          );
-      }
+      // What was counted while this was saved waits for the next time.
+      const left = (pending.get(k) ?? 0) - n;
+      if (left) pending.set(k, left);
+      else pending.delete(k);
     }
-  };
-  await put(true);
-  await put(false);
-}
+  });
 
-const ended = (): Promise<unknown> => Promise.allSettled([saving]);
-
-export async function flushUsage(): Promise<void> {
-  while (saving) await ended();
-  if (!pending.size) return;
-  const batch = [...pending];
-  pending.clear();
-  for (const [k, n] of batch) going.set(k, n);
-  saving = (async () => {
-    await Promise.allSettled([...reading]);
-    await save(batch);
-  })();
-  try {
-    await saving;
-  } catch (e) {
-    for (const [k, n] of batch) if (going.has(k)) pending.set(k, (pending.get(k) ?? 0) + n);
-    throw e;
-  } finally {
-    saving = null;
-    for (const [k] of batch) going.delete(k);
-  }
-}
-
-function kept(one: Saved): Saved {
-  if (one.got === undefined)
-    one.n.then(
-      (n) => (one.got = n),
-      () => undefined,
+/** How much of one meter a workspace has used in the month of `now`, up to this moment. */
+export const used = (teamId: string, what: Meter, now = Date.now()): Promise<number> =>
+  inLine(async () => {
+    const month = monthOf(new Date(now));
+    const row = await db.get<{ n: number }>(
+      'SELECT n FROM meters WHERE team_id = ? AND month = ? AND what = ?',
+      teamId,
+      month,
+      what,
     );
-  return one;
-}
+    return Number(row?.n ?? 0) + (pending.get(keyOf(teamId, month, what)) ?? 0);
+  });
 
-async function read(k: string): Promise<number> {
-  const [team, month, what] = k.split('|') as [string, string, Counter];
-  const row =
-    what === 'events'
-      ? await db.get<{ n: number }>('SELECT events AS n FROM usage WHERE team_id = ? AND month = ?', team, month)
-      : await db.get<{ n: number }>(
-          'SELECT n FROM meters WHERE team_id = ? AND month = ? AND what = ?',
-          team,
-          month,
-          what,
-        );
-  return Number(row?.n ?? 0);
-}
-
-function ask(keys: string[], question: () => Promise<Map<string, number>>, now: number): void {
-  if (saved.size > 100_000) saved.clear();
-  const asked = { begun: false };
-  const all = (async () => {
-    while (saving) await ended();
-    asked.begun = true;
-    const r = question();
-    const over = r.then(
-      () => 0,
-      () => 0,
-    );
-    reading.add(over);
-    return r.finally(() => reading.delete(over));
-  })();
-  for (const k of keys) {
-    const one = kept({ at: now, asked, n: all.then((m) => m.get(k) ?? 0) });
-    saved.set(k, one);
-    one.n.catch(() => {
-      if (saved.get(k) === one) saved.delete(k);
-    });
-  }
-}
-const known = (k: string, now: number): Promise<number> | null => {
-  const had = saved.get(k);
-  return had && now - had.at < AGAIN_MS ? had.n : null;
-};
-function savedSoFar(k: string, now: number): Promise<number> {
-  const had = known(k, now);
-  if (had) return had;
-  ask([k], async () => new Map([[k, await read(k)]]), now);
-  return saved.get(k)!.n;
-}
-
-export async function used(
-  teamId: string,
-  what: Meter,
-  now = Date.now(),
-  month = monthKey(new Date(now)),
-): Promise<number> {
-  const k = keyOf(teamId, month, what);
-  for (;;) {
-    const known = savedSoFar(k, now);
-    const n = await known;
-    if (saved.get(k)?.n === known) return n + (going.get(k) ?? 0) + (pending.get(k) ?? 0);
-  }
-}
-
-export function startUsageLoop(): () => void {
-  const t = setInterval(
-    () => void flushUsage().catch((e) => console.error('[usage] flush failed, will retry:', (e as Error).message)),
-    60_000,
-  );
+/** Saves every minute. Returns the stop, which saves once more. */
+export function startUsageLoop(): () => Promise<void> {
+  const save = () =>
+    void flushUsage().catch((e) => console.error('[usage] not saved, tried again in a minute:', (e as Error).message));
+  const timer = setInterval(save, 60_000);
   return async () => {
-    clearInterval(t);
+    clearInterval(timer);
     await flushUsage();
   };
 }
+
+/** For tests: nothing is waiting to be saved. */
+export const forgetUsage = (): void => pending.clear();

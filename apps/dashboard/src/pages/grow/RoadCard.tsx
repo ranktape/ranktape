@@ -4,6 +4,10 @@ import { useData } from '../../api';
 import { BrandIcon, SiteIcon } from '../../components/logos';
 import { InfoTip } from '../../components/ui';
 
+/**
+ * The road from Hacker News to this website, link by link (server: linkmap/roads.ts). Over a link that could
+ * be had next, it shows the road that link would make.
+ */
 const HN = 'ycombinator.com';
 const links = (n: number) => `${n} ${n === 1 ? 'link' : 'links'}`;
 

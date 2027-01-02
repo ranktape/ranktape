@@ -14,6 +14,7 @@ async function site(tag: string) {
   return createSite({ domain: `doors-${tag}-${stamp}.example.com`, teamId: team.id });
 }
 const words = `<html><body><p>${'word '.repeat(200)}</p></body></html>`;
+/** A website that answers by who asks: `to` gets the name the visitor gives itself. */
 const web =
   (to: (who: string) => number, robots = ''): Fetcher =>
   async (url, o) => {
@@ -60,6 +61,7 @@ describe('which AI readers a site lets in', () => {
       );
       expect([status, openDoors(c), c.doors.every((d) => d.door === 'unknown')]).toEqual([status, null, true]);
     }
+    // Every place that shows the count says the same: the rings on the Dashboard, and the first look.
     useSteps({
       job: async () => null,
       sitemap: async () => null as never,
@@ -78,6 +80,7 @@ describe('which AI readers a site lets in', () => {
       web(() => 200),
       1000,
     );
+    // Whoever pressed is told what happened now, and what we knew stays.
     expect(
       openDoors(
         await checkDoors(
@@ -89,6 +92,7 @@ describe('which AI readers a site lets in', () => {
     ).toBeNull();
     const kept = (await doorStatus(s.id))!;
     expect([kept.at, openDoors(kept)]).toEqual([1000, { open: 12, of: 12 }]);
+    // Up again, one reader kept out: that is news.
     await checkDoors(
       s,
       web((who) => (/PerplexityBot/.test(who) ? 403 : 200)),

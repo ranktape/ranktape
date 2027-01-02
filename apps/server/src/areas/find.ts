@@ -6,14 +6,36 @@ import { engineFetcher } from '../grow/fetcher';
 import { rolesSeen } from '../ingest/identity';
 import { siteBase } from '../links/routes';
 
+/**
+ * Find the parts of a website and the kinds of people who use it, the way a careful person would: read what
+ * the site says about itself, then check it against what visitors actually did. Nothing is guessed from the
+ * name of the site.
+ *
+ * Where each clue comes from:
+ *  - robots: the site's robots.txt asks search engines to stay out of an address
+ *  - links: the home page links to it (a "Log in" link, an app.example.com)
+ *  - code: the website's own JavaScript names it (an app's routes live there, even when no page links to them)
+ *  - door: opened as a stranger, it sends us to sign in, or refuses
+ *  - visits: people opened pages there in the last 4 weeks
+ *  - roles: the site's app names people's roles itself (ranktape.identify(id, { role }))
+ *
+ * Only words we know mean an app or a role become an area ("/admin", "/seller", "/dashboard"). Anything else
+ * stays the public website, so a blog is never mistaken for a back office. The owner can add what we missed.
+ */
+
 export type Clue = 'robots' | 'links' | 'code' | 'door' | 'visits';
 type AreaKind = 'signin' | 'app' | 'staff' | 'role';
 
 export interface FoundArea {
   where: string;
   kind: AreaKind;
+  /** who uses it, as we'd name them: "Admins", "Sellers", "Signed-in users" */
   role: string;
   clues: Clue[];
+  /**
+   * page views and different people there in the last 4 weeks (0 when the tag wasn't there, or it's not
+   * watched)
+   */
   views: number;
   people: number;
 }
@@ -23,12 +45,18 @@ export type Model = 'saas' | 'marketplace' | 'shop' | 'content';
 export interface Found {
   at: number;
   domain: string;
+  /** what kind of business it looks like, and the words on the home page that say so */
   model: { kind: Model; words: string[] } | null;
   areas: FoundArea[];
+  /** roles the site's own app gave its signed-in people */
   roles: Array<{ name: string; people: number }>;
+  /** all page views and people in the last 4 weeks, for the share each part has */
   total: { views: number; people: number };
+  /** what we could read, so the screen says what was looked at */
   read: { robots: boolean; home: boolean; scripts: number; visits: boolean };
 }
+
+// words
 
 const SIGNIN = new Set([
   'login',
@@ -81,6 +109,7 @@ const APP = new Set([
   'messages',
   'orders',
 ]);
+/** A first word of an address → who uses it. Staff areas first: they are the ones people most want left out. */
 const ROLE_WORDS: Array<[RegExp, string, AreaKind]> = [
   [/^(super-?admin|sys-?admin|superuser|root)$/, 'Super admins', 'staff'],
   [
@@ -108,6 +137,7 @@ const ROLE_WORDS: Array<[RegExp, string, AreaKind]> = [
   [/^(member|members|customer|customers|client|clients)$/, 'Members', 'role'],
 ];
 
+/** What a first word of an address (or of a host) means, or null for "part of the public website". */
 export function meaning(word: string): { kind: AreaKind; role: string } | null {
   const w = word.toLowerCase();
   if (SIGNIN.has(w)) return { kind: 'signin', role: 'Signing in' };
@@ -129,6 +159,7 @@ const MODEL_WORDS: Array<[Model, RegExp]> = [
   ['content', /\b(newsletter|subscribe|latest posts|read more|latest articles)\b/gi],
 ];
 
+/** The kind of business the home page reads like, with the words that say so. Null when nothing says. */
 export function modelOf(html: string): Found['model'] {
   const text = html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -140,17 +171,21 @@ export function modelOf(html: string): Found['model'] {
   let best: Found['model'] = null;
   for (const [kind, re] of MODEL_WORDS) {
     const words = [...new Set([...text.matchAll(re)].map((m) => m[0].toLowerCase()))];
+    // Shops show "cdn.shopify.com" in the page itself, not in its words.
     if (kind === 'shop' && /cdn\.shopify\.com|woocommerce/i.test(html)) words.push('a shop platform');
     if (words.length && (!best || words.length > best.words.length)) best = { kind, words: words.slice(0, 3) };
   }
   return best;
 }
 
+// reading the site
+
 const AS_VISITOR = { 'User-Agent': BROWSER_UA, Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' };
 const ATTR = (tag: string, attr: string) =>
   new RegExp(`<${tag}\\b[^>]*\\b${attr}\\s*=\\s*["']([^"'<>]{1,600})["']`, 'gi');
 
-function namedIn(html: string, pageUrl: string, site: Site): { links: URL[]; scripts: URL[] } {
+/** Links and script files a page names, as full addresses on the site's own hosts. */
+export function namedIn(html: string, pageUrl: string, site: Site): { links: URL[]; scripts: URL[] } {
   const own = (raw: string): URL | null => {
     try {
       const u = new URL(raw.replace(/&amp;/g, '&'), pageUrl);
@@ -173,15 +208,20 @@ function namedIn(html: string, pageUrl: string, site: Site): { links: URL[]; scr
   return { links, scripts };
 }
 
+/** First words of the addresses a script names: "/admin/users" → "admin". Only the ones that mean something. */
 export function routesIn(js: string): Set<string> {
   const out = new Set<string>();
   const add = (w: string) => meaning(w) && out.add(w.toLowerCase());
+  // "/dashboard", '/admin/users', `/seller/${id}`
   for (const m of js.matchAll(/["'`]\/([a-zA-Z][\w-]{1,40})(?=[/"'`?#$])/g)) add(m[1]!);
+  // React Router's relative routes: { path: "admin", children: [...] }
   for (const m of js.matchAll(/\bpath\s*:\s*["']([a-zA-Z][\w-]{1,40})["']/g)) add(m[1]!);
   return out;
 }
 
+/** The first word of a path: "/admin/users" → "admin". */
 const firstWord = (path: string): string => path.split('/').filter(Boolean)[0]?.toLowerCase() ?? '';
+/** The first label of a host under the site's domain: "app.example.com" → "app". Null for the domain itself. */
 function subOf(host: string, site: Site): string | null {
   const bare = site.domain.replace(/:\d+$/, '').replace(/^www\./, '');
   const h = host.toLowerCase().replace(/^www\./, '');
@@ -190,6 +230,11 @@ function subOf(host: string, site: Site): string | null {
   return label.includes('.') ? null : label;
 }
 
+/**
+ * Where an address belongs, if anywhere but the public website. On an app's own host (app.example.com) the
+ * host is the area, and a meaningful first word under it is a smaller area inside ("app.example.com/admin").
+ * Elsewhere a meaningful first word is an area on every host ("/admin").
+ */
 export function placeOf(
   hostname: string,
   pathname: string,
@@ -204,6 +249,7 @@ export function placeOf(
   return w && meaning(w) ? { where: '/' + w, word: w, appHost: null } : null;
 }
 
+/** Visits in the last 4 weeks, by host and first word of the path. */
 export const VISITS_SQL = `SELECT replaceRegexpOne(lower(hostname), '^www[.]', '') AS h, lower(arrayElement(splitByChar('/', path), 2)) AS w,
   count() AS views, uniq(visitor_id) AS people
   FROM ${EVENTS} WHERE site_id = {site:String} AND ts >= now() - INTERVAL 28 DAY AND ${OPENED_PAGE}
@@ -270,6 +316,7 @@ export async function findAreas(site: Site, deps: FindDeps = DEFAULT_DEPS, now =
     deps.roles(site.id),
   ]);
 
+  // robots.txt: "Disallow: /admin" is the site telling search engines where its back rooms are.
   if (robotsRes.status === 200 && !/<html/i.test(robotsRes.text.slice(0, 500))) {
     read.robots = true;
     for (const g of parseRobots(robotsRes.text).groups)
@@ -280,6 +327,8 @@ export async function findAreas(site: Site, deps: FindDeps = DEFAULT_DEPS, now =
         }
   }
 
+  // The home page: its links, its words, its scripts. Then the sign-in page and the app's own host, where an
+  // app's code usually loads.
   let model: Found['model'] = null;
   const pages: Array<{ url: string; html: string }> = [];
   if (homeRes.status >= 200 && homeRes.status < 300 && homeRes.text) {
@@ -305,6 +354,7 @@ export async function findAreas(site: Site, deps: FindDeps = DEFAULT_DEPS, now =
     if (r.status >= 200 && r.status < 300 && r.text) pages.push({ url: r.url || url, html: r.text });
   }
 
+  // The site's own code names its app's addresses, even the ones no page links to.
   const scripts: URL[] = [];
   for (const p of pages)
     for (const s of namedIn(p.html, p.url, site).scripts) if (!scripts.some((x) => x.href === s.href)) scripts.push(s);
@@ -333,9 +383,11 @@ export async function findAreas(site: Site, deps: FindDeps = DEFAULT_DEPS, now =
     }
   }
 
+  // What people actually opened.
   const views = new Map<string, { views: number; people: number }>();
   const add = (where: string, v: number, p: number) => {
     const x = views.get(where) ?? { views: 0, people: 0 };
+    // People can be in several rows; the most in one row is a floor, never a made-up sum.
     views.set(where, { views: x.views + v, people: Math.max(x.people, p) });
   };
   if (visits) {
@@ -345,6 +397,7 @@ export async function findAreas(site: Site, deps: FindDeps = DEFAULT_DEPS, now =
       if (!at) continue;
       note(at.where, at.word, 'visits');
       add(at.where, r.views, r.people);
+      // A page deeper in an app's host is in the host's area too.
       if (at.appHost && at.where !== at.appHost) {
         note(at.appHost, subOf(at.appHost, site)!, 'visits');
         add(at.appHost, r.views, r.people);
@@ -356,6 +409,9 @@ export async function findAreas(site: Site, deps: FindDeps = DEFAULT_DEPS, now =
     if (a) Object.assign(a, v);
   }
 
+  // Open each app area as a stranger: sent to sign in, or refused, is proof it's behind a sign-in. A page
+  // coming back proves nothing (an app made of one page answers every address with the same page), so it says
+  // nothing.
   const doors = [...found.values()].filter((a) => a.kind !== 'signin' && a.where.startsWith('/')).slice(0, MOST_DOORS);
   await Promise.all(
     doors.map(async (a) => {

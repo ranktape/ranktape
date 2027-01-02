@@ -11,6 +11,12 @@ import { CodeBlock, CopyField, LiveDot, Spinner } from '../../components/ui';
 import type { ProofWay } from '@ranktape/shared/src/google-proof';
 import { CopyPrompt } from './shared';
 
+/**
+ * Get found: a new site on Google and Bing. Four steps on one line, each done, next or waiting, with one
+ * plain sentence. The owner's own AI does every step but one: the Google sign-in, which is theirs. So that
+ * button comes first when it's needed, then the one for the AI.
+ */
+
 type StepId = 'sitemap' | 'google' | 'proof' | 'bing';
 type StepState = 'done' | 'next' | 'waiting';
 
@@ -58,6 +64,7 @@ function Dot({ state }: { state: StepState }) {
   );
 }
 
+/** The prompt that hands every step to the owner's AI. get_found gives it the files; it deploys once. */
 const aiPrompt = (domain: string) =>
   `Put ${domain} on Google and Bing with the RankTape tool get_found. Call it, add every file it gives you exactly as given (and the robots.txt line, if it gives one), deploy once, then call get_found again with deployed: true. If it says I have to sign in to Google first, show me its link and wait for me. Don't change anything else.`;
 
@@ -78,9 +85,11 @@ export function FoundTrack() {
     if (q.data) setFresh(null);
   }, [q.data]);
 
+  // A sitemap check or a connection finishing changes the steps: read them again.
   useLiveEvent<{ type: string }>(isDemo ? null : base, 'grow', (m) => {
     if (m.type === 'sitemap' || m.type === 'map' || m.type === 'connect') reload.current();
   });
+  // A new sitemap is on its way to Google and IndexNow: show it arrive.
   const sending = Boolean(d?.sitemap.sending);
   useEffect(() => {
     if (!sending) return;
@@ -88,11 +97,13 @@ export function FoundTrack() {
     return () => clearInterval(t);
   }, [sending]);
 
+  // The link the owner's AI sends them goes straight to Google's sign-in: one click, no hunting for a button.
   const wants = route.params.found === 'google';
   useEffect(() => {
     if (!wants || !d) return;
     navigate({ view: 'grow', params: { tab: 'connect' } });
     if (can && d.can_add && d.steps.find((s) => s.id === 'google')?.state === 'next') {
+      // Not while Google would meet them with a warning nobody told them about.
       if (warned) setTelling(true);
       else window.location.assign(`${base}/found/google`);
     }
@@ -155,6 +166,7 @@ export function FoundTrack() {
   const proof = d.proof;
   const signIn = can && d.can_add && google.state === 'next';
   const way = can && step('proof').state === 'next' ? (proof?.way ?? null) : null;
+  // The owner's AI is the way on, unless Google's sign-in or Bing's own page is.
   const first = !way && !signIn && step('bing').state !== 'next';
   const now = d.next ?? d.steps.find((s) => s.state === 'next')?.id ?? null;
 
@@ -275,6 +287,7 @@ export function FoundTrack() {
   );
 }
 
+/** Google's one line, and where it goes in the very thing this site was built with: the place where ours went. */
 function OneLine({ way }: { way: ProofWay }) {
   return (
     <div className="step-in mt-7 border-t border-[var(--hover)] pt-6" data-proof={way.platform}>

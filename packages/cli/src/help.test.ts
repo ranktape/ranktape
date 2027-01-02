@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 const MAIN = join(import.meta.dir, 'main.ts');
 
+/** Commands that change something when they run: asking about them must not run them. */
 const ACTING = [
   'earth',
   'setup',
@@ -31,8 +32,8 @@ describe('asking for help never runs the command', () => {
   for (const command of ACTING) {
     for (const flag of ['--help', '-h']) {
       test(`${command} ${flag}`, () => {
-        const home = mkdtempSync(join(tmpdir(), 'omh-help-'));
-        const work = mkdtempSync(join(tmpdir(), 'omh-help-work-'));
+        const home = mkdtempSync(join(tmpdir(), 'rt-help-'));
+        const work = mkdtempSync(join(tmpdir(), 'rt-help-work-'));
         try {
           const r = spawnSync('bun', ['run', MAIN, command, flag], {
             cwd: work,

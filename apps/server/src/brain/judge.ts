@@ -2,6 +2,14 @@ import { dayName } from '@ranktape/engine';
 import type { WeekJob, WeekMeasure, WeekResult } from '@ranktape/shared';
 import { pCounts, pDiff } from '../api/stats';
 
+/**
+ * What came of a job, by the number it was given for. Plain rules again, and slow on purpose: nothing is said
+ * before enough days have passed, a move inside the usual ups and downs is "the same", and it says what
+ * happened after the job, never that the job did it. When one of Google's own updates ran in between, it says
+ * that too.
+ */
+
+/** Whole days after a job was done before its number is looked at. */
 export const WAIT: Record<WeekMeasure['what'], number> = {
   copies: 1,
   links: 1,
@@ -12,9 +20,16 @@ export const WAIT: Record<WeekMeasure['what'], number> = {
   named: 14,
   clicks: 28,
 };
+/**
+ * People answer a message after days, and a new page is found after weeks: a link that isn't there yet is not
+ * a no before this.
+ */
 const LINK_DAYS = 28;
+/** Google finds, reads and tries out a new page over weeks: not being shown yet is not a no before this. */
 const NEW_PAGE_DAYS = 42;
+/** Google's numbers for a day are final about three days later. */
 const LAG: Partial<Record<WeekMeasure['what'], number>> = { place: 3, clicks: 3 };
+/** Counted on fewer than this, a number says nothing. */
 const LEAST: Record<WeekMeasure['what'], number> = {
   copies: 0,
   links: 0,
@@ -27,11 +42,21 @@ const LEAST: Record<WeekMeasure['what'], number> = {
 };
 const OF: Partial<Record<WeekMeasure['what'], string>> = { left: 'visits', named: 'answers', place: 'times on Google' };
 
+/** The number after the job was done. */
 export interface Reading {
+  /** whole days it covers */
   days: number;
+  /**
+   * in the measure's own unit: a place, clicks in the last four weeks, visits that pressed it in these days,
+   * the share that left, the share of answers that name the site, copies left, or whether the link is there
+   * (1) or not (0)
+   */
   now: number;
+  /** how many things it was counted on: times shown, visits, answers */
   of: number;
+  /** left: the four weeks before the job was done, counted the same way */
   before?: { left: number; of: number };
+  /** links: where that one link brought the domain, among all websites */
   moved?: { from: number; to: number };
 }
 
@@ -40,6 +65,7 @@ const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) 
 const n0 = (n: number) => Math.round(n).toLocaleString('en-US');
 const visits = (n: number) => `${n0(n)} ${Math.round(n) === 1 ? 'visit' : 'visits'}`;
 
+/** The first day a job done on `done` can be judged. */
 export const judgeFrom = (what: WeekMeasure['what'], done: string): string =>
   addDays(done, WAIT[what] + (LAG[what] ?? 0));
 
@@ -62,6 +88,7 @@ export function judge(i: {
   });
   const from = judgeFrom(what, i.done);
   if (i.today < from) return say('early', `Too early to say. We look on ${dayName(from)}.`, null);
+  // undefined: it couldn't be read. null: there is nothing to read yet, like a check that hasn't run since.
   if (r === undefined) return say('unknown', "We couldn't read it just now.", null);
   if (r === null || r.days < WAIT[what])
     return say(
@@ -76,12 +103,14 @@ export function judge(i: {
       ? say('early', `Google hasn't shown you for it yet. A new page takes weeks.`, null)
       : say('same', `Google still hardly shows you for “${of}”.`, null);
   if (r.of < LEAST[what]) return say('unknown', `Too few ${OF[what] ?? 'visits'} since then to judge.`);
+  // Places and clicks also move when Google changes its ranking, whatever anybody did.
   const ran = i.update && (what === 'place' || what === 'clicks') ? ` Google's ${i.update} ran in between.` : '';
 
   switch (what) {
     case 'place': {
       const name = `“${of.length > 60 ? `${of.slice(0, 59)}…` : of}”`;
       const [a, b] = [Math.round(was), Math.round(r.now)];
+      // A search Google never showed the site for before the job (a new tool): any place is a new one.
       if (!was) return say('better', `Google shows you for ${name} now, around place ${b}. Before, it didn't.${ran}`);
       const band = Math.max(1, was * 0.15);
       if (r.now <= was - band && b < a) return say('better', `${name} climbed from place ${a} to ${b}.${ran}`);

@@ -7,6 +7,10 @@ import { chartStart } from '../newsite';
 import { todayIn } from '../period';
 import { Columns } from './Columns';
 
+/**
+ * Then and now of anything that is counted by the day, as the dashboard draws it (Columns.tsx): green was
+ * gained, an empty red outline was lost.
+ */
 export function Gains({
   data,
   what,
@@ -19,15 +23,18 @@ export function Gains({
 }: {
   data: Timeseries & { spikes?: Array<{ bucket: string; source: string; extra: number }> };
   what: Counted;
+  /** what is counted, for a screen reader */
   name: string;
   height: number;
   hue?: string;
   format?: (n: number) => string;
+  /** the site's first visit: days before it are not days with nobody */
   first?: number | null;
   onPickDay?: (day: string) => void;
 }) {
   const { route, site } = useApp();
   const since = first ? todayIn(site.timezone, new Date(first)) : null;
+  // A new site starts at its first day, not at weeks of nothing from before anybody counted.
   const from =
     data.interval === 'day'
       ? chartStart(

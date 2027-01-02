@@ -8,6 +8,7 @@ import { WhySource } from '../../components/WhySource';
 import { CopyPrompt, SevDot, fixPrompt, useCli } from './shared';
 import type { Check, RankedFix, Report, SectionId } from './types';
 
+/** The page a line of proof is about, the way an owner says it: /pricing, not the whole address. */
 function pageOf(url: string | undefined): string {
   if (!url) return '';
   try {
@@ -18,6 +19,7 @@ function pageOf(url: string | undefined): string {
   }
 }
 
+/** The same words said twice (a page's "robots" line and its "googlebot" line) are shown once. */
 function sawOnce(saw: string | undefined): string {
   if (!saw) return '';
   const parts = saw.split(/[\s,]+/).filter(Boolean);
@@ -28,6 +30,7 @@ function FixDetail({ fix, check }: { fix: RankedFix; check?: Check }) {
   const { site } = useApp();
   const cli = useCli();
   return (
+    // Opens to its own height: the rows under it move down, nothing is drawn over them.
     <div className="open-in">
       <div className="space-y-3 pb-3 pt-1 text-[16px] leading-relaxed">
         {check?.evidence && check.evidence.length > 0 && (
@@ -72,11 +75,13 @@ function FixDetail({ fix, check }: { fix: RankedFix; check?: Check }) {
   );
 }
 
+/** How long it takes, who does it and when it can work, for whoever points at it. */
 const says = (f: RankedFix) =>
   `Takes ${f.effort}. ${f.who === 'agent' ? 'Your AI can do it' : 'Only you can do it'}. ${f.speed === 'today' ? 'Works today' : `Works in ${f.speed}`}.`;
 
 const statusOf = (r: Report, f: RankedFix) => r.checks.find((c) => c.id === f.id)?.status ?? 'warn';
 
+/** One thing to do first, big. Everything else is one line until you open it. */
 export function FixesTab({
   report,
   section,

@@ -1,3 +1,7 @@
+/**
+ * Reads the design your site already has, so an AI agent building a new page can match it exactly. This is a
+ * list of what is there, not advice about what should be there.
+ */
 export interface Theme {
   source: string;
   colors: Array<{ value: string; count: number }>;
@@ -6,7 +10,9 @@ export interface Theme {
   fontSizes: string[];
   radii: string[];
   shadows: string[];
+  /** class names used on the site's existing buttons, for example */
   buttonClasses: string[];
+  /** Tailwind or similar */
   utilityCss: boolean;
   dark: boolean;
 }

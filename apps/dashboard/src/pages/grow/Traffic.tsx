@@ -28,6 +28,11 @@ import { BTN, BTN_ICON, BTN_QUIET, BTN_SOFT, pageName, useWidth } from './traffi
 import type { Report } from './types';
 import type { DayRow, Mover, RungId, Today, TodayRead, TodayVisit, TrafficJob, TrafficView } from './trafficTypes';
 
+/**
+ * Traffic: what's really happening with this site in search, and the next move. Pictures and numbers first.
+ * Words only when you open something.
+ */
+
 type Part = 'week' | 'keywords' | 'searches' | 'outside' | 'ai';
 
 const dayLabel = (d: string, withYear = false) =>
@@ -38,9 +43,15 @@ const dayLabel = (d: string, withYear = false) =>
     ...(withYear ? { year: 'numeric' } : {}),
   });
 
+// Google, four weeks against the four before
+
 const WEEKS4 = 28;
 type Seen = 'shown' | 'clicks';
 
+/**
+ * What Google did with the site: how often it was shown and clicked, each day held against the same weekday
+ * four weeks before.
+ */
 function OnGoogle({ v, tools }: { v: TrafficView; tools?: ReactNode }) {
   const { days, totalClicks, strangerClicks, sub } = v.signal;
   const phone = usePhone();
@@ -64,6 +75,7 @@ function OnGoogle({ v, tools }: { v: TrafficView; tools?: ReactNode }) {
     n: sum(now, of),
     before: then.length === WEEKS4 ? sum(then, of) : null,
   });
+  /** Google's average place, each day weighed by how often it showed the site */
   const place = (rows: DayRow[]) => {
     const shown = sum(rows, (d) => (d.position ? d.impressions : 0));
     return shown ? sum(rows, (d) => d.position * d.impressions) / shown : null;
@@ -143,7 +155,10 @@ function OnGoogle({ v, tools }: { v: TrafficView; tools?: ReactNode }) {
   );
 }
 
+// where pages stop
+
 const STOP: Record<RungId, string> = {
+  // Without Google's own word on a page, "not listed" would be a guess: each row says which it is.
   have: "not listed by Google, or we can't tell",
   listed: 'listed, not shown',
   shown: 'shown, no stranger clicks',
@@ -152,6 +167,7 @@ const STOP: Record<RungId, string> = {
   bought: 'made a sale',
 };
 
+/** One shape from left to right: how many pages reach each step. It narrows where pages stop. */
 function FunnelShape({ counts, width, height }: { counts: Array<number | null>; width: number; height: number }) {
   const n = counts.length;
   const cw = width / n;
@@ -279,6 +295,9 @@ function Funnel({ v, canEdit }: { v: TrafficView; canEdit: boolean }) {
   );
 }
 
+// what moved
+
+/** Where a page stands: the left end is the top of Google. The dot moves toward it, or away. */
 function Rail({ from, to, good }: { from: number; to: number; good: boolean }) {
   const W = 110;
   const at = (p: number) => 5 + (Math.sqrt(Math.max(0, Math.min(99, p - 1))) / Math.sqrt(99)) * (W - 10);
@@ -327,6 +346,9 @@ function Moved({ v }: { v: TrafficView }) {
   );
 }
 
+// what to do
+
+/** A step's list holds page addresses and searches. An address is shown the way people read it. */
 const said = (label: string) => (label.startsWith('/') ? pageName(label) : label);
 
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -420,6 +442,7 @@ function Plan({
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const items = v.plan.filter((p) => p.id !== 'connect');
+  // Without Google's numbers, "nothing to do" would be a guess. The card above says what comes first.
   if (!items.length && !v.google) return null;
   const rows = [...items.filter((p) => p.state !== 'done'), ...items.filter((p) => p.state === 'done')];
   return (
@@ -462,6 +485,8 @@ function Plan({
   );
 }
 
+// where the numbers come from
+
 function Sources({ v }: { v: TrafficView }) {
   return (
     <InfoTip side="right">
@@ -479,6 +504,8 @@ function Sources({ v }: { v: TrafficView }) {
   );
 }
 
+// today, as it happens
+
 interface Arrival {
   at: number;
   kind: string;
@@ -490,6 +517,7 @@ interface Arrival {
   visitor: string;
 }
 
+/** The AI product people know, for the company whose bot opened a page because someone asked it. */
 const AI_PRODUCT: Record<string, string> = {
   OpenAI: 'ChatGPT',
   Anthropic: 'Claude',
@@ -499,8 +527,10 @@ const AI_PRODUCT: Record<string, string> = {
 };
 const readerName = (r: TodayRead) => (r.purpose === 'user_fetch' ? (AI_PRODUCT[r.org] ?? r.org) : r.org) || r.bot;
 
+/** `org`: the company whose reader opened the page; none for a person's visit. */
 type Row = { key: string; at: number; source: string; page: string; org?: string };
 
+/** The same visit can come from the live stream and from the saved numbers: show it once. */
 function sameVisit(a: TodayVisit, b: TodayVisit): boolean {
   return a.visitor === b.visitor && a.channel === b.channel && Math.abs(a.at - b.at) < 60_000;
 }
@@ -510,6 +540,7 @@ function sameRead(a: TodayRead, b: TodayRead): boolean {
 
 function TodayPart({ start, base }: { start: Today; base: string }) {
   const [saved, setSaved] = useState(start);
+  // When the saved numbers were counted: anything after that isn't in them yet.
   const [savedAt, setSavedAt] = useState(() => Date.now());
   const [live, setLive] = useState<TodayVisit[]>([]);
   const [liveReads, setLiveReads] = useState<TodayRead[]>([]);
@@ -537,6 +568,7 @@ function TodayPart({ start, base }: { start: Today; base: string }) {
     again.current = setTimeout(refresh, 5000);
   }, [refresh]);
 
+  // Ask again now and then, so a new day starts at zero and "2 min ago" stays true.
   useEffect(() => {
     const t = setInterval(() => {
       tick((n) => n + 1);
@@ -548,6 +580,8 @@ function TodayPart({ start, base }: { start: Today; base: string }) {
     };
   }, [refresh]);
 
+  // The moment someone arrives from a search engine or an AI app, they're here. The saved numbers catch up a
+  // few seconds later.
   useLiveEvent<Arrival[]>(base, 'feed', (items) => {
     const fresh = items.filter(
       (i) => i.kind === 'arrive' && (i.channel === 'organic_search' || i.channel === 'ai_search'),
@@ -570,6 +604,7 @@ function TodayPart({ start, base }: { start: Today; base: string }) {
     );
     soon();
   });
+  // The same for a bot reading a page: Google rendering it, or an AI opening it for someone.
   useLiveEvent<TodayRead>(base, 'read', (r) => {
     setLiveReads((l) => [{ ...r, at: r.at || Date.now(), path: r.path || '/' }, ...l].slice(0, 20));
     soon();
@@ -594,6 +629,8 @@ function TodayPart({ start, base }: { start: Today; base: string }) {
       }),
     ),
   ].sort((a, b) => b.at - a.at);
+  // Only what was really seen. Without the site's own server, AI apps that don't run scripts can't be seen,
+  // so no "0".
   const newReads = extraReads.filter((r) => r.at > savedAt);
   const reads = saved.reads || newReads.length ? (saved.reads?.total ?? 0) + newReads.length : null;
 
@@ -656,6 +693,8 @@ function TodayPart({ start, base }: { start: Today; base: string }) {
   );
 }
 
+// the page
+
 export function TrafficTab({ report, part }: { report: Report | null; part: Part }) {
   const { base, canEdit, isDemo } = useApp();
   const q = useData<TrafficView>(`${base}/grow/traffic`);
@@ -676,6 +715,7 @@ export function TrafficTab({ report, part }: { report: Report | null; part: Part
     else if (m.type === 'traffic') reload.current();
   });
 
+  // Without the live stream (a proxy that buffers), still notice when it's done.
   useEffect(() => {
     if (!job) return;
     const t = setInterval(() => reload.current(), 5000);
@@ -693,6 +733,8 @@ export function TrafficTab({ report, part }: { report: Report | null; part: Part
     [base],
   );
 
+  // The first time an owner opens this, start reading the site. Nothing to press, and the page fills in by
+  // itself.
   const started = useRef(false);
   useEffect(() => {
     if (!v || !edit || started.current || v.researchedAt || v.job) return;
@@ -738,6 +780,7 @@ export function TrafficTab({ report, part }: { report: Report | null; part: Part
         ))}
     </>
   );
+  // A phone has no room beside the names of the parts: there they stand in the first card.
   const inCard = phone && part === 'week' && Boolean(v.google);
 
   return (

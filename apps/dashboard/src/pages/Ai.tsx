@@ -16,6 +16,13 @@ import { HiddenAi, useHidden } from '../components/HiddenAi';
 import { Panes } from '../components/Panes';
 import { PlatformsCard } from '../components/standing';
 
+/**
+ * AI answers. Two moments, as they happen: an AI app opening a page because someone asked it something (the
+ * answer is being written), and a person arriving from an AI chat (with the app's logo, where they landed and
+ * what they did). Which AI brings buyers. What each AI company reads is on the screen beside this one
+ * (Crawls.tsx).
+ */
+
 interface Visit {
   at: number;
   engine: string;
@@ -32,17 +39,22 @@ interface Report {
   visitors: number;
   revenue: number;
   converted: number;
+  /** visitors from everywhere, AI or not */
   everyone?: number;
   share: number;
   timesBetter: number | null;
   engines: Array<{ name: string; visitors: number; revenue: number; customers: number; first: number; isNew: boolean }>;
   pages: Array<{ path: string; visitors: number; revenue: number }>;
+  /** the site's first visit ever (ms) */
   first_visit_at?: number | null;
   recent: Visit[];
   capture?: { edgeAt?: number; checkAt?: number; checkOk?: boolean };
+  /** times an AI app opened a page for someone asking it, in the period */
   answerReads: number;
+  /** null: nobody was reporting reads for all of the days these are held against */
   answerReadsBefore: number | null;
   answerApps: Array<{ app: string; org: string; reads: number; pages: number; last: number }>;
+  /** the latest of them over 30 days, newest first */
   answerRecent: AnswerRead[];
 }
 interface AnswerRead {
@@ -52,6 +64,7 @@ interface AnswerRead {
   bot: string;
   path: string;
 }
+/** One line of "As it happens": a person arriving from an AI chat, or an AI app opening a page for someone. */
 type Moment = ({ kind: 'visit' } & Visit) | ({ kind: 'read' } & AnswerRead);
 interface FeedItem {
   id: string;
@@ -65,12 +78,20 @@ interface FeedItem {
   label: string;
 }
 
+/**
+ * An AI app's logo; one with no drawn logo shows its own site's icon, and an app we can't place a plain AI
+ * mark.
+ */
 function EngineLogo({ name, size = 18 }: { name: string; size?: number }) {
   if (hasBrand(name)) return <BrandIcon name={name} size={size} />;
   const site = knownDomainFor(name);
   return site ? <SiteIcon domain={site} size={size} /> : <Icon name="ai" size={size} />;
 }
 
+/**
+ * The site's own server reported a read in the last 14 days, so ChatGPT's and Claude's readers can be seen at
+ * all.
+ */
 const HEARS_MS = 14 * 86_400_000;
 
 export default function Ai() {
@@ -79,6 +100,7 @@ export default function Ai() {
   const report = useData<Report>(`${base}/ai?${qs}`);
   const r = report.data;
   const phone = usePhone();
+  // The same picture as behind "AI" on the dashboard: each day beside the one it is held against.
   const days = useData<Timeseries>(
     `${base}/timeseries?${statsQuery({ ...route, filters: { ...route.filters, channel: 'ai_search' } })}&compare=1&spikes=1`,
   );
@@ -86,6 +108,7 @@ export default function Ai() {
   const [live, setLive] = useState<Moment[]>([]);
   const [flash, setFlash] = useState(0);
 
+  // Someone asked an AI about the site and it opened a page for them, right now.
   useLiveEvent<{ at: number; bot: string; org: string; app?: string; path: string }>(base, 'ai-read', (e) => {
     setFlash((n) => n + 1);
     setLive((l) =>
@@ -96,6 +119,7 @@ export default function Ai() {
     );
   });
 
+  // Every new visit from an AI chat lands at the top of the list.
   useLiveEvent<FeedItem[]>(base, 'feed', (items) => {
     const fresh = items.filter((i) => i.channel === 'ai_search' && i.kind === 'arrive');
     if (!fresh.length) return;
@@ -122,6 +146,8 @@ export default function Ai() {
   });
 
   if (!r) {
+    // The shape of the page, not a spinner: its cards in their places, so nothing jumps when the numbers
+    // come.
     return (
       <div className="space-y-4" aria-busy="true">
         <PlatformsCard i={0} earned />
@@ -133,6 +159,8 @@ export default function Ai() {
     );
   }
 
+  // As it happens: what arrived while the page is open, then what the report holds, newest first, each moment
+  // once.
   const seen = new Set<string>();
   const all = [
     ...live,
@@ -148,14 +176,22 @@ export default function Ai() {
     });
   const fresh = new Set(live.map((m) => `${m.kind}:${m.at}`));
   const stream = all.slice(0, 14);
+  // Looked for in all of them: a busy hour of visits used to push it off the list, and the page said no AI
+  // had come yet.
   const newestRead = all.find((m): m is { kind: 'read' } & AnswerRead => m.kind === 'read');
+  // A read that arrived while the page is open counts at once; once the report knows it (it refreshes), only
+  // once.
   const known = new Set((r.answerRecent ?? []).map((a) => `${a.at}:${a.path}`));
+  // Periods that are still going end at the moment the report was made (it refreshes every minute).
   const running = !r.period || Date.now() - r.period.to < 3 * 60_000;
   const inPeriod = (at: number) => !r.period || (at >= r.period.from && (running || at < r.period.to));
   const liveReads = live.filter((m) => m.kind === 'read' && inPeriod(m.at) && !known.has(`${m.at}:${m.path}`)).length;
   const reads = (r.answerReads ?? 0) + liveReads;
+  // ChatGPT's and Claude's readers never run scripts: without the site's server reporting, a 0 here would be
+  // a guess.
   const hears = Boolean(r.capture?.edgeAt && Date.now() - r.capture.edgeAt < HEARS_MS) || reads > 0;
 
+  // Who opened them, the busiest first.
   const readers = (r.answerApps ?? [])
     .filter((a) => a.reads > 0)
     .sort((a, b) => b.reads - a.reads)
@@ -164,6 +200,7 @@ export default function Ai() {
   const few = countWhenFew(r.visitors, r.everyone, r.everyone);
   const maxPage = Math.max(...r.pages.map((p) => p.visitors), 1);
 
+  /** the people it sends, day by day. How many is said above, in "All". */
   const people = (
     <section className="card rise flex min-w-0 flex-col p-4 sm:p-5" style={{ '--i': 1 } as CSSProperties}>
       <header className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -205,6 +242,7 @@ export default function Ai() {
     </section>
   );
 
+  /** and the moment before: an AI app opening a page because someone asked it something */
   const asked = (
     <section className="card rise flex min-w-0 flex-col p-4 sm:p-5" style={{ '--i': 2 } as CSSProperties}>
       <h2 className="flex min-h-8 items-center gap-1 text-[19px] font-semibold tracking-[-0.015em]">
@@ -271,6 +309,7 @@ export default function Ai() {
     </section>
   );
 
+  /** as it happens: an eye for a page an AI opened, an arrow for a person who came */
   const feed = stream.length > 0 && (
     <section className="card rise min-w-0 p-3" style={{ '--i': 2 } as CSSProperties}>
       <h3 className="mb-1 flex items-center gap-2 px-1 card-h">
@@ -322,6 +361,7 @@ export default function Ai() {
     </section>
   );
 
+  /** where they land: an empty card reads as broken, so it waits for the first visit */
   const pages = r.pages.length > 0 && (
     <section className="card rise min-w-0 p-3" style={{ '--i': 3 } as CSSProperties}>
       <h3 className="mb-1 px-1 card-h">Pages AI sends people to</h3>

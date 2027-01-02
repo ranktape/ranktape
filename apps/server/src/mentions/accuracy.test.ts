@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-accuracy-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-accuracy-'));
 
 const { createSite, db } = await import('../db/app');
 const { changeNames } = await import('./mentions');
@@ -14,6 +14,7 @@ const { ASKED, labelledSet, madeUpNames } = await import('./labelled-names');
 
 type Answer = { status: number; text: string } | null;
 const asked: string[] = [];
+/** A pretend internet: `say` answers each address, DNS knows `dns`. */
 function internet(say: (url: string) => Answer, dns: (host: string) => boolean | null = () => false) {
   asked.length = 0;
   h.setHandleNet(
@@ -37,6 +38,7 @@ const takenOnNpm = new Set(
     .filter((l) => l.taken.includes('npm'))
     .map((l) => l.name),
 );
+/** npm as it really is (taken for its labelled names, free for the rest); Framer saying "yes" to every name. */
 const npmTrueFramerYes = (url: string): Answer => {
   const n = npmName(url);
   if (n) return takenOnNpm.has(n) || n === 'react' ? { status: 200, text: '{}' } : { status: 404, text: 'Not Found' };
@@ -71,6 +73,7 @@ describe('the labelled names', () => {
       }
       expect(l.taken.filter((p) => l.free.includes(p))).toEqual([]);
     }
+    // Every platform has known-taken names, so a check that says "free" to everything is caught too.
     for (const p of ASKED) expect(`${p}:${hand.some((l) => l.taken.includes(p))}`).toBe(`${p}:true`);
   });
 
@@ -103,6 +106,7 @@ describe('the weekly measure', () => {
     expect(npm.clear).toBe(npm.asked);
     expect(npm.correct).toBe(npm.clear);
     expect(verdict(npm)).toBe('good');
+    // Every free label (twenty made-up names and the hand-checked free ones) came back "taken".
     expect(framer.wrong.length).toBe(a.questionsFor('framer', 7).filter((q) => q.label === 'free').length);
     expect(framer.wrong).toContainEqual({ name: 'swr', label: 'free', got: 'taken' });
     expect(verdict(framer)).toBe('hidden');
@@ -112,6 +116,7 @@ describe('the weekly measure', () => {
 
     const site = await createSite({ domain: 'zetabricks.com', timezone: 'UTC', name: 'Zetabricks' });
     await changeNames(site.id, ['Zetabricks']);
+    // npm's own daily self-test asks for react, which is there.
     internet(npmTrueFramerYes);
     await h.handlesView(site);
     await h.drainHandles();

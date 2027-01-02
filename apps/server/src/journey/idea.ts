@@ -66,11 +66,15 @@ export const CREDIT = {
   url: 'https://github.com/garrytan/gstack',
 };
 
+/** The longest answer kept for one question. */
 export const MAX_ANSWER = 2000;
 
 export interface Evidence {
+  /** what the numbers say about this question, in one sentence; null when there is nothing to measure yet */
   said: string | null;
+  /** where it comes from */
   source: string;
+  /** the screen to look further */
   go: { view: string; tab?: string } | null;
 }
 
@@ -83,15 +87,30 @@ interface IdeaCheck {
 }
 
 export interface Facts {
+  /** last 30 days, as on Home */
   people: number;
+  /** of them, people who opened pages on two or more days */
   returned: number;
+  /** of them, people who paid (first payments, as Home's conversions) */
   paid: number;
+  /**
+   * customers who paid again (renewals) in 30 days. Most first paid before them, so there can be more of
+   * these than of `paid`
+   */
   renewed: number;
+  /** last 90 days: where people who paid first came from, most first */
   buyersFrom: Array<{ source: string; n: number }>;
   buyers: number;
+  /** last 90 days: the pages most people who paid opened */
   buyerPages: Array<{ path: string; n: number }>;
+  /** searches on Google that name another way of doing it ("x alternative", "x vs y"), 90 days of final days */
   insteadSearches: Array<{ query: string; impressions: number }> | null;
+  /** last 7 days: visits that opened 3 or more pages */
   deepVisits: number;
+  /**
+   * share of visits from AI answers: the last 30 days and the 30 days that ended 90 days ago (null: no visits
+   * then)
+   */
   aiNow: number | null;
   aiBefore: number | null;
 }
@@ -99,6 +118,10 @@ export interface Facts {
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const people = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'person' : 'people'}`;
 
+/**
+ * Is getting found the problem? Pure. The lines below are rough thresholds, said with their numbers so the
+ * owner can judge: fewer than 50 people in 30 days is too few to read anything else.
+ */
 export function verdictOf(f: Facts): IdeaCheck['verdict'] {
   if (f.people === 0)
     return { kind: 'unknown', said: 'Nobody has visited in the last 30 days, so there is nothing to read yet.' };
@@ -117,6 +140,7 @@ export function verdictOf(f: Facts): IdeaCheck['verdict'] {
   };
 }
 
+/** What the numbers say beside each question. Pure. */
 export function evidenceOf(f: Facts, hasGoogle: boolean): Record<QuestionId, Evidence> {
   const top = <T>(xs: T[], k: number): T[] => xs.slice(0, k);
   return {
@@ -207,6 +231,7 @@ export async function facts(site: Site, now = Date.now()): Promise<Facts> {
          FROM ${EVENTS} WHERE ${s30.where} GROUP BY visitor_id) WHERE seen OR again`,
       s30.params,
     ),
+    // The total counts every payer; only the list of sources is cut to the top ten.
     query<{ src: string; n: number; total: number }>(
       `SELECT src, count() AS n, sum(count()) OVER () AS total FROM (
          SELECT visitor_id, argMinIf(source, ts, ${OPENED_PAGE}) AS src, max(${NEW_SALE}) AS paid, max(${OPENED_PAGE}) AS seen
@@ -251,8 +276,10 @@ export async function facts(site: Site, now = Date.now()): Promise<Facts> {
   };
 }
 
+/** Words in a search that name another way of doing it. */
 export const INSTEAD_RE = '(?i)\\b(alternatives?|vs|versus|instead|replacements?|competitors?|similar to|like)\\b';
 
+/** Searches that brought the site up on Google and name another way (90 days of days Google called final). */
 async function insteadSearches(site: Site, now: number): Promise<Array<{ query: string; impressions: number }> | null> {
   const [has] = await query<{ n: number }>(
     `SELECT count() AS n FROM (SELECT 1 FROM ${GSC} WHERE site_id = {site:String} LIMIT 1)`,
@@ -269,6 +296,7 @@ async function insteadSearches(site: Site, now: number): Promise<Array<{ query: 
   return rows.map((r) => ({ query: r.q, impressions: Number(r.imp) }));
 }
 
+/** The check, from the numbers (null: they couldn't be read right now) and the owner's saved answers. */
 export async function ideaCheck(site: Site, hasGoogle: boolean, f: Facts | null): Promise<IdeaCheck> {
   const answers = await db.all<{ q: string; answer: string; at: number }>(
     'SELECT q, answer, at FROM idea_answers WHERE site_id = ?',
@@ -289,6 +317,7 @@ export async function ideaCheck(site: Site, hasGoogle: boolean, f: Facts | null)
   };
 }
 
+/** Keep (or, with an empty answer, forget) the owner's answer to one question. */
 export async function saveAnswer(siteId: string, q: QuestionId, answer: string, now = Date.now()): Promise<void> {
   const text = answer.trim().slice(0, MAX_ANSWER);
   if (!text) {

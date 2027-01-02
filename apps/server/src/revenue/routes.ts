@@ -42,6 +42,7 @@ import {
 const MAX_WEBHOOK_BYTES = 1_000_000;
 const webhookLimit = new RateLimiter(300, 10);
 
+/** Tells every open dashboard straight away, so a connection made by an agent shows up the same second. */
 export function announceIntegration(siteId: string, provider: string): void {
   publish(siteId, 'setup', { type: 'integration', provider, at: Date.now() });
 }
@@ -50,6 +51,10 @@ export function webhookUrl(i: Pick<Integration, 'id' | 'provider'>): string {
   return `${config.appUrl}/api/webhooks/${i.provider}/${i.id}`;
 }
 
+/**
+ * Where the owner finishes connecting a payment company, in the dashboard: the secret is shown there, never
+ * to an AI.
+ */
 export const paymentSheetUrl = (domain: string, provider: string): string =>
   `${config.appUrl}/?site=${encodeURIComponent(domain)}&view=settings&tab=payments&pay=${encodeURIComponent(provider)}`;
 
@@ -75,8 +80,13 @@ function setupSteps(
   return steps;
 }
 
+/**
+ * A secret we make for a webhook the owner adds by hand. It says its mode, so a test one pasted in live mode
+ * stands out.
+ */
 export const makeSecret = (mode: 'live' | 'test'): string => `${mode}-${randomToken(24)}`;
 
+/** The one fix for a delivery that was turned away, in plain words. */
 function turnedAway(p: Provider, signed: boolean): string {
   if (!signed) {
     return p.id === 'razorpay'
@@ -86,6 +96,10 @@ function turnedAway(p: Provider, signed: boolean): string {
   return `A payment from ${p.name} was turned away: its secret doesn't match the one in RankTape. ${p.setup.secretFix ?? `Copy the ${p.setup.secretLabel} from the webhook in ${p.name} again and paste it here.`}`;
 }
 
+/**
+ * An event that arrived signed, but isn't one we read: the owner picked other events. The fix names the ones
+ * to tick.
+ */
 function ignoredFix(p: Provider, event: string): string {
   return `${p.name} sent ${event}, which isn't a sale. In ${p.name}'s webhook, tick ${p.setup.events.join(', ')}.`;
 }
@@ -97,18 +111,30 @@ export function integrationView(i: Integration) {
     provider: i.provider,
     name: p?.name ?? i.provider,
     status: i.status,
+    /**
+     * our side is set up: the secret is saved and nothing has gone wrong. It says nothing about the payment
+     * company
+     */
     connected: i.status === 'ok' || (i.has_secret && i.status !== 'error'),
     receiving: i.status === 'ok',
     has_secret: i.has_secret,
+    /** a second secret for the payment company's test-mode webhook: what it signs is a test and never counts */
     has_test_secret: i.has_test_secret,
+    /** only the test webhook is set up: test events arrive, no sale can */
     test_only: !i.has_secret && i.has_test_secret,
+    /** the last test event, with what it would have been: proof it works, never counted */
     last_test: lastTest(i.config.lastTest),
+    /** a signed event that isn't a sale arrived last, and what to tick instead */
     ignored: ignoredView(i),
+    /** we made this secret, so the owner can see it again in the dashboard (never an AI) */
     secret_we_made: Boolean(i.config.generated),
+    /** a WooCommerce store linked in one click: we made its webhooks with the key it gave us (never shown) */
     store: storeView(i),
+    /** since when we have been waiting to hear from the payment company (the secret was saved) */
     waiting_since: i.has_secret ? Number(i.config.secretAt) || i.updated_at : null,
     webhook_url: p ? webhookUrl(i) : undefined,
     last_event_at: i.last_event_at,
+    /** the payment company tried to send something before the secret was saved */
     last_attempt_at: Number(i.config.lastAttemptAt) || null,
     events_received: i.events_received,
     test_events: i.test_events,
@@ -135,13 +161,26 @@ function ignoredView(i: Integration): { event: string; at: number; fix: string }
   const v = i.config.ignored as { event?: unknown; at?: unknown } | undefined;
   const p = providerById(i.provider);
   if (!p || !v || typeof v.event !== 'string') return null;
+  // A sale since then means the right event is ticked too.
   if (i.events_received > 0 && (i.last_event_at ?? 0) > Number(v.at)) return null;
   return { event: v.event, at: Number(v.at) || 0, fix: ignoredFix(p, v.event) };
 }
 
+// Webhooks (public; every request must carry a valid signature)
+
+/**
+ * A secret saved, but sealed with an APP_SECRET this server no longer has: only the owner can fix it, by
+ * pasting it again.
+ */
 const cantOpen = (p: { name: string; setup: { secretLabel: string } }) =>
   `We can't open the saved ${p.setup.secretLabel.charAt(0).toLowerCase()}${p.setup.secretLabel.slice(1)} any more, so payments would be turned away. Paste it again from ${p.name}.`;
 
+/**
+ * Is this connection really able to receive payments? Sends one signed event to the public webhook address,
+ * the way the payment company will: from outside, through the front door, past the signature check with the
+ * saved secret. What it can't tell is whether the webhook exists on the payment company's side. Records
+ * nothing.
+ */
 export async function proveConnection(
   i: Integration,
   send: typeof fetch = fetch,
@@ -149,7 +188,9 @@ export async function proveConnection(
   const provider = providerById(i.provider);
   if (!provider) return { ok: false, problem: 'That payment company is no longer supported.' };
   const liveSecret = await integrationSecret(i.id);
+  // Saved, but sealed with an APP_SECRET this server no longer has: only pasting it again fixes it.
   if (!liveSecret && i.has_secret) return { ok: false, problem: cantOpen(provider) };
+  // Only the test webhook set up so far: prove that one.
   const secret = liveSecret ?? (i.has_test_secret ? await integrationTestSecret(i.id) : null);
   if (!secret)
     return {
@@ -185,6 +226,11 @@ export async function proveConnection(
 
 export const webhookRoutes = new Hono();
 
+/**
+ * Whether a webhook address still leads somewhere. An earlier setup can leave a webhook at the payment
+ * company that now points at nothing (the website was removed and added again); the CLI asks here before it
+ * removes one of ours. Reads only, and says nothing beyond yes or no.
+ */
 webhookRoutes.get('/:provider/:id', async (c) => {
   const integration = await getIntegration(c.req.param('id'));
   const connected = Boolean(
@@ -205,6 +251,9 @@ webhookRoutes.post('/:provider/:id', async (c) => {
   const raw = await c.req.text();
   if (raw.length > MAX_WEBHOOK_BYTES) return c.json({ error: 'Too large' }, 413);
 
+  // WooCommerce pings a new webhook with an unsigned "webhook_id=…" body, and keeps re-pinging until one
+  // succeeds. It carries no data; for a store linked in one click, it's written down as the store reaching
+  // us.
   const ping = provider.id === 'woocommerce' ? /^webhook_id=(\d{1,12})$/.exec(raw.trim()) : null;
   if (ping) {
     await notePing(integration, Number(ping[1]));
@@ -216,6 +265,12 @@ webhookRoutes.post('/:provider/:id', async (c) => {
     integration.has_test_secret ? integrationTestSecret(integration.id) : null,
   ]);
   const now = Date.now();
+  // No secret yet: ask the provider to retry later (they retry for hours to days), so nothing is lost. We
+  // can't read it, but now the owner can be told that the webhook exists and that a sale is waiting for them.
+  // A live secret saved but sealed with an APP_SECRET this server no longer has: every real sale is turned
+  // away, so even a connection that worked shows the error, instead of "Connected" or waiting for a secret
+  // that is already there. Pasting it again starts over (saveIntegration). A test secret that can't be opened
+  // never marks the live one broken.
   const liveSealed = !secret && integration.has_secret;
   if (liveSealed) await setIntegrationStatus(integration.id, 'error', cantOpen(provider), now);
   if (!secret && !testSecret) {
@@ -227,9 +282,12 @@ webhookRoutes.post('/:provider/:id', async (c) => {
     return c.json({ error: 'Finish the setup in RankTape: paste the signing secret.' }, 503);
   }
   const headers = c.req.raw.headers;
+  // Signed with the live secret: a real sale. With the test one: the company's test mode, which never counts.
   const live = Boolean(secret && provider.verify(headers, raw, secret, now));
   const signedAsTest = !live && Boolean(testSecret && provider.verify(headers, raw, testSecret, now));
   if (!live && !signedAsTest && liveSealed) {
+    // Most likely a real sale, signed with the live secret we can't open: ask the company to retry, so it
+    // isn't lost once the owner pastes the secret again. The connection already says so (above).
     waitingOnOwner(c.req.raw);
     return c.json({ error: cantOpen(provider) }, 503);
   }
@@ -255,6 +313,7 @@ webhookRoutes.post('/:provider/:id', async (c) => {
 
   const event = provider.eventOf(body, headers);
   if (signedAsTest || isTestEvent(provider.id, body)) {
+    // What it would have been, so the owner sees their own test payment arrive. Nothing is recorded.
     let shown: PaymentEvent | undefined;
     try {
       shown = provider.parse(body, headers, now).find((e) => e.kind !== 'link');
@@ -277,6 +336,8 @@ webhookRoutes.post('/:provider/:id', async (c) => {
       now,
     );
     await markIntegration(integration.id, { ok: true, test: true }, now);
+    // The test works, but real sales are still turned away until the live secret is pasted again: keep saying
+    // so.
     if (liveSealed) await setIntegrationStatus(integration.id, 'error', cantOpen(provider), now);
     announceIntegration(site.id, provider.id);
     return c.json({
@@ -299,6 +360,8 @@ webhookRoutes.post('/:provider/:id', async (c) => {
     return c.json({ ok: true, ignored: true });
   }
   if (!events.length && event && !readsEvent(provider, event)) {
+    // Signed, so the connection works, but it's not an event we read: the owner ticked another one. Say which
+    // to tick.
     await saveIntegration(site.id, provider.id, { config: { ignored: { event: event.slice(0, 80), at: now } } }, now);
     await markIntegration(integration.id, { ok: true, sale: false }, now);
     announceIntegration(site.id, provider.id);
@@ -311,6 +374,7 @@ webhookRoutes.post('/:provider/:id', async (c) => {
       results.push(await recordPayment(site, provider.id, ev));
     }
   } catch (e) {
+    // Storage hiccup: a 500 makes the provider retry; duplicates are ignored on retry.
     console.error('[webhook]', provider.id, site.domain, (e as Error).message);
     return c.json({ error: 'Temporary error, please retry' }, 500);
   }
@@ -319,11 +383,15 @@ webhookRoutes.post('/:provider/:id', async (c) => {
   return c.json({ ok: true, events: results.length, results });
 });
 
+// Site revenue: integrations, report, payments API (authenticated; mounted at /api/sites)
+
 export const revenueRoutes = new Hono<AppEnv>();
 
 export async function syncRevenueSource(site: Site): Promise<void> {
   const payments = (await listIntegrations(site.id)).filter((i) => providerById(i.provider) && i.has_secret);
   const want = payments.length ? 'server' : 'client';
+  // Server-side payments are the source of truth once connected; browser "revenue" calls become plain events
+  // (no double counting).
   if ((site.settings.revenueSource ?? 'client') !== want)
     await updateSite(site.id, { settings: { ...site.settings, revenueSource: want } });
 }
@@ -331,6 +399,8 @@ export async function syncRevenueSource(site: Site): Promise<void> {
 revenueRoutes.get('/:site/integrations', async (c) => {
   const x = await ctx(c);
   const list = (await listIntegrations(x.site.id)).filter((i) => providerById(i.provider));
+  // Anyone who can see this site can already see what's connected (see /revenue). Webhook addresses and setup
+  // details are for admins.
   if (ROLE_RANK[x.role] < ROLE_RANK.admin) {
     return c.json({
       integrations: list.map((i) => ({ provider: i.provider, status: i.status })),
@@ -352,12 +422,19 @@ revenueRoutes.get('/:site/integrations', async (c) => {
   });
 });
 
+/**
+ * Connect a provider. Call once without a secret to get the webhook URL, then again with the secret the
+ * provider shows (the URL never changes). For providers where you choose the secret, pass generate: true and
+ * we create a strong one for you to paste there.
+ */
 revenueRoutes.post('/:site/integrations', async (c) => {
   const x = await ctx(c, 'admin');
   const body = await readJson<{ provider?: string; secret?: string; testSecret?: string; generate?: boolean }>(c);
   const provider = providerById(String(body?.provider ?? ''));
   if (!provider) throw new HttpError(400, `Choose a provider: ${PROVIDERS.map((p) => p.id).join(', ')}`);
   let secret = typeof body?.secret === 'string' ? body.secret.trim() : undefined;
+  // The secret of the company's test-mode (sandbox) webhook: what it signs is shown as a test and never
+  // counts.
   let testSecret = typeof body?.testSecret === 'string' ? body.testSecret.trim() : undefined;
   const had = await integrationFor(x.site.id, provider.id);
   let made = false;
@@ -367,6 +444,8 @@ revenueRoutes.post('/:site/integrations', async (c) => {
         400,
         `${provider.name} creates the secret for you: copy it from ${provider.name} after adding the URL.`,
       );
+    // Asking again keeps the ones already made, so a webhook the owner already saved in the company keeps
+    // working.
     if (!had?.has_secret) secret = makeSecret('live');
     if (TEST_SECRET_WE_MAKE.has(provider.id) && !had?.has_test_secret) testSecret = makeSecret('test');
     made = Boolean(secret || testSecret) || Boolean(had?.config.generated);
@@ -390,8 +469,11 @@ revenueRoutes.post('/:site/integrations', async (c) => {
   announceIntegration(x.site.id, provider.id);
   const url = webhookUrl(integration);
   const sheet = paymentSheetUrl(x.site.domain, provider.id);
+  // A secret we made is shown to the person signed in, never to an AI or a key: it would sit in a chat. The
+  // AI sends the owner to the dashboard, where it's shown (GET …/secret).
   const person = c.get('principal')?.kind === 'user';
   const shown = made && person ? await secretsWeMade(integration) : null;
+  // With a secret saved, say right away whether it works, so nobody has to wait for a sale to find out.
   const proof = pasted ? await proveConnection(integration) : null;
   return c.json(
     {
@@ -414,6 +496,11 @@ async function secretsWeMade(i: Integration): Promise<{ secret: string | null; t
   return { secret, testSecret };
 }
 
+/**
+ * The secrets we made for a webhook the owner adds by hand (Razorpay, Lemon Squeezy, WooCommerce), shown
+ * again to the person signed in: losing the page must not mean starting over. Never to an AI or a key; never
+ * a secret the payment company made (that one is theirs to show).
+ */
 revenueRoutes.get('/:site/integrations/:id/secret', async (c) => {
   const x = await ctx(c, 'admin');
   personOnly(c, 'see a webhook secret');
@@ -436,6 +523,7 @@ revenueRoutes.post('/:site/integrations/:id/test', async (c) => {
 revenueRoutes.delete('/:site/integrations/:id', async (c) => {
   const x = await ctx(c, 'admin');
   const gone = await getIntegration(c.req.param('id'));
+  // Webhooks we made in a store come out with the connection.
   if (gone && gone.site_id === x.site.id) await unlinkStore(gone);
   if (!(await deleteIntegration(x.site.id, c.req.param('id')))) throw new HttpError(404, 'Not found');
   await syncRevenueSource(getSite(x.site.id)!);
@@ -453,6 +541,7 @@ revenueRoutes.get('/:site/revenue', async (c) => {
     revenueReport(x.site, x.period.from.getTime(), x.period.to.getTime(), held),
   ]);
   const integrations = all.filter((i) => providerById(i.provider));
+  // Outside the team, money is totals only: no single payment, and nothing about how payments are connected.
   const guest = Boolean(c.get('guest'));
   return c.json({
     ...report,
@@ -479,6 +568,13 @@ revenueRoutes.get('/:site/revenue', async (c) => {
   });
 });
 
+/**
+ * Every payment with who made it and where they came from: the visit it came from (place, device, the page
+ * that sent them), and the customer's money in all. ?source= or ?channel= lists one source's payments
+ * ("Unattributed": none). Any detail of the visit lists only its payments too (?country=CH,
+ * ?entry_path=/pricing; empty: payments without it), the same money a dashboard row shows, since a payment's
+ * report row is built from that visit (attribution.ts).
+ */
 revenueRoutes.get('/:site/payments', async (c) => {
   const x = await ctx(c, 'member');
   const limit = Math.min(Math.max(Number(c.req.query('limit')) || 50, 1), 200);
@@ -486,6 +582,7 @@ revenueRoutes.get('/:site/payments', async (c) => {
   const source = c.req.query('source');
   const channel = c.req.query('channel');
   const only = [
+    // Payments not tied to a visit are filed as "Unattributed" (older ones have no source at all).
     source === undefined
       ? ''
       : source === 'Unattributed'
@@ -505,6 +602,7 @@ revenueRoutes.get('/:site/payments', async (c) => {
     const v = c.req.query(k);
     return v === undefined ? [] : [[k, v] as const];
   });
+  // The visit is kept as written (JSON text), so those are matched here, over the period's payments.
   const wide = by.length > 0;
   const rows = await db.all<PaymentListRow>(
     `SELECT p.provider, p.tx_id, p.kind, p.name, p.amount, p.currency, p.amount_site, p.at, p.channel, p.source, p.attributed,
@@ -531,6 +629,10 @@ revenueRoutes.get('/:site/payments', async (c) => {
   return c.json({ payments: kept.map(listed), currency: x.site.currency, limit, offset });
 });
 
+/**
+ * One payment, and who made it: the visit it came from, the customer's money in all, and who they are when
+ * the site said.
+ */
 revenueRoutes.get('/:site/payments/:provider/:tx', async (c) => {
   const x = await ctx(c, 'member');
   const p = await db.get<PaymentListRow & { customer_id: string | null; original_tx: string | null }>(
@@ -548,13 +650,20 @@ revenueRoutes.get('/:site/payments/:provider/:tx', async (c) => {
   const profile = row.user_id ? await getProfile(x.site.id, row.user_id) : null;
   return c.json({
     ...row,
+    // The provider's own pages for this payment and customer (Stripe's ids are the ones its dashboard uses).
     links: p.provider === 'stripe' ? stripeLinks(p.tx_id, p.customer_id) : {},
+    // Who bought, locked: the owner's browser opens it.
     box: profile?.box ?? '',
     roles: profile?.roles ?? [],
     refund_of: p.original_tx,
   });
 });
 
+/**
+ * Record a payment from your own backend (any provider, or none): a write API key is enough. POST
+ * /api/sites/:site/payments {txId, amount, currency, ref?, email?, customerId?, kind?, at?, product?,
+ * subscriptionId?, originalTxId?}
+ */
 revenueRoutes.post('/:site/payments', async (c) => {
   const x = await ctx(c, 'admin');
   const b = await readJson<Record<string, unknown>>(c);
@@ -591,6 +700,7 @@ revenueRoutes.post('/:site/payments', async (c) => {
   return c.json(await recordPayment(x.site, 'api', ev), 201);
 });
 
+/** Remove a payment (e.g. a test purchase) from every report. */
 revenueRoutes.delete('/:site/payments/:provider/:tx', async (c) => {
   const x = await ctx(c, 'admin');
   const provider = c.req.param('provider');
@@ -620,6 +730,7 @@ interface PaymentListRow {
   first_paid_at: number | null;
 }
 
+/** The visit a payment came from, in the words the dashboard shows (never the raw stored row). */
 const TOUCH_FIELDS = [
   'country',
   'region',
@@ -638,6 +749,7 @@ const TOUCH_FIELDS = [
   'user_id',
 ] as const;
 
+/** What a payment can be listed by: the visit details its report row carries. */
 const TOUCH_FILTERS = [
   'country',
   'region',
@@ -673,8 +785,12 @@ function listed(p: PaymentListRow) {
   const { touch: _raw, visitor_id, session_id, ...rest } = p;
   return {
     ...rest,
+    // Only a real visitor and visit: a payment we couldn't tie to one is filed under a stand-in made from the
+    // customer (cus_…) or the payment (pay_…), which has no visits to open (attribution.ts, buildRow).
     visitor_id: visitor_id && !/^(cus|pay)_/.test(visitor_id) ? visitor_id : null,
     session_id: session_id && !/^pay_/.test(session_id) ? session_id : null,
+    // The same playful name as everywhere else ("Calm Robin"), so a payment and a visit read as one person. A
+    // buyer without a visit keeps one name across all their payments, the one on the chart.
     who: visitor_id ? anonName(visitor_id).name : null,
     visit_at: typeof touch.last_ts === 'number' ? touch.last_ts : null,
     ...visit,

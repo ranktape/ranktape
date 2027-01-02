@@ -79,10 +79,15 @@ const Audit = lazyPage(() => import('./pages/Audit'));
 const Grow = lazyPage(() => import('./pages/Grow'));
 const Crawls = lazyPage(() => import('./pages/Crawls'));
 const Settings = lazyPage(() => import('./pages/Settings'));
+// Who is behind a row, a face or a visit: opens at the side of any screen (components/people.tsx).
 const PeopleLayer = lazyPage(() => import('./components/people'));
+// The ring on the button to press: only when a guide's link was opened (?guide=…, components/GuideRing.tsx).
 const GuideRing = lazy(() => import('./components/GuideRing'));
 const Find = lazyPage(() => import('./components/Find'));
 
+// The code of the screen the address bar names is fetched now, beside the sign-in check, not after it and
+// after the list of websites. Only for a browser that was signed in last time: the sign-in page needs none of
+// it.
 const CODE: Partial<Record<View, { warm: () => Promise<unknown>; ready: () => boolean }>> = {
   sites: Sites,
   overview: Home,
@@ -109,19 +114,27 @@ const CODE: Partial<Record<View, { warm: () => Promise<unknown>; ready: () => bo
 if (signedBefore() && window.location.pathname === '/') {
   const asked = new URLSearchParams(window.location.search);
   void (CODE[(asked.get('view') ?? 'overview') as View] ?? Home).warm().catch(() => undefined);
+  // An address that opens someone's visit at the side needs that code too.
   if (['who', 'paid', 'pay', 'visitor', 'session', 'live'].some((k) => asked.has(k)))
     void PeopleLayer.warm().catch(() => undefined);
 }
 
+// Moving to a screen whose code is still on its way keeps the old screen up until it's here (router.ts), so a
+// tab press never blanks the page for a spinner.
 holdUntilReady((view) => {
   const code = CODE[view];
   return code && !code.ready() ? code.warm() : null;
 });
 
+/**
+ * A press is coming (the pointer reached a tab, it has focus, a finger is down): its screen's code starts
+ * now.
+ */
 function warmView(view: View): void {
   void CODE[view]?.warm().catch(() => undefined);
 }
 
+/** What each screen is called, whether it uses the period and filters, and how to draw it. */
 const PAGES: Record<
   View,
   { label: string; period?: boolean; filters?: boolean; page: () => ReactNode; phoneExtra?: () => ReactNode }
@@ -163,8 +176,13 @@ interface SectionDef {
   quiet?: boolean;
 }
 
+/**
+ * Top-level sections: the words in the middle of the top bar. The screens inside each one are the row under
+ * it.
+ */
 const SECTIONS: SectionDef[] = [
   { label: 'Dashboard', hint: 'Visitors and money at a glance', views: ['overview'], icon: 'overview' },
+  // One door to live: the globe. Live pages (clicks on each page) is a switch inside it.
   { label: 'Live', hint: "Who's on your site right now", views: ['live', 'watch'], icon: 'live' },
   { label: 'Sources', hint: 'Where your visitors come from', views: ['sources', 'links'], icon: 'links' },
   {
@@ -181,11 +199,18 @@ const SECTIONS: SectionDef[] = [
     icon: 'visitors',
   },
   { label: 'Grow', hint: 'Get found on Google and in AI answers', views: ['grow', 'seo', 'audit'], icon: 'grow' },
+  // Reached from the account menu, so it doesn't sit in the main row.
   { label: 'Settings', views: ['settings', 'alerts'], icon: 'settings', quiet: true },
 ];
 
+/** Every screen in the order of the top bar and its rows. */
 const ORDER: View[] = SECTIONS.flatMap((s) => s.views);
 
+/**
+ * Which side a new screen comes in from: the side of the tab you chose, so the page and the line under the
+ * tabs move the same way (styles.css .screen-in). The same screen again (another website, another period)
+ * doesn't move.
+ */
 function useArrival(view: View): 'left' | 'right' | undefined {
   const [was, setWas] = useState<{ view: View; from?: 'left' | 'right' }>({ view });
   if (was.view !== view) {
@@ -203,14 +228,17 @@ export function App({ me, reloadMe }: { me: Me | null; reloadMe: () => void }) {
   const one = useData<{ site: Site }>(shareId ? `/api/sites/${shareId}` : null);
   const sites = shareId ? (one.data ? [one.data.site] : null) : list.data;
   const error = shareId ? one.error : list.error;
+  // Several websites and none picked yet (just signed in), or asked for: the page with all of them.
   const allSites =
     !shareId && Boolean(sites?.length) && (route.view === 'sites' || (!route.site && (sites?.length ?? 0) > 1));
   const site = sites?.find((s) => s.id === route.site || s.domain === route.site) ?? sites?.[0];
 
+  // Keep ?site= in the URL so links can be shared.
   useEffect(() => {
     if (site && !allSites && route.site !== site.domain) navigate({ site: site.domain }, { replace: true });
   }, [site, route.site, allSites]);
 
+  // Messages from redirects (email links, Google, billing).
   useEffect(() => {
     const p = route.params;
     if (p.verified) toast('Email confirmed. Thank you!');
@@ -219,12 +247,16 @@ export function App({ me, reloadMe }: { me: Me | null; reloadMe: () => void }) {
     const shown = new Set<string>(['verified', ...(brought ? BROUGHT_PARAMS : [])]);
     if (p.verified || brought)
       navigate({ params: Object.fromEntries(Object.entries(p).filter(([k]) => !shown.has(k))) }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // "Show me on my screen", from their AI or the picture guide. Kept here, not in the address, so it goes
+  // with them from screen to screen; `n` starts the same guide over when its link is pressed again.
   const [guide, setGuide] = useState<{ id: string; n: number; asked: Route } | null>(null);
   const asked = route.params.guide;
   useEffect(() => {
     if (asked === undefined || shareId) return;
+    // An empty one: they asked the search for another place, so the ring of the last one lets go.
     setGuide((g) => (asked ? { id: asked, n: (g?.n ?? 0) + 1, asked: getRoute() } : null));
     const { guide: _, ...rest } = getRoute().params;
     navigate({ params: rest }, { replace: true });
@@ -245,6 +277,8 @@ export function App({ me, reloadMe }: { me: Me | null; reloadMe: () => void }) {
   );
 
   const status = shareId ? one.status : list.status;
+  // A dropped connection or a restart retries by itself (see useData); only a link that is really gone says
+  // so.
   if (error && !sites)
     return shareId && status && status < 500 ? (
       <Centered>This share link is not valid anymore.</Centered>
@@ -340,6 +374,7 @@ function Shell({
   const team = me?.teams?.find((t) => t.id === site.team_id) ?? null;
   const qs = useMemo(() => statsQuery(route), [route]);
   const [chosen, setPro] = usePro(me, reloadMe);
+  // A shared dashboard is the whole of it, and a guide may point at any button RankTape has.
   const pro = chosen || isShare || guided;
   const ctx: AppContext = {
     me,
@@ -361,6 +396,9 @@ function Shell({
     reloadSites,
     reloadMe,
   };
+  // Share links are read-only GETs: hide screens that need an account or a POST (funnels run as POST).
+  // Outside the team: totals only. Live and money show only if the owner turned them on (the server holds the
+  // same line).
   const hidden = new Set<View>(
     isShare
       ? [
@@ -384,12 +422,15 @@ function Shell({
         ]
       : [],
   );
+  // Nothing that can't work: without a Google connection on this server, there's no Google screen (the demo
+  // has sample data).
   if (me?.features && !me.features.googleSearch && !me.features.demo) hidden.add('seo');
   const view: View = hidden.has(route.view) || route.view === 'sites' ? 'overview' : route.view;
   const page = PAGES[view];
   const paused = false;
   const closed = null;
   const shut = paused || closed !== null;
+  // Choosing a payment company has no dates.
   const dated = !shut && Boolean(page.period) && !(view === 'revenue' && route.params.tab === 'connect');
   const filters = !shut && Boolean(page.filters);
   const sections = SECTIONS.map((s) => ({
@@ -399,15 +440,22 @@ function Shell({
   const section = sections.find((s) => s.views.includes(view));
   const live = !shut && (view === 'live' || view === 'watch');
   const from = useArrival(view);
+  // The places inside this section: one row at the top left, the same spot on every screen. Never a list at
+  // the side, never a second row of tabs. On phones every place is in the one menu at the top.
   const groups = !section
     ? []
     : section.label === 'Settings'
       ? settingsPlaces(route, me, site)
       : placeGroups(section, hidden, route, isShare, false, pro);
   const places = groups.flat().length > 1;
+  // Nobody has come yet: dates to choose and a dashboard to share would be about nothing (pages/Home.tsx,
+  // DayOne). The same answer the tiles ask for, so it costs no trip of its own.
   const dayOne =
     useData<Overview>(view === 'overview' && !isShare && !paused ? `${ctx.base}/overview?${qs}` : null).data
       ?.first_visit_at === null;
+  // Phones keep only what the page is narrowed to here: the places, the dates and the filter have their own
+  // line (PhoneShell.tsx). A shared dashboard has no bar at the bottom, so there this row is the same
+  // everywhere.
   const phoneControls = isShare ? Boolean(dated || filters || places) : filters && narrowed(route);
   const notOnPhones = isShare ? '' : 'max-lg:hidden';
   const home = view === 'overview';
@@ -417,6 +465,8 @@ function Shell({
     extra: !shut && Boolean(page.phoneExtra),
   };
 
+  // Phones: the main places in the bar at the bottom. Simple's four are all there is; in Pro the rest stands
+  // behind "More".
   const askedView = useAskedRoute().view;
   const at = sections.find((s) => s.views.includes(askedView))?.label ?? section?.label;
   const inBar = (s: SectionDef) => (pro ? IN_BAR.includes(s.label) : !s.quiet);
@@ -455,6 +505,7 @@ function Shell({
       }
     : undefined;
 
+  // Asked once, when somebody's website has just been connected and its dashboard is in front of them.
   const askTour =
     Boolean(me?.user) && !me!.user!.toured && !isDemo && !isShare && !guided && !paused && view === 'overview';
   const [again, setAgain] = useState(0);
@@ -467,6 +518,7 @@ function Shell({
     tabPlace(`${page.label} · ${site.name} · RankTape`);
   }, [page.label, site.name]);
 
+  // One screen failing never takes the top bar with it, and moving to another screen always works.
   const screen = `${site.id}:${view}`;
   const body = (
     <Guard resetKey={screen} name={view}>
@@ -491,6 +543,8 @@ function Shell({
     </Guard>
   );
 
+  // Left: where you are. Right: the dates, always in the same corner. The dashboard has both in its own top
+  // (components/Hero.tsx); there this row is only what it is narrowed to, and the way back.
   const controls = !dayOne && !paused && (home ? narrowed(route) : dated || filters || places) && (
     <div
       className={`mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 lg:flex-nowrap ${phoneControls ? '' : 'max-lg:hidden'}`}
@@ -540,6 +594,8 @@ function Shell({
           )}
           {!live && <Banners />}
           {live ? (
+            // It lays itself out over the whole window; `main` only tells a screen reader where the page
+            // begins.
             <main className="contents">
               <Guard resetKey={screen} name={view}>
                 <Suspense fallback={<Loading />}>
@@ -578,6 +634,12 @@ function Shell({
   );
 }
 
+/**
+ * The top is part of the page, not a bar: your website on the left, the sections in the middle, you on the
+ * right. The section you're on is bold, with a line of ink under it that moves to the next one you press
+ * (arrow keys walk along the words). Pause on a word and everything inside that section opens under it, in
+ * plain words (components/nav.tsx).
+ */
 function TopBar({
   sections,
   current,
@@ -592,6 +654,7 @@ function TopBar({
   const { isShare, route, pro, site } = useApp();
   const row = useGlide<HTMLElement>('line');
   const words = sections.filter((s) => !s.quiet);
+  // The selection follows the press at once, even while the next screen's code is still arriving.
   const asked = useAskedRoute();
   const here = sections.find((s) => s.views.includes(asked.view))?.label ?? current;
   const { word, gone, sheet, open } = useNavSheet(
@@ -676,10 +739,22 @@ function TopBar({
   );
 }
 
+/**
+ * Simple's menu is pictures: a word shows when somebody points at one (styles.css, data-name). Live is the
+ * Earth it opens.
+ */
 const PICTURE: Record<string, string> = { Live: 'globe', Money: 'money' };
+/**
+ * Pro's keys in the bar at the bottom of a phone, in their order, and the settings that stand beside the
+ * other places behind "More".
+ */
 const IN_BAR = ['Dashboard', 'Live', 'Grow', 'People'];
 const IN_MORE: ReadonlySet<string> = new Set(['site', 'ai', 'alerts']);
 
+/**
+ * Search, beside you: a glass in the same quiet ink as the words of the menu. ⌘K, Ctrl K or "/" opens it from
+ * anywhere. The panel's code comes when the pointer nears, so the page never carries it.
+ */
 function FindButton() {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -724,6 +799,10 @@ function FindButton() {
   );
 }
 
+/**
+ * Our mark, then a slash, then your website: where you are, read like a path. The mark leads to all your
+ * websites.
+ */
 function MarkButton() {
   return (
     <>
@@ -743,8 +822,10 @@ function MarkButton() {
   );
 }
 
+/** People's places, grouped the way an owner asks: who came, what they did, who came back. */
 const PEOPLE_GROUPS: View[][] = [['visitors', 'onboarded'], ['journeys', 'behaviour'], ['retention']];
 
+/** What each screen answers, in a few plain words. */
 const LINES: Partial<Record<View, string>> = {
   sources: 'Who sends people to you',
   links: 'Links you share, counted',
@@ -760,6 +841,7 @@ const LINES: Partial<Record<View, string>> = {
   retention: 'Who comes back, week after week',
 };
 
+/** A section's places, in groups. Live's second screen is a switch on the globe itself, so Live is one place. */
 function placeGroups(
   section: SectionDef,
   hidden: Set<View>,
@@ -782,6 +864,8 @@ function placeGroups(
         p.view === 'grow' ? navigate({ view: 'grow', params: { tab: p.id } }) : navigate({ view: p.view, params: {} }),
     });
     if (!pro) {
+      // Simple: the few somebody new needs, none of them closed, and the one they are on if they came to
+      // another.
       const all = GROW_BUNCHES.flatMap((b) => b.places).filter((p) => !hidden.has(p.view));
       const few = GROW_IN_SIMPLE.flatMap((id) => all.filter((p) => p.id === id));
       const here = all.find((p) => inGrow && p.id === current && !few.includes(p));
@@ -799,6 +883,8 @@ function placeGroups(
     ).filter((g) => g.length);
   }
   if (section.label === 'Money') {
+    // Revenue's own parts are places too, so Money has one list instead of a row of tabs over another row of
+    // tabs.
     const tab = route.params.tab ?? 'overview';
     const rev = route.view === 'revenue';
     const money: Place[] = hidden.has('revenue')
@@ -812,6 +898,7 @@ function placeGroups(
             active: rev && tab === 'overview',
             go: () => navigate({ view: 'revenue', params: {} }),
           },
+          // Single payments and connections are the team's own, even when money totals are shared.
           ...(guest
             ? []
             : [
@@ -864,6 +951,10 @@ function placeGroups(
   );
 }
 
+/**
+ * Live's two screens. On the globe itself a switch moves between them, so phones and the row show Live as one
+ * place.
+ */
 function livePlaces(route: Route, hidden: Set<View>, basic: boolean): Place[][] {
   const at = (v: View, label: string, line: string, icon: string): Place => ({
     key: v,
@@ -881,6 +972,7 @@ function livePlaces(route: Route, hidden: Set<View>, basic: boolean): Place[][] 
   ];
 }
 
+/** Everything inside Settings, as places, in its bunches. */
 function settingsPlaces(route: Route, me: Me | null, site: Site): Place[][] {
   const open = route.view === 'alerts' ? 'alerts' : (route.params.tab ?? 'site');
   const here = route.view === 'settings' || route.view === 'alerts';
@@ -904,6 +996,10 @@ function settingsPlaces(route: Route, me: Me | null, site: Site): Place[][] {
   ).filter((g) => g.length);
 }
 
+/**
+ * The connection dropped: one calm line says so, and goes the moment it's back. Nothing else changes: what is
+ * on screen stays, and every card catches up by itself (api.ts listens for the same moment).
+ */
 function OfflineLine() {
   const [off, setOff] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
   useEffect(() => {
@@ -928,6 +1024,7 @@ function OfflineLine() {
   );
 }
 
+/** Things that live around every screen. Needs the app context, so it sits inside the provider. */
 function Frame({ isShare, children }: { isShare: boolean; children: ReactNode }) {
   const { route, site } = useApp();
   const { moment, aiSeen, more, clear } = useMoments(!isShare && !site.paused);
@@ -941,6 +1038,7 @@ function Frame({ isShare, children }: { isShare: boolean; children: ReactNode })
 }
 
 function Loading() {
+  // While the loading logo is still up, it is the only thing showing: no spinner on top of it.
   if (booting()) return null;
   return (
     <div className="grid h-60 place-items-center text-ink-2">
@@ -949,6 +1047,10 @@ function Loading() {
   );
 }
 
+/**
+ * Marks the first real screen: the loading logo goes, and every page's code is fetched ahead in the
+ * background.
+ */
 function Shown() {
   useEffect(() => {
     bootDone();
@@ -959,10 +1061,15 @@ function Shown() {
   return null;
 }
 
+/**
+ * The moment someone arrives from an AI chat or pays, it shows wherever you are in the dashboard: a small
+ * card at the bottom left. Press it to go there. This is the reward for keeping the tab open.
+ */
 function useMoments(enabled: boolean) {
   const { base, site } = useApp();
   const [moment, setMoment] = useState<Moment | null>(null);
   const [aiSeen, setAiSeen] = useState(0);
+  // How many happened while the tab was in the background: the card says so when the person is back.
   const [missed, setMissed] = useState(0);
   useLiveEvent<
     Array<{
@@ -995,12 +1102,15 @@ function useMoments(enabled: boolean) {
       }
       if (!m) continue;
       setMoment(m);
+      // Nobody is looking at this tab: its name says what happened, so it can be seen from another tab. One
+      // that arrives while the card still says "+1 more" joins that count, so the card never says too few.
       const unseen = tabNews(momentWords(m, site.currency));
       setMissed((n) => (unseen || n ? n + 1 : 0));
     }
   });
   useEffect(() => {
     if (!moment) return;
+    // The card waits for the person: its six seconds only run while the tab is in front.
     let t: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {
       clearTimeout(t);
@@ -1028,6 +1138,10 @@ function useMoments(enabled: boolean) {
   };
 }
 
+/**
+ * A moment in a few words, for the tab's name. No icon there to say what the number is, so a sale says
+ * "sale".
+ */
 const momentWords = (m: Moment, currency: string) =>
   m.kind === 'money' ? `${money(m.amount ?? 0, m.currency || currency)} sale` : `${m.source} sent someone`;
 
@@ -1072,6 +1186,7 @@ function MomentCard({ m, more, onClose }: { m: Moment; more: number; onClose: ()
   );
 }
 
+/** The AI key's LED lights up when someone just arrived from an AI chat. */
 function AiPing() {
   const seen = useContext(MomentCtx);
   return (
@@ -1079,11 +1194,12 @@ function AiPing() {
       className={`led ${seen ? 'on' : ''}`}
       aria-hidden
       key={seen}
-      style={seen ? { animation: 'omh-pop-in .4s ease-out both' } : undefined}
+      style={seen ? { animation: 'rt-pop-in .4s ease-out both' } : undefined}
     />
   );
 }
 
+/** On the Live key: how many people are on the site right now, and an LED that's lit while anyone is. */
 function LiveKeyCount() {
   const live = useOnline();
   const n = live.data?.visitors ?? 0;
@@ -1193,6 +1309,8 @@ function AccountButton({ onTour }: { onTour: () => void }) {
           { label: 'Site settings', icon: 'settings', run: () => go('settings') },
           { label: 'Connect AI', icon: 'ai', run: () => go('settings', { tab: 'ai' }) },
           { label: 'Alerts', icon: 'alerts', run: () => go('alerts') },
+          // The picture guide (apps/server/src/guide): every screen, step by step. Beside the dashboard, so
+          // nothing is lost here.
           { label: 'How to', icon: 'info', run: () => void window.open('/how', '_blank', 'noopener') },
           { label: 'Short tour', icon: 'play', run: onTour },
         ],
@@ -1209,7 +1327,6 @@ function Banners() {
   const { me, isDemo, isShare, reloadMe } = useApp();
   const [hideVerify, setHideVerify] = useState(false);
   const u = me?.user;
-  const open = me?.features.signup;
   if (isShare) return null;
   const out: ReactNode[] = [];
   if (isDemo) {
@@ -1219,22 +1336,13 @@ function Banners() {
           <b className="font-semibold">{'Live demo'}</b>{' '}
           <span className="hidden text-muted sm:inline">· {'Look around; changes are turned off.'}</span>
         </span>
-        {open === undefined ? null : !open ? (
-          <a
-            href="https://ranktape.com/waitlist/"
-            className="press inline-flex h-9 shrink-0 items-center rounded-xl bg-s1 px-3.5 text-[15px] font-medium text-on-s1"
-          >
-            Join the waitlist
-          </a>
-        ) : (
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => void send('POST', '/api/auth/logout').finally(() => (window.location.href = '/?signup=1'))}
-          >
-            Start free
-          </Button>
-        )}
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() => void send('POST', '/api/auth/logout').finally(() => (window.location.href = '/'))}
+        >
+          Sign in
+        </Button>
       </Banner>,
     );
   }

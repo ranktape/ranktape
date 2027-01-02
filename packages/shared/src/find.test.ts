@@ -64,6 +64,7 @@ describe('the search bar', () => {
   });
   test('a screen that can be narrowed is; one that would hide it is not', () => {
     expect(first('paths from brazil')!.go).toMatchObject({ view: 'journeys', filters: { country: 'BR' } });
+    // The Money screen has dates but nowhere to show a country: the dashboard has both.
     expect(first('sales from germany')!.go).toMatchObject({ view: 'overview', filters: { country: 'DE' } });
     expect(first('sales last month')!.go).toMatchObject({ view: 'revenue', period: 'lastmonth' });
   });
@@ -80,6 +81,7 @@ describe('the search bar', () => {
     expect(first('vercle')!.key).toBe('connect-vercel');
     expect(first('vercle', { ...own, releases: true })!.key).toBe('before-after');
     expect(findAnything('vercel', { releases: true })[1]!.key).toBe('connect-vercel');
+    // Who says "connect", even misspelt, means it.
     expect(first('conect vercel', { ...own, releases: true })!.key).toBe('connect-vercel');
   });
   test('one thing on a screen is ringed; a whole screen is not', () => {

@@ -4,6 +4,10 @@ import { createApp } from '../app';
 import { createSite, updateSite, type Site } from '../db/app';
 import { badgeOf, cleanWidgetSettings, dpBadge, WIDGET_DEFAULTS } from './widget';
 
+/**
+ * The badge with a domain's performance tells everybody how many people come: nobody but the owner may switch
+ * it on.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const open = (path: string) => app.fetch(new Request(`http://localhost:3300${path}`));
 let site: Site;
@@ -25,6 +29,7 @@ describe('the Domain Performance badge', () => {
     expect((await open('/verified/badge.example')).status).toBe(404);
   });
 
+  // There is no database in these tests.
   test('switched on while the database is away, it is still a picture, with no number made up, and nobody keeps it', async () => {
     await show(true);
     const r = await open(new URL(badgeOf(site).picture).pathname);

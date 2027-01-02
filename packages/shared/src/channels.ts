@@ -1,7 +1,26 @@
 import type { Channel } from './types';
 
+/**
+ * Where did this visit come from? We use every clue a visit carries, because browsers and apps often hide the
+ * referrer:
+ *   1. a tag on the link (utm_source, ref…)
+ *   2. the referrer (the page, or on Android the app, that sent them)
+ *   3. the in-app browser they are in (Instagram, TikTok, LinkedIn…)
+ *   4. a click id the platform added to the link (fbclid, gclid…)
+ */
+
+/**
+ * How we know the source, so the dashboard can say so. 'link' (one of the site's tracked links) is set by the
+ * ingest.
+ */
+/**
+ * 'reopen': no trail, and the page was reloaded or brought back by the browser (a tab left open), not newly
+ * arrived at.
+ */
+/** 'sent': no trail, but the browser told the site's server that a link on another website opened the page. */
 export type SourceVia = 'link' | 'tag' | 'referrer' | 'app' | 'in_app' | 'click_id' | 'reopen' | 'sent' | '';
 
+/** AI assistants and answer engines that send visitors (referrer host → engine name). */
 const AI_HOSTS: Array<[string, string]> = [
   ['chatgpt.com', 'ChatGPT'],
   ['chat.openai.com', 'ChatGPT'],
@@ -36,6 +55,7 @@ const AI_HOSTS: Array<[string, string]> = [
   ['genspark.ai', 'Genspark'],
   ['notebooklm.google.com', 'NotebookLM'],
   ['aistudio.google.com', 'Google AI Studio'],
+  // Copilot in the Edge sidebar.
   ['edgeservices.bing.com', 'Copilot'],
   ['iask.ai', 'iAsk'],
   ['lmarena.ai', 'LMArena'],
@@ -46,6 +66,10 @@ const AI_HOSTS: Array<[string, string]> = [
   ['alice.yandex.ru', 'Alice'],
 ];
 
+/**
+ * AI apps on Android name themselves in the referrer ("android-app://com.anthropic.claude"), like other apps
+ * do. Only package names checked against each app's store listing.
+ */
 const AI_ANDROID_APPS: Record<string, string> = {
   'com.openai.chatgpt': 'ChatGPT',
   'com.anthropic.claude': 'Claude',
@@ -59,6 +83,7 @@ const AI_ANDROID_APPS: Record<string, string> = {
   'com.moonshot.kimichat': 'Kimi',
 };
 
+/** utm_source values that AI tools add to links (ChatGPT adds utm_source=chatgpt.com). */
 const AI_UTM: Array<[RegExp, string]> = [
   [/^(chat\.?gpt(\.com)?|chat\.openai(\.com)?|openai(\.com)?)$/, 'ChatGPT'],
   [/^perplexity(\.ai)?$/, 'Perplexity'],
@@ -75,6 +100,7 @@ const AI_UTM: Array<[RegExp, string]> = [
 ];
 
 const SEARCH_HOSTS: Array<[RegExp, string]> = [
+  // Google Search only: Docs, Drive, Maps and the rest are in GOOGLE_APPS below.
   [/^(images\.|encrypted\.|cse\.|lens\.|ipv4\.|ipv6\.)?google\.[a-z.]+$/, 'Google'],
   [/^news\.google\.[a-z.]+$/, 'Google News'],
   [/^scholar\.google\.[a-z.]+$/, 'Google Scholar'],
@@ -93,6 +119,7 @@ const SEARCH_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)sogou\.com$/, 'Sogou'],
 ];
 
+/** Google products that are not search: a link in a Google Doc is not organic search. */
 const GOOGLE_APPS: Record<string, string> = {
   docs: 'Google Docs',
   drive: 'Google Drive',
@@ -160,6 +187,7 @@ const SOCIAL_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)(linktr\.ee|linktree\.com)$/, 'Linktree'],
 ];
 
+/** Webmail, and the click-tracking and web-version pages of newsletter tools. */
 const EMAIL_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)mail\.google\.com$/, 'Gmail'],
   [/(^|\.)(outlook\.live\.com|outlook\.office\.com|outlook\.office365\.com|outlook\.cloud\.microsoft)$/, 'Outlook'],
@@ -184,6 +212,7 @@ const EMAIL_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)createsend[0-9]*\.com$/, 'Campaign Monitor'],
 ];
 
+/** Well-known sites that are plain referrals but deserve a proper name and logo. */
 const REFERRAL_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)wikipedia\.org$/, 'Wikipedia'],
   [/(^|\.)(notion\.so|notion\.site|notion\.com)$/, 'Notion'],
@@ -192,6 +221,10 @@ const REFERRAL_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)zoom\.us$/, 'Zoom'],
 ];
 
+/**
+ * Pages people pass through while paying or signing in. Coming back from them is not a new source: a sale
+ * must not be credited to "checkout.stripe.com".
+ */
 const PASS_THROUGH: RegExp[] = [
   /(^|\.)(checkout|billing|buy|pay|invoice|connect|hooks|js)\.stripe\.com$/,
   /(^|\.)paypal\.com$/,
@@ -210,10 +243,15 @@ const PASS_THROUGH: RegExp[] = [
   /(^|\.)(auth0\.com|clerk\.accounts\.dev|clerk\.com|okta\.com|onelogin\.com|workos\.com)$/,
 ];
 
+/** Ad clicks that arrive with no click id, only the ad network's own page as referrer. */
 const AD_HOSTS = /(^|\.)(googleadservices\.com|googlesyndication\.com|doubleclick\.net)$/;
 
 export type SourceKind = 'social' | 'search' | 'email';
 
+/**
+ * Android tells the browser which app opened a link ("android-app://com.linkedin.android"). The referrer is
+ * then an app package, not a website. Keys are lowercase.
+ */
 const ANDROID_APPS: Record<string, [string, SourceKind]> = {
   'com.twitter.android': ['X (Twitter)', 'social'],
   'com.twitter.android.lite': ['X (Twitter)', 'social'],
@@ -260,8 +298,14 @@ const ANDROID_APPS: Record<string, [string, SourceKind]> = {
   'com.duckduckgo.mobile.android': ['DuckDuckGo', 'search'],
 };
 
+/** The address a platform puts in front of every link it shows: the referrer people never recognise. */
 const LINK_WRAPPERS = /^(t\.co|lnkd\.in|lm?\.facebook\.com|l\.(instagram|threads|messenger)\.com|out\.reddit\.com)$/;
 
+/**
+ * Who sent a visitor, the way a person says it: "LinkedIn app" for com.linkedin.android, "X (Twitter)" for
+ * t.co, and the address itself for a website. `brand` is the name its logo goes by, or null when the address
+ * says it best.
+ */
 export function senderName(host: string): { name: string; brand: string | null } {
   const h = host.toLowerCase();
   const app = ANDROID_APPS[h];
@@ -270,6 +314,7 @@ export function senderName(host: string): { name: string; brand: string | null }
   return wrapped ? { name: wrapped, brand: wrapped } : { name: host, brand: null };
 }
 
+/** Apps with their own browser mark themselves in the user agent. Order matters: Threads also says Instagram. */
 const IN_APP_BROWSERS: Array<[RegExp, string, SourceKind]> = [
   [/\bBarcelona/i, 'Threads', 'social'],
   [/\bInstagram/i, 'Instagram', 'social'],
@@ -287,18 +332,25 @@ const IN_APP_BROWSERS: Array<[RegExp, string, SourceKind]> = [
   [/\bKAKAOTALK/i, 'KakaoTalk', 'social'],
   [/\bVKAndroidApp\b|com\.vk\.vkclient/i, 'VK', 'social'],
   [/\bWeibo\b/i, 'Weibo', 'social'],
+  // The messenger says "QQ/9.0"; the QQ browser says "MQQBrowser/…" and is a browser, not a place.
   [/\bQQ\/\d/, 'QQ', 'social'],
   [/\bZalo\b/, 'Zalo', 'social'],
   [/\bGSA\//, 'Google app', 'search'],
 ];
 
+/** The app whose built-in browser this is, if any. */
 export function inAppBrowser(ua: string): { name: string; kind: SourceKind } | null {
   for (const [re, name, kind] of IN_APP_BROWSERS) if (re.test(ua)) return { name, kind };
   return null;
 }
 
+/** What a click id on the link says about where the visitor clicked. */
 export interface ClickHint {
   name: string;
+  /**
+   * ads: decides the channel on its own. social, email, search: only used when nothing else names a source.
+   * ai: Google's own mark.
+   */
   kind: 'paid_search' | 'paid_social' | 'display' | 'social' | 'email' | 'search' | 'ai';
 }
 
@@ -318,6 +370,7 @@ const CLICK_PARAMS: Array<[string[], ClickHint]> = [
   [['epik'], { name: 'Pinterest Ads', kind: 'paid_social' }],
   [['rdt_cid'], { name: 'Reddit Ads', kind: 'paid_social' }],
   [['qclid'], { name: 'Quora Ads', kind: 'paid_social' }],
+  // Meta adds fbclid to every outbound link, paid or not.
   [['fbclid'], { name: 'Facebook', kind: 'social' }],
   [['igshid', 'igsh'], { name: 'Instagram', kind: 'social' }],
   [['mc_cid', 'mc_eid'], { name: 'Mailchimp', kind: 'email' }],
@@ -325,6 +378,7 @@ const CLICK_PARAMS: Array<[string[], ClickHint]> = [
   [['mkt_tok'], { name: 'Marketo', kind: 'email' }],
   [['ck_subscriber_id'], { name: 'Kit', kind: 'email' }],
   [['_kx', '_ke'], { name: 'Klaviyo', kind: 'email' }],
+  // Email tools that put their own id on the links in what they send.
   [['vgo_ee'], { name: 'ActiveCampaign', kind: 'email' }],
   [['ml_subscriber', 'ml_subscriber_hash'], { name: 'MailerLite', kind: 'email' }],
   [['_bhlid'], { name: 'beehiiv', kind: 'email' }],
@@ -339,10 +393,13 @@ const CLICK_PARAMS: Array<[string[], ClickHint]> = [
   [['trk_contact', 'trk_msg'], { name: 'Listrak', kind: 'email' }],
   [['sc_eh', 'sc_llid'], { name: 'Emarsys', kind: 'email' }],
   [['_cio_id'], { name: 'Customer.io', kind: 'email' }],
+  // Search engines mark some of their own unpaid results: when the browser hides where it was, the id still
+  // says.
   [['srsltid'], { name: 'Google', kind: 'search' }],
   [['ysclid'], { name: 'Yandex', kind: 'search' }],
 ];
 
+/** Affiliate programs: the value is the partner's code, or a click id we can only name by network. */
 const AFFILIATE_PARAMS: Array<[string, string | null]> = [
   ['fpr', null],
   ['aff', null],
@@ -356,6 +413,10 @@ const AFFILIATE_PARAMS: Array<[string, string | null]> = [
   ['awc', 'Awin'],
 ];
 
+/**
+ * Canonical names for common utm_source / ref values, so "x", "twitter" and t.co all show as one source. kind
+ * decides the channel when there is no utm_medium.
+ */
 const SOURCE_ALIASES: Record<string, [string, SourceKind]> = {};
 function alias(name: string, kind: SourceKind, ...keys: string[]) {
   for (const k of keys) SOURCE_ALIASES[k] = [name, kind];
@@ -424,6 +485,7 @@ alias('Klaviyo', 'email', 'klaviyo');
 alias('SendGrid', 'email', 'sendgrid');
 alias('Brevo', 'email', 'brevo');
 
+/** Canonical display name for a utm_source value (or the value itself). */
 export function canonicalSource(src: string): string {
   return SOURCE_ALIASES[src.toLowerCase().trim()]?.[0] ?? src.trim();
 }
@@ -440,22 +502,39 @@ export interface TrafficInput {
   referrer?: string | null;
   pageHost: string;
   utm: Utm;
+  /** click id found on the link */
   click?: ClickHint | null;
+  /** affiliate partner code or network found on the link */
   affiliate?: string;
+  /** the visitor's user agent, to spot in-app browsers */
   ua?: string;
+  /**
+   * What the user agent said about an in-app browser, read already: a recorded visit (the flight recorder)
+   * keeps this and never the browser string. null: not an in-app browser. Used only when there is no ua.
+   */
   app?: { name: string; kind: SourceKind } | null;
+  /** set by the tracker for in-app browsers that only the page itself can detect (Telegram) */
   inApp?: string;
+  /** the exact words the link pointed at (a #:~:text= link), read by the tracker */
   pointed?: string;
+  /** the page was reloaded or brought back by the browser (a tab left open), as the tracker saw it */
   reopened?: boolean;
+  /**
+   * a link on another website opened the page and hides which one: the browser's own word, heard by the
+   * site's server
+   */
   sent?: boolean;
 }
 
 export interface Traffic {
   channel: Channel;
+  /** human-friendly source name: "Google", "ChatGPT", "Reddit", or a host / utm_source */
   source: string;
+  /** AI engine name when channel = ai_search, else '' */
   aiEngine: string;
   referrerHost: string;
   referrerPath: string;
+  /** how we know */
   via: SourceVia;
 }
 
@@ -483,6 +562,10 @@ function isPassThrough(host: string, path: string): boolean {
   return PASS_THROUGH.some((re) => re.test(host));
 }
 
+/**
+ * Decide which marketing channel a visit came from. Order matters: AI > paid > email > search > social >
+ * referral.
+ */
 export function classifyTraffic(input: TrafficInput): Traffic {
   let referrerHost = '';
   let referrerPath = '';
@@ -506,10 +589,12 @@ export function classifyTraffic(input: TrafficInput): Traffic {
   const med = (input.utm.medium || '').toLowerCase().trim();
   const tagged = Boolean(src || med || input.utm.campaign);
 
+  // Same-site navigation, or coming back from a payment or sign-in page.
   if (!src && referrerHost && !isApp && (referrerHost === pageHost || isPassThrough(referrerHost, referrerPath))) {
     return { channel: 'internal', source: '', aiEngine: '', referrerHost, referrerPath, via: '' };
   }
 
+  // With no referrer and no tag, the app the visitor is in tells us where the link was.
   const named =
     !referrerHost && !src
       ? input.inApp
@@ -544,6 +629,7 @@ export function classifyTraffic(input: TrafficInput): Traffic {
     via,
   });
 
+  // 1) AI search: referrer host, the AI app on a phone, or utm_source set by the AI tool (its name, or its address).
   const aiFromHost = referrerHost && !isApp ? aiEngineForHost(referrerHost) : null;
   const aiFromApp = isApp ? (AI_ANDROID_APPS[referrerHost] ?? null) : null;
   const aiFromUtm = src
@@ -552,6 +638,9 @@ export function classifyTraffic(input: TrafficInput): Traffic {
   const ai = aiFromHost ?? aiFromApp ?? aiFromUtm;
   if (ai) return done('ai_search', ai, ai);
 
+  // Google's AI answers (AI Mode, AI Overviews) link to the exact words they quote, and so do its highlighted
+  // answers. Google itself only ever sends its own address, so those words are the one sign the click came
+  // from an answer.
   const fromGoogle =
     (referrerHost && !isApp && /^google\.[a-z.]+$/.test(referrerHost)) ||
     app?.[0] === 'Google app' ||
@@ -563,6 +652,8 @@ export function classifyTraffic(input: TrafficInput): Traffic {
     click.kind !== 'search' &&
     click.kind !== 'ai';
   if (input.pointed && fromGoogle && !tagged && !adClick) return done('ai_search', 'Google AI', 'Google AI');
+  // Google's own mark says it outright, also when the browser hides where the click was. An address copied
+  // with the mark and posted somewhere is that place's visit.
   if (click?.kind === 'ai' && (fromGoogle || (!referrerHost && !src && !named)))
     return done('ai_search', 'Google AI', 'Google AI');
 
@@ -594,6 +685,7 @@ export function classifyTraffic(input: TrafficInput): Traffic {
     ? (srcSearch ?? srcSocial ?? srcEmail ?? input.utm.source!.trim())
     : (searchName ?? socialName ?? emailName ?? referralName ?? referrerHost ?? '') || (named?.name ?? '');
 
+  // 2) Paid traffic (utm_medium or click ids).
   const paidMedium = /^(cpc|ppc|paid|paidsearch|paid[-_ ]search|sem|search[-_ ]ads?)$/.test(med);
   const paidSocialMedium = /^(paidsocial|paid[-_ ]social|social[-_ ]paid|social[-_ ]ads?|paid[-_ ]?meta)$/.test(med);
   if (paidSocialMedium || click?.kind === 'paid_social' || (paidMedium && (srcSocial || socialName))) {
@@ -612,10 +704,12 @@ export function classifyTraffic(input: TrafficInput): Traffic {
     return done('affiliate', input.affiliate ? `Affiliate · ${input.affiliate}` : sourceName || 'Affiliate');
   }
 
+  // 3) Offline: QR codes, print, events.
   if (/^(qr|qr[-_ ]?code|print|offline|flyer|poster|ooh|event|packaging)$/.test(med)) {
     return done('offline', sourceName || 'Offline');
   }
 
+  // 4) Email.
   if (
     /^(e-?mail|newsletter)$/.test(med) ||
     /newsletter/.test(src) ||
@@ -626,6 +720,7 @@ export function classifyTraffic(input: TrafficInput): Traffic {
     return done('email', sourceName || clickNames?.name || 'Email');
   }
 
+  // 5) Organic search & social (utm_medium=video counts as social).
   if (searchName || srcSearch || /^organic$/.test(med) || named?.kind === 'search' || clickNames?.kind === 'search') {
     return done('organic_search', srcSearch ?? searchName ?? (sourceName || clickNames?.name || ''));
   }
@@ -639,9 +734,14 @@ export function classifyTraffic(input: TrafficInput): Traffic {
     return done('organic_social', srcSocial ?? socialName ?? (sourceName || clickNames?.name || ''));
   }
 
+  // 6) Anything else with a referrer or utm_source is a referral.
   if (referrerHost || src) {
     return done('referral', sourceName);
   }
+  // Nothing says where they were. One thing can still be known: the page wasn't newly arrived at, it was a
+  // tab left open and reloaded, or brought back when the browser started. That is not somebody typing the
+  // address. Nor is a link on a website that keeps its name to itself: somebody was sent here, and only the
+  // "by whom" is lost.
   return { ...done('direct', 'Direct'), via: input.reopened ? 'reopen' : input.sent ? 'sent' : via };
 }
 
@@ -649,6 +749,7 @@ function cap(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** Query keys whose value readCampaign reads; every other key matters only by being there. */
 const VALUE_KEYS = new Set([
   'via',
   'ref',
@@ -656,9 +757,15 @@ const VALUE_KEYS = new Set([
   'googsrc',
   ...['source', 'medium', 'campaign', 'term', 'content'].map((k) => `utm_${k}`),
   ...['source', 'medium', 'campaign', 'kwd', 'content'].flatMap((k) => [`mtm_${k}`, `pk_${k}`]),
+  // A partner's own code; a network's click id is an id, and only its name is used.
   ...AFFILIATE_PARAMS.filter(([, network]) => network === null).map(([k]) => k),
 ]);
 
+/**
+ * A page address's query as the flight recorder keeps it: every key, but a value only where readCampaign
+ * reads the value (tags, partner codes). Click ids and anything else are kept as their name alone, so nothing
+ * that names a person is kept, and readCampaign over the result answers as it did over the whole address.
+ */
 export function campaignQuery(url: URL): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const [k, v] of url.searchParams) {
@@ -669,9 +776,11 @@ export function campaignQuery(url: URL): Array<[string, string]> {
   return out;
 }
 
+/** Pull UTMs, click ids and affiliate codes out of a page URL. */
 export function readCampaign(url: URL): { utm: Utm; click: ClickHint | null; affiliate: string; clickId: string } {
   const q = url.searchParams;
   const get = (k: string) => (q.get(k) || '').slice(0, 200) || undefined;
+  // ?via= is a partner code (Rewardful, Dub), unless it names a platform: ?via=twitter.
   const via = get('via');
   const viaIsPlatform = via ? Boolean(SOURCE_ALIASES[via.toLowerCase().trim()]) : false;
   let affiliate = via && !viaIsPlatform ? via.slice(0, 40) : '';
@@ -694,6 +803,7 @@ export function readCampaign(url: URL): { utm: Utm; click: ClickHint | null; aff
   if ((!click || click.kind === 'search') && /^ai\b/i.test(q.get('googsrc') ?? '')) click = GOOGLE_AI;
   return {
     utm: {
+      // mtm_ and pk_ are Matomo's names for the same tags.
       source:
         get('utm_source') ??
         get('mtm_source') ??
@@ -708,6 +818,7 @@ export function readCampaign(url: URL): { utm: Utm; click: ClickHint | null; aff
     },
     click,
     affiliate,
-    clickId: (q.get('omh_c') || '').slice(0, 40),
+    /** RankTape tracked-link click id (added by our short-link redirect) */
+    clickId: (q.get('rt_c') || '').slice(0, 40),
   };
 }

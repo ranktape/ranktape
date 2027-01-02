@@ -7,6 +7,7 @@ test('a spare address is only called a trouble when Google may list it', () => {
   expect(at('hidden')).toEqual({ says: 'Stays out of Google, as it should', ok: true });
   expect(at('open')).toEqual({ says: 'Google may list this one instead of twoovens.com', ok: false });
   expect(at('open', 1)).toEqual({ says: '1 visit from Google or AI came here, not to twoovens.com', ok: false });
+  // Not looked at yet: nothing is said.
   expect(at('')).toEqual({ says: '', ok: true });
 });
 

@@ -1,5 +1,6 @@
 import type { CodeFix, Stack } from './types';
 
+/** Where things live in each kind of site. */
 export interface Places {
   head: string;
   layout: string;
@@ -146,6 +147,7 @@ export function placesFor(stack: Stack): Places {
 
 const scriptTag = (json: string) => `<script type="application/ld+json">\n${json}\n</script>`;
 
+/** Structured data, written the way this stack wants it. */
 export function jsonLdCode(stack: Stack, data: Record<string, unknown>): CodeFix {
   const json = JSON.stringify({ '@context': 'https://schema.org', ...data }, null, 2);
   const places = placesFor(stack);

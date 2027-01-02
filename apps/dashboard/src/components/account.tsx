@@ -10,6 +10,7 @@ const THEMES: Array<[ThemeChoice, string, string]> = [
   ['system', 'Same as this device', 'auto'],
 ];
 
+/** Light, dark, or whatever the device uses: three small pictures. */
 export function ThemeSwitch() {
   const choice = useThemeChoice();
   return (
@@ -32,6 +33,7 @@ export function ThemeSwitch() {
   );
 }
 
+/** You, as your initial: ink and paper, like the rest of the app. */
 function Avatar({ name, size = 36 }: { name: string; size?: number }) {
   return (
     <span

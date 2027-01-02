@@ -2,15 +2,21 @@ import { db } from '../db/app';
 import type { SocialPost } from '../attribution/posts';
 import type { Strength } from './match';
 
+/** Who says a site's name (mentions) and the names it is searched by (mention_names). */
+
+/** Newest mentions kept per site. */
 const KEEP = 500;
 
 export interface Mention {
   url: string;
+  /** Hacker News, Reddit, Bluesky, GitHub, Stack Overflow, Google */
   source: string;
   kind: string;
+  /** the name it says (the address, for a link) */
   name: string;
   strength: Strength;
   title: string;
+  /** the sentence that says it */
   quote: string;
   author: string;
   posted_at: number;
@@ -20,6 +26,7 @@ export interface Mention {
 
 const RANK: Record<Strength, number> = { link: 0, cased: 1, plain: 2 };
 
+/** A post a name search kept, as a mention: a link to the site counts even when the name isn't in its text. */
 function asMention(p: SocialPost, now: number): Mention | null {
   if (!p.url) return null;
   const strength: Strength = p.targets.length ? 'link' : (p.said?.strength ?? 'plain');
@@ -39,6 +46,7 @@ function asMention(p: SocialPost, now: number): Mention | null {
   };
 }
 
+/** Save what a name search kept. Known links keep when we first found them and whether the owner hid them. */
 export async function saveMentions(siteId: string, posts: SocialPost[], now = Date.now()): Promise<number> {
   const seen = new Map<string, Mention>();
   for (const p of posts) {
@@ -99,6 +107,7 @@ export async function saveRows(siteId: string, rows: Mention[]): Promise<number>
   return rows.length;
 }
 
+/** Every mention kept for a site, newest first. */
 export async function mentionsOf(siteId: string): Promise<Mention[]> {
   const rows = await db.all<Mention>(
     `SELECT url, source, kind, name, strength, title, quote, author, posted_at, found_at, hidden FROM mentions WHERE site_id = ?
@@ -114,6 +123,7 @@ export async function mentionsOf(siteId: string): Promise<Mention[]> {
   }));
 }
 
+/** The owner says a mention is not about them (or is, after all). */
 export async function hideMention(siteId: string, url: string, hidden: boolean): Promise<boolean> {
   const r = await db.run('UPDATE mentions SET hidden = ? WHERE site_id = ? AND url = ?', hidden, siteId, url);
   return r.changes > 0;
@@ -122,6 +132,7 @@ export async function hideMention(siteId: string, url: string, hidden: boolean):
 interface NameRow {
   name: string;
   owner: boolean;
+  /** how often Hacker News says it in all; -1 not asked yet */
   hits: number;
 }
 
@@ -133,6 +144,7 @@ export async function nameRows(siteId: string): Promise<NameRow[]> {
   return rows.map((r) => ({ name: r.name, owner: Boolean(r.owner), hits: Number(r.hits) }));
 }
 
+/** How common each name is, from Hacker News's count of everything that says it. */
 export async function saveNameHits(siteId: string, totals: Record<string, number>): Promise<void> {
   const rows = Object.entries(totals).map(([name, hits]) => [
     siteId,
@@ -149,8 +161,13 @@ export async function saveNameHits(siteId: string, totals: Record<string, number
   );
 }
 
+/**
+ * The owner's own names replace ours. Mentions of names no longer searched go (links to the site stay), and
+ * every name search starts again.
+ */
 export async function setOwnerNames(siteId: string, names: string[]): Promise<void> {
   const keep = names.slice(0, 3).map((n) => n.slice(0, 80));
+  // Always three places, so the statement is the same every time (no name is ever empty).
   const [a = '', b = '', c = ''] = keep;
   await db.tx(async () => {
     await db.together([

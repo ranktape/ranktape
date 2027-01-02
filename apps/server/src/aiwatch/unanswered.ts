@@ -4,6 +4,11 @@ import { library } from '../grow/traffic';
 import { limits } from '../lib/ratelimit';
 import { publish } from '../live/live';
 
+/**
+ * Questions people type that no page standing there answers, kept for the dashboard and for a connected AI.
+ * The looking is done on the owner's computer, by their own AI: here it is checked, kept and shown, widest
+ * hole first. What comes in is a stranger's text until it has passed `keepUnanswered`.
+ */
 export class UnansweredError extends Error {}
 
 const KEEP = 24;
@@ -13,18 +18,24 @@ const MOST_PAGES = 12;
 interface KeptHole {
   question: string;
   at: number;
+  /** did people type it, or did an AI think it up? */
   typed: boolean;
   needs: NeedSeen[];
   pages: string[];
+  /** pages that couldn't be opened: an answer may stand there */
   missed: number;
+  /** your place among the results, or null */
   place: number | null;
+  /** pages that mean the same thing by it, when that was asked */
   about: number | null;
 }
 interface Kept {
   holes: KeptHole[];
 }
 export interface HoleView extends KeptHole {
+  /** how many of the needs nobody meets */
   open: number;
+  /** most who type it mean something else */
   other: boolean;
 }
 
@@ -52,6 +63,7 @@ function holeIn(raw: unknown, typed: boolean, at: number): KeptHole | null {
   if (question.length < 5 || o.failed || pages.length < 2) return null;
   const needs = (Array.isArray(o.needs) ? o.needs : []).slice(0, MOST_NEEDS).flatMap((n): NeedSeen[] => {
     const ask = text(n?.ask, 240);
+    // Only a page that was read can have answered.
     const by = (Array.isArray(n?.by) ? n.by : [])
       .map((b) => ({ url: address(b?.url), words: text(b?.words, 300) }))
       .filter((b) => b.words && pages.includes(b.url));
@@ -70,6 +82,7 @@ function holeIn(raw: unknown, typed: boolean, at: number): KeptHole | null {
   };
 }
 
+/** What `ranktape unanswered` found. A question looked at again replaces what was known of it. */
 export async function keepUnanswered(site: Site, raw: unknown, now = Date.now()): Promise<{ kept: number }> {
   const b = (raw ?? {}) as { typed?: unknown; openings?: unknown };
   const fresh = (Array.isArray(b.openings) ? b.openings.slice(0, 20) : [])
@@ -86,6 +99,10 @@ export async function keepUnanswered(site: Site, raw: unknown, now = Date.now())
   return { kept: fresh.length };
 }
 
+/**
+ * The holes, widest first; one that means something else to most people behind them, and what is answered
+ * last.
+ */
 export async function unanswered(site: Site): Promise<HoleView[]> {
   const { holes } = await library.read<Kept>(site.id, 'unanswered', { holes: [] });
   const wide = (h: KeptHole) => (openness(h.needs) * h.pages.length) / (h.pages.length + h.missed);

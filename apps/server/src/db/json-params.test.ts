@@ -2,6 +2,13 @@ import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
+/**
+ * A value bound straight into a json or jsonb slot (`?::jsonb`, `$1::json`) is turned into a JSON string by
+ * the driver production uses (postgres.js, prepared statements): the text '[]' arrives as the string "[]".
+ * The in-memory Postgres of the unit tests passes it as it is, so only production breaks. Bind it as text and
+ * turn it into JSON in SQL: `?::text::jsonb`.
+ */
+
 const ROOT = join(import.meta.dir, '..');
 
 function files(dir: string, out: string[] = []): string[] {

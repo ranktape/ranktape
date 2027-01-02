@@ -127,6 +127,7 @@ export async function testCommand(a: Args): Promise<void> {
   if (json) process.stdout.write(`${JSON.stringify(report)}\n`);
   else printSummary(report, { pdf: pdfPath, md: mdPath, json: jsonPath });
 
+  // Sent only when you ask, or when you've connected this site and left publishing on.
   const link = currentLink(bareDomain(report.host));
   if (link && !local && !has(a, 'no-publish')) {
     await publishReport(link, report, json);

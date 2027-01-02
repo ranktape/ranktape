@@ -2,13 +2,17 @@ import { patientFetch } from '../api';
 import { bareDomain, defaultApp, readProject } from '../project';
 import { bar, bold, CliError, dim, flag, green, has, onOneLine, say, type Args } from '../ui';
 
+/** What GET /api/strength answers: free, for anybody, without a key. */
 export interface Domain {
   host: string;
+  /** its place among `of` websites; null when nobody the map knows links to it */
   place: number | null;
+  /** 0 to 100: each ten times fewer websites ahead is about 12 points */
   strength: number | null;
   of: number;
   links: number;
   map: string;
+  /** a free address (mine.vercel.app): the map knows only its host */
   on?: string;
   from: Array<{ host: string; part: number }>;
   rest: { part: number; many: number };
@@ -21,6 +25,7 @@ const at = (place: number) => bold(`#${n(place)}`);
 const percent = (part: number) => (part < 1 ? '<1%' : `${Math.round(part)}%`);
 const WIDE = 64;
 
+/** 10M, 1M, 100k … under the bar, each where a website with that place would end. */
 function marks(of: number): string {
   let line = '';
   for (let ten = 10 ** Math.floor(Math.log10(of) - 0.3); ten >= 10; ten /= 10) {
@@ -81,6 +86,10 @@ export function domainLines(d: Domain): string[] {
   return out;
 }
 
+/**
+ * ranktape domain <site> [--from github.com] [--json] A website's place among all of them, who makes it
+ * strong, and what one more link would do. Asks RankTape's free address: no account, no key.
+ */
 export async function domainCommand(a: Args): Promise<void> {
   const site = a._[0] ?? readProject().url;
   if (!site) throw new CliError('Which site? Run: ranktape domain your-site.com');

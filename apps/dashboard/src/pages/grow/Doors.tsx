@@ -12,6 +12,7 @@ import { usePhone } from '../../media';
 import { CopyPrompt, SevDot } from './shared';
 import type { DoorCheck, DoorRow, Report } from './types';
 
+/** A little door. Open means this crawler got the same page a person gets. */
 function DoorIcon({ open, size = 22 }: { open: boolean; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -59,6 +60,7 @@ const SHORT: Record<DoorRow['door'], string> = {
 const inkOf = (d: DoorRow['door']) =>
   d === 'open' ? 'var(--ring-good)' : d === 'unknown' ? 'var(--faint)' : 'var(--critical)';
 
+/** One company: its mark and its door. Shut as soon as one of its robots can't come in. */
 function Company({ name, rows, i }: { name: string; rows: DoorRow[]; i: number }) {
   const worst =
     rows.find((r) => r.door !== 'open' && r.door !== 'unknown') ?? rows.find((r) => r.door === 'unknown') ?? rows[0]!;
@@ -127,6 +129,7 @@ export function DoorsTab({
       (c.status === 'pass' || c.status === 'warn' || c.status === 'fail'),
   );
   const { open, of: tested } = openDoors(check) ?? { open: 0, of: 0 };
+  // What to mend comes first.
   const inside = [...readChecks.filter((c) => c.status !== 'pass'), ...readChecks.filter((c) => c.status === 'pass')];
 
   if (!check) {

@@ -1,3 +1,11 @@
+/**
+ * The app database's schema, as numbered steps. A database gets every step it hasn't had yet, in order, once
+ * (db/sql.ts). Never edit a step that has shipped: add a new one.
+ *
+ * Conventions: times are BIGINT milliseconds since 1970, yes/no columns are INTEGER 1/0, JSON is TEXT (the
+ * app parses it), emails are citext (compared without regard to case).
+ */
+/** Row security on for every table, and nothing for Supabase's web API roles. Safe to run again. */
 export const LOCK_DOWN = `
 DO $$
 DECLARE t record;
@@ -38,16 +46,8 @@ CREATE TABLE users (
 CREATE TABLE teams (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  plan TEXT NOT NULL DEFAULT 'trial',
-  billing_status TEXT NOT NULL DEFAULT 'trialing',
-  trial_ends_at BIGINT,
-  current_period_end BIGINT,
-  billing_provider TEXT,
-  billing_customer_id TEXT,
-  billing_subscription_id TEXT,
   created_at BIGINT NOT NULL
 );
-CREATE INDEX teams_subscription ON teams (billing_subscription_id);
 
 CREATE TABLE memberships (
   team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
@@ -155,13 +155,6 @@ CREATE TABLE oauth_tokens (
 CREATE INDEX oauth_tokens_family ON oauth_tokens (family);
 CREATE INDEX oauth_tokens_team ON oauth_tokens (team_id);
 CREATE INDEX oauth_tokens_expires ON oauth_tokens (expires_at);
-
-CREATE TABLE usage (
-  team_id TEXT NOT NULL,
-  month TEXT NOT NULL,
-  events BIGINT NOT NULL DEFAULT 0,
-  PRIMARY KEY (team_id, month)
-);
 
 -- ---- sites -------------------------------------------------------------------------------------
 CREATE TABLE sites (
@@ -576,10 +569,14 @@ CREATE INDEX cli_devices_site ON cli_devices (site_id);
 `,
   },
   {
+    // Supabase also serves the "public" schema over its own web API to anyone holding the project's public
+    // key. Only this server should reach these tables: row security on (with no rules, that API sees nothing;
+    // the server owns the tables and is not affected), and that API's roles get no access.
     id: '002_server_only',
     sql: LOCK_DOWN,
   },
   {
+    // Public posts that link to a site (found by the post finder), and when each platform was last searched.
     id: '004_social_posts',
     sql: `
 CREATE TABLE IF NOT EXISTS social_posts (
@@ -616,6 +613,7 @@ CREATE TABLE IF NOT EXISTS social_lookups (
 `,
   },
   {
+    // Matching sales to visits without any change to the customer's checkout code.
     id: '005_payment_match',
     sql: `
 -- An id from the address of a page a buyer saw while paying (a return page like ?payment_id=pay_1, a checkout page
@@ -675,90 +673,18 @@ CREATE TABLE IF NOT EXISTS server_keys (
 `,
   },
   {
-    id: '008_ops_audit',
-    sql: `
--- What the owner did on the Ops screen (extend a trial, sign someone out), shown on each person and kept for good.
-CREATE TABLE IF NOT EXISTS ops_audit (
-  id BIGSERIAL PRIMARY KEY,
-  at BIGINT NOT NULL,
-  actor TEXT NOT NULL,
-  action TEXT NOT NULL,
-  target TEXT NOT NULL,
-  detail TEXT NOT NULL DEFAULT '{}'
-);
-CREATE INDEX IF NOT EXISTS ops_audit_target ON ops_audit (target, at);
-`,
-  },
-  {
     id: '009_admin',
     sql: `
--- The admin's own sign-ins (/admin): apart from customers' sessions, shorter, and tied to one browser.
-CREATE TABLE IF NOT EXISTS admin_sessions (
-  id_hash TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  csrf TEXT NOT NULL,
-  ua_hash TEXT NOT NULL,
-  ip TEXT,
-  ua TEXT,
-  country TEXT,
-  city TEXT,
-  created_at BIGINT NOT NULL,
-  expires_at BIGINT NOT NULL,
-  last_seen_at BIGINT NOT NULL,
-  reauth_at BIGINT NOT NULL,
-  revoked_at BIGINT
-);
-CREATE INDEX IF NOT EXISTS admin_sessions_user ON admin_sessions (user_id, created_at);
-
--- What people do in RankTape (sign-ins and failed ones, sites, AIs, plans), so the admin can follow any account.
-CREATE TABLE IF NOT EXISTS activity (
-  id BIGSERIAL PRIMARY KEY,
-  at BIGINT NOT NULL,
-  kind TEXT NOT NULL,
-  user_id TEXT,
-  team_id TEXT,
-  email TEXT,
-  ip TEXT,
-  country TEXT NOT NULL DEFAULT '',
-  city TEXT NOT NULL DEFAULT '',
-  device TEXT NOT NULL DEFAULT '',
-  detail TEXT NOT NULL DEFAULT '{}'
-);
-CREATE INDEX IF NOT EXISTS activity_user ON activity (user_id, at);
-CREATE INDEX IF NOT EXISTS activity_team ON activity (team_id, at);
-CREATE INDEX IF NOT EXISTS activity_at ON activity (at);
-CREATE INDEX IF NOT EXISTS activity_kind ON activity (kind, at);
-
--- Each day a person used the dashboard: one row per person per day (UTC).
-CREATE TABLE IF NOT EXISTS user_days (
-  user_id TEXT NOT NULL,
-  day TEXT NOT NULL,
-  hits INTEGER NOT NULL DEFAULT 0,
-  first_at BIGINT NOT NULL,
-  last_at BIGINT NOT NULL,
-  PRIMARY KEY (user_id, day)
-);
-CREATE INDEX IF NOT EXISTS user_days_day ON user_days (day);
-
--- Notes the admin keeps about a person.
-CREATE TABLE IF NOT EXISTS admin_notes (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  author TEXT NOT NULL,
-  body TEXT NOT NULL,
-  at BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS admin_notes_user ON admin_notes (user_id, at);
-
--- A paused account can't sign in, and its AIs and computers stop working, until the admin turns it back on.
+-- A paused account can't sign in, and its AIs and computers stop working, until it is turned back on.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at BIGINT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_why TEXT;
--- Where each sign-in came from, so the admin sees "Chrome on macOS in Mumbai".
+-- Where each sign-in came from: "Chrome on macOS in Mumbai".
 ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS country TEXT;
 ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS city TEXT;
 `,
   },
   {
+    // The guard: what each page people visit is right now (fine, gone, sent to the home page, hidden from
+    // search), when it was last fine, when it went wrong, and whether the owner said that was on purpose.
     id: '010_page_watch',
     sql: `
 CREATE TABLE IF NOT EXISTS page_watch (
@@ -776,6 +702,8 @@ CREATE TABLE IF NOT EXISTS page_watch (
 `,
   },
   {
+    // "Since you last looked": when each person last looked at each website, and the window they were told
+    // about when they last came back (api/away.ts).
     id: '011_site_looks',
     sql: `
 CREATE TABLE IF NOT EXISTS site_looks (
@@ -789,12 +717,17 @@ CREATE TABLE IF NOT EXISTS site_looks (
 `,
   },
   {
+    // The few numbers the list of tests shows (each part's score, how many fixes and pages), kept beside the
+    // report. The list used to read every whole report, up to sixty of them, each time the Grow tab opened
+    // (grow/store.ts).
     id: '012_grow_test_summary',
     sql: `
 ALTER TABLE grow_tests ADD COLUMN IF NOT EXISTS summary TEXT;
 `,
   },
   {
+    // Phones and computers a person switched notifications on for. Each belongs to one sign-in and ends with
+    // it.
     id: '013_push_devices',
     sql: `
 CREATE TABLE IF NOT EXISTS push_devices (
@@ -814,6 +747,8 @@ CREATE INDEX IF NOT EXISTS push_devices_session ON push_devices (session);
 `,
   },
   {
+    // Private pages (private/private.ts): who opened an address only the owner should open, by place and
+    // device (never an IP address), and what a stranger got the last time we tried each address from outside.
     id: '014_private_pages',
     sql: `
 CREATE TABLE IF NOT EXISTS private_people (
@@ -846,54 +781,9 @@ CREATE TABLE IF NOT EXISTS private_checks (
 `,
   },
   {
-    id: '015_daily_pdf',
-    sql: `
-INSERT INTO alerts (id, site_id, kind, name, config, channels, enabled, created_by, created_at, state)
-SELECT x.id, x.site_id, 'pdf_report', 'Daily PDF', '{"hour":8}', x.channels, 1, NULL, x.at, '{}'
-FROM (
-  SELECT 'p' || substr(md5(s.id || 'pdf'), 1, 9) AS id, s.id AS site_id,
-         (extract(epoch from now()) * 1000)::bigint AS at,
-         (SELECT COALESCE(jsonb_agg(DISTINCT c)::text, '[]')
-            FROM alerts r, jsonb_array_elements(r.channels::jsonb) c
-           WHERE r.site_id = s.id AND r.kind = 'report' AND c->>'type' = 'email') AS channels
-  FROM sites s JOIN teams t ON t.id = s.team_id
-  WHERE t.plan <> 'trial'
-    AND (t.billing_status = 'active' OR (t.billing_status = 'canceled' AND t.current_period_end > (extract(epoch from now()) * 1000)))
-    AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.site_id = s.id AND a.kind = 'pdf_report')
-) x
-WHERE x.channels <> '[]';
-`,
-  },
-  {
-    id: '016_love',
-    sql: `
-CREATE TABLE IF NOT EXISTS love_answers (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  answer TEXT NOT NULL,
-  note TEXT NOT NULL DEFAULT '',
-  paying INTEGER NOT NULL DEFAULT 0,
-  days_used INTEGER NOT NULL DEFAULT 0,
-  at BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS love_answers_at ON love_answers (at);
-CREATE INDEX IF NOT EXISTS love_answers_user ON love_answers (user_id, at);
-CREATE TABLE IF NOT EXISTS love_asks (
-  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  next_at BIGINT NOT NULL,
-  skips INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS user_screens (
-  user_id TEXT NOT NULL,
-  day TEXT NOT NULL,
-  view TEXT NOT NULL,
-  hits INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (user_id, day, view)
-);
-CREATE INDEX IF NOT EXISTS user_screens_day ON user_screens (day);
-`,
-  },
-  {
+    // Paid data (DataForSEO first): every purchase is held against the caps before it is made, then settled
+    // at what it really cost; and one shared pool of answers, so a question many customers ask is bought once
+    // (spend/spend.ts).
     id: '017_spend',
     sql: `
 CREATE TABLE IF NOT EXISTS spend (
@@ -922,6 +812,10 @@ CREATE INDEX IF NOT EXISTS bought_answers_until ON bought_answers (until);
 `,
   },
   {
+    // Who says the site's name, with the exact link and the sentence that says it (mentions/), and the names
+    // it is searched by: the owner's own, or the one we read from the site, with how common the word is. A
+    // table left by the old 𝕏 mentions (removed 2 Nov) has other columns: it goes first. This runs once,
+    // before any new mention exists.
     id: '018_mentions',
     sql: `
 DROP TABLE IF EXISTS mentions;
@@ -951,6 +845,8 @@ CREATE TABLE IF NOT EXISTS mention_names (
 `,
   },
   {
+    // Copies of a site: addresses that sent hits with the site's own script (refused from the numbers), and
+    // whether we proved it by opening the page (copies/copies.ts).
     id: '019_copies',
     sql: `
 CREATE TABLE IF NOT EXISTS site_copies (
@@ -970,6 +866,9 @@ CREATE INDEX IF NOT EXISTS site_copies_due ON site_copies (status, checked_at);
 `,
   },
   {
+    // The site's name on other domains (mentions/domains.ts). What a domain is doesn't depend on who asks, so
+    // each answer is kept once for everyone; a site keeps only what its owner said about one ("mine", or "not
+    // related").
     id: '020_domains',
     sql: `
 CREATE TABLE IF NOT EXISTS domain_checks (
@@ -997,6 +896,8 @@ CREATE TABLE IF NOT EXISTS site_domains (
 `,
   },
   {
+    // Your name on platforms (mentions/handles.ts): one answer per platform and name, shared by every site,
+    // and each site's own marks.
     id: '021_handles',
     sql: `
 CREATE TABLE IF NOT EXISTS handle_checks (
@@ -1021,6 +922,9 @@ CREATE TABLE IF NOT EXISTS site_handles (
 `,
   },
   {
+    // Signed-in users, sealed (ingest/identity.ts): a box only the owner's key opens, the roles, and a flag
+    // for rows this version wrote. The readable details column stays until no older version can run; it is
+    // emptied as rows are locked.
     id: '022_sealed_identity',
     sql: `
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS box TEXT NOT NULL DEFAULT '';
@@ -1032,6 +936,9 @@ CREATE INDEX IF NOT EXISTS identities_unsealed ON identities (site_id) WHERE NOT
 `,
   },
   {
+    // The job queue (ops/queue.ts): work that may wait, shared by every server and kept over a restart. A
+    // worker takes a job with FOR UPDATE SKIP LOCKED and holds a lease while it runs; the id is chosen by the
+    // sender, so sending a job twice while it waits or runs adds nothing.
     id: '023_jobs',
     sql: `
 CREATE TABLE IF NOT EXISTS jobs (
@@ -1057,6 +964,10 @@ CREATE INDEX IF NOT EXISTS jobs_site ON jobs (site_id);
 `,
   },
   {
+    // The AI answer watch (aiwatch/): buyer questions asked of ChatGPT, Gemini and Google AI Mode. A question
+    // is one row for everyone who watches it (the shared pool): asked once a day, or once a week when its
+    // answer stopped moving. What each AI answered is kept once per question per day; what that answer did
+    // with each website (named, the pick, its place, who else) is kept per site.
     id: '024_ai_watch',
     sql: `
 CREATE TABLE IF NOT EXISTS ai_questions (
@@ -1106,6 +1017,7 @@ CREATE INDEX IF NOT EXISTS ai_readings_site ON ai_readings (site_id, at);
 `,
   },
   {
+    // The rulebook, kept honest (brain/rulebook.ts): what last week's reading of each claim's page found.
     id: '025_rulebook',
     sql: `
 CREATE TABLE IF NOT EXISTS rule_checks (
@@ -1118,6 +1030,10 @@ CREATE TABLE IF NOT EXISTS rule_checks (
 `,
   },
   {
+    // Releases (grow/deploys.ts) say which pages they changed, for the Seen-It Clock (grow/seen.ts). Postgres
+    // itself refuses to change or remove one; the only way out is the whole website being deleted
+    // (sites/purge.ts removes a site's rows after it is marked deleted, and a site row already gone frees its
+    // rows too).
     id: '027_release_trials',
     sql: `
 ALTER TABLE deploys ADD COLUMN IF NOT EXISTS pages TEXT NOT NULL DEFAULT '[]';
@@ -1152,6 +1068,7 @@ CREATE TRIGGER predictions_locked BEFORE UPDATE OR DELETE ON predictions FOR EAC
 `,
   },
   {
+    // The brain (notice/): each site's night, and what it noticed, with each finding's receipt.
     id: '029_notice',
     sql: `
 CREATE TABLE IF NOT EXISTS notice_days (
@@ -1182,6 +1099,10 @@ CREATE INDEX IF NOT EXISTS notice_findings_site ON notice_findings (site_id, day
 `,
   },
   {
+    // Keywords waiting for Google Ads' numbers (grow/bought.ts): one row per keyword and site that wants it,
+    // so a task of 1,000 keywords is shared by every site that asked, and each site gets its own back. most:
+    // the biggest task it may go in; a task DataForSEO refused is split in two, so one bad keyword can't hold
+    // back the rest.
     id: '032_bought_wants',
     sql: `
 CREATE TABLE IF NOT EXISTS bought_wants (
@@ -1198,27 +1119,12 @@ CREATE INDEX IF NOT EXISTS bought_wants_site ON bought_wants (site_id);
 `,
   },
   {
-    id: '038_first_steps',
-    sql: `
-ALTER TABLE activity ADD COLUMN IF NOT EXISTS site_id TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS activity_site_once ON activity (site_id, kind) WHERE site_id IS NOT NULL;
-`,
-  },
-  {
-    id: '039_user_feel',
-    sql: `
-CREATE TABLE IF NOT EXISTS user_feel (
-  user_id TEXT NOT NULL,
-  day TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  n INTEGER NOT NULL DEFAULT 0,
-  last_at BIGINT NOT NULL,
-  PRIMARY KEY (user_id, day, kind)
-);
-CREATE INDEX IF NOT EXISTS user_feel_day ON user_feel (day);
-`,
-  },
-  {
+    // Vercel (vercel/): each site's Vercel project, found by the project id a webhook names (one lookup per
+    // delivery, indexed). owner_id is the Vercel team, or the person for a personal account, that installed
+    // it. install_hash is the installation's id hashed, so "removed on Vercel" finds its sites; the id itself
+    // is kept only encrypted, in integrations. deploys.ref is a platform's own id for a release: the same
+    // Vercel deployment told twice is one release, even when two deliveries arrive at the same moment (the
+    // unique index decides).
     id: '040_vercel',
     sql: `
 CREATE TABLE IF NOT EXISTS vercel_links (
@@ -1235,6 +1141,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS deploys_ref ON deploys (site_id, ref) WHERE re
 `,
   },
   {
+    // Pinned trackers (ingest/pins.ts): each build of rt.js that was served, by the first 16 hex of its
+    // sha256, with its fingerprint, so /js/rt-<id>.js keeps answering with exactly those bytes after later
+    // deploys. 041 is kept for the Razorpay sign-in, still being built.
     id: '042_tracker_builds',
     sql: `
 CREATE TABLE IF NOT EXISTS tracker_builds (
@@ -1247,6 +1156,8 @@ CREATE INDEX IF NOT EXISTS tracker_builds_at ON tracker_builds (at);
 `,
   },
   {
+    // The weekly accuracy job for the name finder (mentions/accuracy.ts): each platform's last week on the
+    // labelled names. A platform under 95% right is shown only as a link (mentions/hidden.ts).
     id: '043_source_accuracy',
     sql: `
 CREATE TABLE IF NOT EXISTS source_accuracy (
@@ -1260,6 +1171,8 @@ CREATE TABLE IF NOT EXISTS source_accuracy (
 `,
   },
   {
+    // The idea check (journey/idea.ts): the owner's own answer to each of the six questions, one row per site
+    // and question. An empty answer removes the row.
     id: '044_idea_answers',
     sql: `
 CREATE TABLE IF NOT EXISTS idea_answers (
@@ -1272,6 +1185,8 @@ CREATE TABLE IF NOT EXISTS idea_answers (
 `,
   },
   {
+    // Campaigns (grow/campaigns.ts): a goal, a target, its days and its blocks (JSON: [{kind, value}], at
+    // most 6). At most 20 a site; deleted with the site.
     id: '045_campaigns',
     sql: `
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -1290,6 +1205,10 @@ CREATE INDEX IF NOT EXISTS campaigns_site ON campaigns (site_id, starts);
 `,
   },
   {
+    // The fan-out atlas (atlas/atlas.ts): the searches ChatGPT ran and the pages they brought back, kept with
+    // the answer (one row per question per day, shared by every site that watches it); and for each site's
+    // reading, whether its pages were found and cited. NULL: the engine doesn't say (Gemini, AI Mode), never
+    // "no".
     id: '028_fanout_atlas',
     sql: `
 ALTER TABLE ai_answers ADD COLUMN IF NOT EXISTS searches TEXT;
@@ -1299,6 +1218,10 @@ ALTER TABLE ai_readings ADD COLUMN IF NOT EXISTS picked BOOLEAN;
 `,
   },
   {
+    // Recording keys kept with passkeys (rec/keys.ts, packages/shared/src/passkey.ts). passkey_keys: a
+    // person's public half, made in their browser from a passkey's secret, and the input it was made with;
+    // never the secret. key_shares: a site's code locked to one of those public halves. Gone with the site,
+    // the person, or their place in the workspace.
     id: '046_passkey_keys',
     sql: `
 CREATE TABLE IF NOT EXISTS passkey_keys (
@@ -1329,22 +1252,6 @@ CREATE INDEX IF NOT EXISTS key_shares_user ON key_shares (user_id);
   {
     id: '047_waitlist',
     sql: `
-CREATE TABLE IF NOT EXISTS waitlist (
-  email TEXT PRIMARY KEY,
-  link TEXT NOT NULL,
-  asked_at BIGINT NOT NULL,
-  confirmed_at BIGINT,
-  page TEXT NOT NULL DEFAULT '',
-  came_from TEXT NOT NULL DEFAULT '',
-  mails INTEGER NOT NULL DEFAULT 0,
-  mailed_at BIGINT,
-  failed INTEGER NOT NULL DEFAULT 0,
-  used_at BIGINT,
-  used_by TEXT,
-  told_at BIGINT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS waitlist_link ON waitlist (link);
-CREATE INDEX IF NOT EXISTS waitlist_asked ON waitlist (asked_at);
 CREATE TABLE IF NOT EXISTS server_state (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -1353,6 +1260,11 @@ CREATE TABLE IF NOT EXISTS server_state (
 `,
   },
   {
+    // Signing in (auth/code.ts, auth/passkeys.ts, auth/browsers.ts) and the first weeks' letters.
+    // auth_tokens: ask_hash and code_hash are fingerprints, tries counts wrong numbers typed. passkeys: the
+    // public half only. known_browsers: a fingerprint of a random name each browser is given, to tell a new
+    // one from an old one. letters_sent: each letter once per person (and site). mail_days: how many mails
+    // went out, per UTC day.
     id: '048_sign_in',
     sql: `
 ALTER TABLE auth_tokens ADD COLUMN IF NOT EXISTS ask_hash TEXT;
@@ -1378,42 +1290,16 @@ CREATE TABLE IF NOT EXISTS known_browsers (
   seen_at BIGINT NOT NULL,
   PRIMARY KEY (user_id, browser)
 );
-CREATE TABLE IF NOT EXISTS letters_sent (
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  letter TEXT NOT NULL,
-  about TEXT NOT NULL DEFAULT '',
-  at BIGINT NOT NULL,
-  PRIMARY KEY (user_id, letter, about)
-);
-CREATE TABLE IF NOT EXISTS mail_days (
-  day TEXT PRIMARY KEY,
-  sent INTEGER NOT NULL
-);
-ALTER TABLE users ADD COLUMN IF NOT EXISTS letters_off_at BIGINT;
 `,
   },
   {
-    id: '049_mail_heard',
-    sql: `
-CREATE TABLE IF NOT EXISTS mail_heard (
-  mail TEXT NOT NULL,
-  who TEXT NOT NULL,
-  state TEXT NOT NULL,
-  rank INTEGER NOT NULL,
-  why TEXT NOT NULL DEFAULT '',
-  sent_at BIGINT NOT NULL,
-  at BIGINT NOT NULL,
-  PRIMARY KEY (mail, who)
-);
-CREATE INDEX IF NOT EXISTS mail_heard_who ON mail_heard (who, sent_at DESC);
-CREATE INDEX IF NOT EXISTS mail_heard_at ON mail_heard (sent_at);
-`,
-  },
-  {
+    // Which browser a sign-in is in (auth/browsers.ts), so signing in again there ends the one before.
     id: '050_session_browser',
     sql: `ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS browser TEXT;`,
   },
   {
+    // The map each website doesn't have to make (getfound/map.ts), and every move of a page into or out of
+    // Google.
     id: '051_site_maps',
     sql: `
 CREATE TABLE IF NOT EXISTS site_maps (
@@ -1451,14 +1337,21 @@ CREATE INDEX IF NOT EXISTS page_moves_site ON page_moves (site_id, at DESC);
 `,
   },
   {
+    // What parts the pages Google kept from the ones it put aside, on this site (getfound/gate.ts): worked
+    // out once a round, read by the screen and the owner's AI.
     id: '052_page_gate',
     sql: 'ALTER TABLE site_maps ADD COLUMN IF NOT EXISTS gate TEXT;',
   },
   {
+    // A site's other addresses (copies/copies.ts): what a spare one tells Google about itself, and how many
+    // people came to it from a search or an AI answer.
     id: '053_other_addresses',
     sql: "ALTER TABLE site_copies ADD COLUMN IF NOT EXISTS tells TEXT NOT NULL DEFAULT ''; ALTER TABLE site_copies ADD COLUMN IF NOT EXISTS found BIGINT NOT NULL DEFAULT 0;",
   },
   {
+    // The report a client gets: one a period for each site, its numbers frozen when it was made, what a
+    // person wrote on it, and what the client pressed. `token` is the whole key to the link: long, random,
+    // one report.
     id: '054_client_reports',
     sql: `
 CREATE TABLE IF NOT EXISTS client_reports (
@@ -1481,6 +1374,8 @@ CREATE TABLE IF NOT EXISTS client_reports (
 `,
   },
   {
+    // Which repository a site is built from (connect/github.ts), by GitHub's own two numbers: a signed
+    // release message carries both, and finds its site with them.
     id: '055_github_links',
     sql: `
 CREATE TABLE IF NOT EXISTS github_links (
@@ -1493,6 +1388,8 @@ CREATE INDEX IF NOT EXISTS github_links_repo ON github_links (installation, repo
 `,
   },
   {
+    // When a name was last seen free (mentions/domains.ts), so a name that is taken now is known to be newly
+    // taken.
     id: '056_name_was_free',
     sql: `
 ALTER TABLE domain_checks ADD COLUMN IF NOT EXISTS free_at BIGINT;
@@ -1502,11 +1399,6 @@ UPDATE domain_checks SET free_at = checked_at WHERE registered = 'no' AND free_a
   {
     id: '057_plan_sizes',
     sql: `
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS plan_events BIGINT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS billing_every TEXT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS billing_next TEXT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS billing_currency TEXT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS over_at BIGINT;
 ALTER TABLE spend ADD COLUMN IF NOT EXISTS team_id TEXT;
 ALTER TABLE spend ADD COLUMN IF NOT EXISTS paid BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS spend_team ON spend (team_id, month);
@@ -1520,6 +1412,9 @@ CREATE TABLE IF NOT EXISTS meters (
 `,
   },
   {
+    // What stood on Google's page one, for everybody together (grow/pageone.ts): a quarter, what the search
+    // asked for ("calculator"), and how many page ones, or results of one kind. Counts only: no search, site
+    // or person.
     id: '058_page_one',
     sql: `
 CREATE TABLE IF NOT EXISTS page_one (
@@ -1539,18 +1434,8 @@ CREATE INDEX IF NOT EXISTS spend_free ON spend (team_id, day) WHERE free;
 `,
   },
   {
-    id: '060_tried',
-    sql: `
-CREATE TABLE IF NOT EXISTS tried (
-  website TEXT PRIMARY KEY,
-  team_id TEXT,
-  who TEXT,
-  at BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS tried_team ON tried (team_id);
-`,
-  },
-  {
+    // Blind tests (aiwatch/blind.ts): one row for each time a page's words were set among others' for a
+    // question. While open, data holds which letter is whose; once done, what each page got in each round.
     id: '061_blind',
     sql: `
 CREATE TABLE IF NOT EXISTS blind_tests (
@@ -1568,6 +1453,9 @@ CREATE INDEX IF NOT EXISTS blind_tests_site ON blind_tests (site_id, done_at);
 `,
   },
   {
+    // Robots found by looking at all visits together (robots/keepout.ts): one row for each, however many
+    // names it used. Its visits are out of the numbers, whole, in ClickHouse's set_aside, until "these are
+    // people" puts them back.
     id: '062_robots',
     sql: `
 CREATE TABLE IF NOT EXISTS robots (
@@ -1596,36 +1484,9 @@ CREATE TABLE IF NOT EXISTS robot_looks (
 `,
   },
   {
-    id: '063_two_plans',
-    sql: `
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS plan_extras TEXT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS plan_gift TEXT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS trial_started_at BIGINT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS kept_sites TEXT;
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS billing_event_at BIGINT;
-CREATE TABLE IF NOT EXISTS trials (
-  team_id TEXT PRIMARY KEY REFERENCES teams(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-  started_at BIGINT NOT NULL,
-  ends_at BIGINT NOT NULL,
-  websites TEXT NOT NULL DEFAULT '[]'
-);
-CREATE TABLE IF NOT EXISTS billing_heard (
-  id TEXT PRIMARY KEY,
-  at BIGINT NOT NULL,
-  type TEXT NOT NULL,
-  team_id TEXT,
-  subscription_id TEXT,
-  said TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS billing_heard_team ON billing_heard (team_id, at);
-UPDATE teams SET plan_gift = '{"questions":1,"rivals":1,"keywords":1,"recordings":1,"aiCalls":1,"looks":1}'
- WHERE plan = 'growth' AND plan_events = 400000 AND billing_subscription_id IS NOT NULL AND plan_gift IS NULL;
-UPDATE teams SET plan_gift = '{"questions":3,"rivals":2,"keywords":1,"recordings":1,"aiCalls":1,"looks":2}'
- WHERE plan = 'growth' AND plan_events = 1000000 AND billing_subscription_id IS NOT NULL AND plan_gift IS NULL;
-`,
-  },
-  {
+    // A computer starts on Pro (every screen), a phone on Simple (the few numbers that matter). The two
+    // columns are when somebody chose the other one there. `tour_at` is when they were asked about the short
+    // tour, so nobody is asked twice, on any device.
     id: '064_simple_or_pro',
     sql: `
 ALTER TABLE users ADD COLUMN IF NOT EXISTS simple_on_pc_at BIGINT;
@@ -1636,37 +1497,15 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS tour_at BIGINT;
   {
     id: '065_one_person',
     sql: `
-CREATE TABLE IF NOT EXISTS person_signs (
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  sign TEXT NOT NULL,
-  seen_at BIGINT NOT NULL,
-  PRIMARY KEY (user_id, kind, sign)
-);
-CREATE INDEX IF NOT EXISTS person_signs_sign ON person_signs (kind, sign);
-CREATE TABLE IF NOT EXISTS person_apart (
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  other_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  browser TEXT NOT NULL,
-  at BIGINT NOT NULL,
-  PRIMARY KEY (user_id, other_id)
-);
-CREATE INDEX IF NOT EXISTS person_apart_other ON person_apart (other_id);
 CREATE INDEX IF NOT EXISTS known_browsers_browser ON known_browsers (browser);
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS hobby_sites INTEGER;
-UPDATE teams SET hobby_sites = 2 WHERE plan IN ('hobby', 'trial') AND (SELECT count(*) FROM sites s WHERE s.team_id = teams.id) >= 2;
 `,
   },
   {
+    // born: the website's id where a prediction was locked, when that was another server (move/unpack.ts).
+    // Its hash is made with that id, so the receipt handed out back then still proves the same thing here.
     id: '066_born',
     sql: `
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS born TEXT NOT NULL DEFAULT '';
-`,
-  },
-  {
-    id: '067_starts_with',
-    sql: `
-ALTER TABLE teams ADD COLUMN IF NOT EXISTS starts_with TEXT;
 `,
   },
 ];

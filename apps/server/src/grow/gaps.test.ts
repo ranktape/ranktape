@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-gaps-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-gaps-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -13,12 +13,20 @@ const { cliCommand } = await import('../lib/cli');
 const t = await import('./traffic');
 const g = await import('./gaps');
 
+/**
+ * What competitors have pages for, and this site doesn't. Their lists of pages are read with a light touch
+ * and kept to what their robots.txt allows; what is said is that the pages are there, never that they bring
+ * people.
+ */
+
 type FakePage = { status?: number; text?: string; url?: string; slow?: number };
+/** A web made of a few files, so nothing here touches the network. It remembers which addresses were opened. */
 function web(pages: Record<string, FakePage>) {
   const opened: string[] = [];
   const fetcher: Fetcher = async (url, o) => {
     opened.push(url);
     const p = pages[url];
+    // Like the real one: a file that takes longer than it is given never arrives.
     const wait = o?.timeoutMs ?? 60_000;
     if (p?.slow && p.slow > wait) {
       await Bun.sleep(wait);
@@ -59,6 +67,7 @@ const others = {
     '/tools/late-fee-calculator',
     '/blog/how-to-write-an-invoice',
   ]),
+  // This one lives at "www." and names its sitemap there.
   [`https://bolt-gaps.example/robots.txt`]: { text: `Sitemap: ${bolt}/sitemap.xml`, url: `${bolt}/robots.txt` },
   [`${bolt}/sitemap.xml`]: sitemap(bolt, [
     '/',
@@ -91,6 +100,7 @@ describe('naming a competitor', () => {
         g.competitorHost,
       ),
     ).toEqual(['acme.com', 'acme.com', 'acme.com', 'acme.com', 'blog.acme.co.uk']);
+    // Not a website: a name, an address inside a network, a path, nothing at all.
     expect(
       [
         'Acme',
@@ -208,7 +218,9 @@ describe("reading a competitor's list of pages", () => {
           ),
         ]),
       ),
+      // Too slow to answer at all in the time it gets.
       'https://slow.example/robots.txt': { text: '', slow: 3000 },
+      // Its first file comes in time, the second doesn't: what was read is kept.
       'https://half.example/robots.txt': {
         text: 'Sitemap: https://half.example/a.xml\nSitemap: https://half.example/b.xml',
       },
@@ -226,6 +238,7 @@ describe("reading a competitor's list of pages", () => {
       700,
     );
     expect(sites[0]!.urls.length).toBe(4000);
+    // robots.txt, the index, and no more than a handful of its parts.
     expect(huge.opened.filter((u) => u.startsWith('https://huge.example/')).length).toBeLessThanOrEqual(7);
     expect(sites[1]).toEqual({ name: 'Slow', host: 'slow.example', found: false, urls: [] });
     expect(sites[2]).toEqual({
@@ -234,6 +247,7 @@ describe("reading a competitor's list of pages", () => {
       found: true,
       urls: ['https://half.example/templates/invoice'],
     });
+    // Nobody waits for the slow ones.
     expect(Date.now() - started).toBeLessThan(4500);
   });
 });
@@ -251,6 +265,7 @@ describe('for one site: read, kept, shown as a step, and gone once the page is b
 
   test('before anybody named a competitor, it says how to', async () => {
     const v = await t.gapsView(site);
+    // The research tried: there was nobody to read.
     expect(v).toMatchObject({
       headline: "We don't know who your competitors are yet.",
       competitors: [],
@@ -278,6 +293,7 @@ describe('for one site: read, kept, shown as a step, and gone once the page is b
       { name: 'Acme-gaps', host: 'acme-gaps.example' },
       { name: 'Bolt-gaps', host: 'bolt-gaps.example' },
     ]);
+    // Their robots.txt and sitemaps, and nothing else: no page of theirs was opened.
     expect(w.opened.every((u) => /\/(robots\.txt|sitemap\.xml)$/.test(u))).toBe(true);
 
     const v = await t.gapsView(site, { dropped });
@@ -344,6 +360,7 @@ describe('for one site: read, kept, shown as a step, and gone once the page is b
       { label: 'receipt template', value: 'Acme-gaps, Bolt-gaps' },
       { label: 'how to write an invoice', value: 'Acme-gaps, Bolt-gaps' },
     ]);
+    // The commands in it carry the real line to run, and it fits what a handed-over job keeps.
     expect(step.prompt).toContain(`\`${cliCommand()} grow brief "<subject>"\``);
     expect(step.prompt).not.toContain('`ranktape ');
     expect(step.prompt.length).toBeLessThan(3800);
@@ -379,6 +396,7 @@ describe('for one site: read, kept, shown as a step, and gone once the page is b
       ['acme-gaps.example', 1],
       ['bolt-gaps.example', 6],
     ]);
+    // Acme took its other pages down: only what both still have is left.
     expect(v.subjects.map((s) => s.subject)).toEqual(['invoice template']);
   });
 });
@@ -417,7 +435,7 @@ describe('over HTTP and for an AI', () => {
     const team = await createTeam('Gaps team', user.id);
     made.teams.push(team.id);
     const site = await createSite({ domain: 'shop-http.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     await t.readGaps(site, {
       competitors: ['acme-gaps.example', 'bolt-gaps.example'],
       fetcher: web(others).fetcher,
@@ -442,6 +460,7 @@ describe('over HTTP and for an AI', () => {
 
     const read = (await createApiKey(team.id, 'Reads only', 'read', user.id)).key;
     const write = (await createApiKey(team.id, 'My AI', 'write', user.id)).key;
+    // A key that can only read sees what was read before, and is told in words why it can't read again.
     const seen = await tool(read, 'find_competitor_gaps', { site: 'shop-http.example' });
     expect(seen.error).toBe(false);
     expect((JSON.parse(seen.text) as { headline: string }).headline).toBe(
@@ -454,6 +473,7 @@ describe('over HTTP and for an AI', () => {
         'This needs "member" access. Reconnect RankTape with "View and create" access, or use a write API key.',
       );
     }
+    // Nothing read yet: reading now is the only answer there is, and that key may not.
     const fresh = await createSite({ domain: 'shop-unread.example', teamId: team.id });
     const unread = await tool(read, 'find_competitor_gaps', { site: fresh.domain });
     expect(unread.error).toBe(true);

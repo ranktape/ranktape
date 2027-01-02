@@ -128,6 +128,7 @@ describe('the questions', () => {
         'Only the owner can know this. It is on no other page.',
       ],
     ]);
+    // A blog page where reading ends is no question, and neither is anything seen once or twice.
     expect(JSON.stringify(questionsFor(SHOP, [], null, 10))).not.toMatch(/Twice is chance|seen by nobody|390/);
   });
 
@@ -224,6 +225,7 @@ describe('what the owner said', () => {
     await expect(saveTold(site, [{ question: 'One more?', answer: 'Yes, one.' }], 'ai')).rejects.toThrow(
       '300 answers are kept',
     );
+    // Saying one of them anew still works.
     await saveTold(site, [{ id: 'own:7', question: 'Question 7?', answer: 'New words.' }], 'ai');
     const all = await toldOf(site.id);
     expect([all.length, all.find((t) => t.id === 'own:7')!.answer]).toEqual([300, 'New words.']);

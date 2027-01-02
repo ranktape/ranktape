@@ -8,13 +8,16 @@ const DAY = 86_400_000;
 const addDays = (key: string, n: number) =>
   new Date(Date.parse(`${key}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 
+/** Daily totals from `start` for `n` days, visits from `f(i)` (i = days from start). */
 function series(start: string, n: number, f: (i: number) => number): Map<string, Totals> {
   const m = new Map<string, Totals>();
   for (let i = 0; i < n; i++) m.set(addDays(start, i), { visits: Math.round(f(i)), google: 0, ai: 0, money: 0 });
   return m;
 }
+// A small, repeatable wobble, so "steady" is never perfectly flat.
 const wobble = (i: number) => [0, 3, -2, 4, -3, 1, -1][i % 7]!;
 
+// The change goes live on day 200 of each series.
 const START = '2026-01-01';
 const LIVE = addDays(START, 200);
 const LATER = addDays(LIVE, 60);
@@ -32,13 +35,20 @@ describe('what each change did', () => {
     const r = judge(up, LIVE, 7, LATER, []);
     expect(r.before?.visits).toBe(7 * 100 + [0, 3, -2, 4, -3, 1, -1].reduce((s, x) => s + x, 0));
     expect(r.change).toBeGreaterThan(0.45);
+    // The number it rests on: about +50%, and clear at the first look.
     expect(r.estimate).toBeCloseTo(0.5, 1);
     expect(r.clear_on_day).toBe(7);
     expect(r.control).toBe('past');
     expect(r.said).toStartWith('Helped: about 50% more visits than in the 4 weeks before');
   });
 
+  // Changed with the new engine: the old one took the site's average growth away first, from five pairs of
+  // windows, and called this "no change". The new one counts growth as part of what quiet days do (that is
+  // what kept its false alarms down; see proof.ts), so a site growing this fast by itself can't show a
+  // release's effect: too small to tell. What both promise, and this checks: growing as fast as before is
+  // never called "helped".
   test('a site that grows by itself is never "helped" for growing as fast as before', () => {
+    // 10% more visits every week, before and after the change.
     const growing = series(START, 260, (i) => 100 * 1.1 ** (i / 7));
     for (const days of [7, 14, 28] as const) {
       const r = judge(growing, LIVE, days, LATER, []);
@@ -47,14 +57,17 @@ describe('what each change did', () => {
       expect(r.verdict).toBe('too_few');
       expect(r.smallest).toBeGreaterThan(0.5);
     }
+    // Growing more gently (2% a week), a real jump on top still shows.
     const jump = series(START, 260, (i) => 100 * 1.02 ** (i / 7) * (i > 200 ? 1.6 : 1) + wobble(i));
     expect(judge(jump, LIVE, 28, LATER, []).verdict).toBe('helped');
   });
 
   test('on a site that swings a lot, a 20% rise is still inside its normal', () => {
+    // Weeks alternate between quiet and busy.
     const noisy = series(START, 260, (i) => (i > 200 ? 120 : Math.floor((i - 4) / 7) % 2 ? 100 : 140));
     const r = judge(noisy, LIVE, 7, LATER, []);
     expect(r.change).toBeCloseTo(0.2, 2);
+    // Its quiet weeks wander so much that only a bigger change than this one could have shown.
     expect(r.smallest!).toBeGreaterThan(Math.abs(r.estimate!));
     expect(r.verdict).toBe('no_change');
   });
@@ -63,6 +76,7 @@ describe('what each change did', () => {
     const flat = series(START, 205, (i) => 100 + wobble(i));
     const r = judge(flat, LIVE, 7, addDays(LIVE, 7), []);
     expect(r.verdict).toBe('too_early');
+    // the 7 full days after the day it went live
     expect(r.ready_on).toBe(addDays(LIVE, 8));
     expect(r.said).toBe(`Too early: the 7-day look is ready on ${addDays(LIVE, 8)}.`);
     expect(
@@ -102,8 +116,10 @@ describe('what each change did', () => {
   });
 
   test('one big day after the release does not make it a win', () => {
+    // Someone linked to the site three days after: 8 times the visits for a day, then back to normal.
     const linked = series(START, 260, (i) => (i === 203 ? 800 : 100 + wobble(i)));
     const r = judge(linked, LIVE, 7, LATER, []);
+    // A plain sum calls that +100%; the robust number barely moves.
     expect(r.change!).toBeGreaterThan(0.9);
     expect(Math.abs(r.estimate!)).toBeLessThan(0.1);
     expect(r.verdict).not.toBe('helped');
@@ -132,11 +148,14 @@ describe('what each change did', () => {
     const deploys = [
       d('a', '2026-12-01T10:00:00Z', { message: 'New pricing page', pages: ['/pricing'] }),
       d('b', '2026-12-01T18:00:00Z', { message: 'New pricing page', pages: ['/pricing', '/compare/*'] }),
+      // 23:30 in London is already the next morning in India
       d('c', '2026-12-01T23:30:00Z', { source: 'tracker', page: '/blog' }),
     ];
     const london = groupByDay(deploys, 'Europe/London');
     expect(london.map((g) => [g.day, g.ids])).toEqual([['2026-12-01', ['a', 'b', 'c']]]);
     expect(london[0]!.what).toEqual(['New pricing page', 'A new version of /blog']);
+    // The tracker saw a new version of the site; it can't know that only /blog changed, so the day is the
+    // whole site's.
     expect(london[0]!.pages).toEqual([]);
     const india = groupByDay(deploys, 'Asia/Kolkata');
     expect(india.map((g) => [g.day, g.ids])).toEqual([
@@ -215,6 +234,8 @@ describe('Google is moving', () => {
 });
 
 describe('the pages it changed, against the rest of the site', () => {
+  // A Google-style fall of 25% hits the whole site the day after the release; the pages it changed did no
+  // worse.
   const days = 260;
   const shock = (i: number) => (i > 201 ? 0.75 : 1);
   const daily = series(START, days, (i) => 200 * shock(i) + wobble(i));
@@ -253,6 +274,10 @@ describe('the pages it changed, against the rest of the site', () => {
 });
 
 describe('false alarms (Measured on simulated sites: see proof.sim.ts for the model)', () => {
+  // Seeded sites with a weekly rhythm, drift and the odd big day, and a release that changed nothing. The old
+  // verdict (before/after against five earlier pairs of windows) called helped or hurt on about 1 in 4 of
+  // these very sites: 28.7%, 30.0% and 24.0% at 20, 50 and 200 visits a day, so this test failed on it. The
+  // new one: 2.7%, 2.7%, 1.3%.
   test('a release that changed nothing is called helped or hurt at most 1 time in 20, at any of its three results', () => {
     const SITES = 150;
     const rates: Record<number, number> = {};

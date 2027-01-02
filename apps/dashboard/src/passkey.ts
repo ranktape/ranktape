@@ -3,6 +3,12 @@ import { fromB64, toB64, type OwnerKey } from '@ranktape/shared/src/seal';
 import { getJSON, send } from './api';
 import { keepKey } from './recKey';
 
+/**
+ * Passkeys that keep recording keys, in this browser (the lock: packages/shared/src/passkey.ts; the server:
+ * apps/server/src/rec/keys.ts). The passkey's secret comes from WebAuthn's PRF extension and stays in this
+ * page's memory for the moment it takes to make the person's key: it is never stored and never sent.
+ */
+
 export interface PasskeyKey {
   id: string;
   credential_id: string;
@@ -31,10 +37,15 @@ export interface SiteKeys {
   }>;
 }
 
+/** base64url to bytes WebAuthn accepts (a plain ArrayBuffer behind them). */
 const bin = (s: string): Uint8Array<ArrayBuffer> => new Uint8Array(fromB64(s));
 
 type Prf = { enabled?: boolean; results?: { first?: ArrayBuffer } };
 
+/**
+ * true or false when the browser says whether its passkeys can keep keys; null when it doesn't say (then we
+ * try).
+ */
 export async function passkeysWork(): Promise<boolean | null> {
   if (typeof window === 'undefined' || !window.PublicKeyCredential || !navigator.credentials) return false;
   const ask = (PublicKeyCredential as unknown as { getClientCapabilities?: () => Promise<Record<string, boolean>> })
@@ -49,6 +60,7 @@ export async function passkeysWork(): Promise<boolean | null> {
   }
 }
 
+/** This browser's own name for a passkey row: "Mac · Chrome". */
 function deviceName(): string {
   const ua = navigator.userAgent;
   const os = /iPhone|iPad/.test(ua)
@@ -77,6 +89,7 @@ function deviceName(): string {
 const NO_PRF =
   'This passkey can’t keep keys. Use your printed key here, or a passkey saved in iCloud Keychain or Google Password Manager.';
 
+/** Ask one of these passkeys for its secret: the person picks one, the browser checks it's them. */
 async function secretOf(keys: PasskeyKey[]): Promise<{ key: PasskeyKey; mine: OwnerKey }> {
   const here = keys.filter((k) => k.rp_id === location.hostname);
   if (!here.length) throw new Error('Your passkeys were made on another address. Use your printed key here.');
@@ -102,6 +115,7 @@ async function secretOf(keys: PasskeyKey[]): Promise<{ key: PasskeyKey; mine: Ow
   return { key, mine };
 }
 
+/** Make a new passkey for keys, and keep its public half with us. One fingerprint or face, sometimes two. */
 export async function addPasskey(me: { id: string; email: string; name: string | null }): Promise<PasskeyKey> {
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const made = (await navigator.credentials.create({
@@ -121,6 +135,7 @@ export async function addPasskey(me: { id: string; email: string; name: string |
   const prf = (made.getClientExtensionResults() as { prf?: Prf }).prf;
   if (!prf?.enabled && !prf?.results?.first) throw new Error(NO_PRF);
   const credential = toB64(new Uint8Array(made.rawId));
+  // Some passkeys give their secret when made; the rest are asked once more.
   const first = prf.results?.first;
   const pending: PasskeyKey = {
     id: '',
@@ -142,6 +157,7 @@ export async function addPasskey(me: { id: string; email: string; name: string |
   return key;
 }
 
+/** A passkey just made that didn't give its secret yet: ask it, before anything is kept. */
 async function secretOfNew(k: PasskeyKey): Promise<OwnerKey> {
   const got = (await navigator.credentials.get({
     publicKey: {
@@ -159,9 +175,11 @@ async function secretOfNew(k: PasskeyKey): Promise<OwnerKey> {
 
 export const myPasskeys = async (): Promise<PasskeyKey[]> => (await getJSON<{ keys: PasskeyKey[] }>('/api/keys')).keys;
 
+/** Open this site's keys with a passkey and keep them in this browser. How many it opened. */
 export async function openWithPasskey(siteId: string, keys: PasskeyKey[], shares: Share[]): Promise<number> {
   const { key, mine } = await secretOf(keys.filter((k) => shares.some((s) => s.key_id === k.id)));
   let opened = 0;
+  // Oldest first, so the newest key ends up first in this browser.
   for (const s of [...shares].reverse().filter((x) => x.key_id === key.id)) {
     await keepKey(siteId, (await openShare(mine, s.box, siteId, s.lock_key)).key);
     opened++;
@@ -169,6 +187,7 @@ export async function openWithPasskey(siteId: string, keys: PasskeyKey[], shares
   return opened;
 }
 
+/** The site's code, from a passkey that holds it. */
 export async function codeFromPasskey(
   siteId: string,
   keys: PasskeyKey[],
@@ -180,6 +199,7 @@ export async function codeFromPasskey(
   return (await openShare(mine, current.find((s) => s.key_id === key.id)!.box, siteId, lock)).code;
 }
 
+/** Lock the site's code to these people's keys and send the locked boxes. Never the code itself. */
 export async function giveKey(
   base: string,
   siteId: string,

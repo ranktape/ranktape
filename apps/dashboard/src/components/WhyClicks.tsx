@@ -6,6 +6,11 @@ import { CopyPrompt } from '../pages/grow/shared';
 import { Icon } from './icons';
 import { Sign } from './Sign';
 
+/**
+ * Where the clicks went (server: gsc/why.ts): a receipt for the change against the period before. The first
+ * bar is what the site had, each line takes its piece off or adds one, and the last bar is what it has now.
+ * They add up to the click. Red pieces can be won back; grey ones are nobody's fault; green ones are new.
+ */
 type Id = 'left' | 'place' | 'press' | 'demand' | 'joined' | 'small';
 interface Line {
   id: Id;
@@ -54,6 +59,8 @@ export function WhyClicks({ page }: { page?: string }) {
   const [all, setAll] = useState(false);
   if (!d?.available || (!d.lines.length && !d.real)) return null;
 
+  // Losses first, the largest on top, then what came back: the bars walk down and up again to where the site
+  // is now.
   const lines = [...d.lines].sort(
     (a, b) => Number(a.clicks > 0) - Number(b.clicks > 0) || Math.abs(b.clicks) - Math.abs(a.clicks),
   );
@@ -67,6 +74,7 @@ export function WhyClicks({ page }: { page?: string }) {
   const pct = (n: number) => `${(Math.max(0, n) / most) * 100}%`;
   const shown = d.real || all;
 
+  // The one reason that did the most of it: the title says it, the bars show the rest.
   const main = d.real
     ? [...d.lines]
         .filter((l) => l.clicks > 0 === d.change > 0)
@@ -213,6 +221,10 @@ function Row({
   );
 }
 
+/**
+ * What a line is about, for one search: its place, how many looked for it, or how many pressed against how
+ * many would have.
+ */
 function proof(id: Id, s: Line['searches'][number]): string {
   if (id === 'place' && s.position[0] > 0 && s.position[1] > 0) return `place ${s.position[0]} → ${s.position[1]}`;
   if (id === 'demand') return `shown ${num(s.shown[0])} → ${num(s.shown[1])}`;
@@ -222,6 +234,7 @@ function proof(id: Id, s: Line['searches'][number]): string {
 }
 const signed = (n: number) => `${n > 0 ? '+' : '−'}${num(Math.abs(n))}`;
 
+/** The searches (or pages) behind a line: what each did to it, and the two numbers that show it. */
 function Behind({ l }: { l: Line }) {
   return (
     <ul className="fade-in mb-3 mt-1 space-y-2 border-l-2 border-[var(--hover)] pl-4 text-[15px]">

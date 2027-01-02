@@ -12,6 +12,7 @@ function* sum(ms: number): Generator<undefined, number, undefined> {
   return steps;
 }
 
+/** The longest anybody waited for this server: one who asks as the work starts, and more all the while. */
 async function longestWait(work: () => unknown): Promise<number> {
   const server = Bun.serve({ port: 0, fetch: () => new Response('ok') });
   const wait = async () => {

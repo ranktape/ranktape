@@ -32,6 +32,11 @@ import { navigate } from '../router';
 import { InOrder, useInOrderReady } from '../inOrder';
 import { useHidden } from '../components/HiddenAi';
 
+/**
+ * Where visitors came from, down to the exact link: every platform and website, from the visits themselves.
+ * Works for every platform with nothing to connect. Logos and numbers first, words only where they help.
+ */
+
 type Show = 'all' | 'new' | 'money';
 
 const SHOW: Array<[Show, string]> = [
@@ -66,9 +71,11 @@ export default function Sources() {
           v?.toLowerCase().includes(term),
         ),
       );
+    // Direct says nothing about where people came from, so it goes last.
     return [...list.filter((r) => r.kind !== 'direct'), ...list.filter((r) => r.kind === 'direct')];
   }, [d, only, channel, show, q]);
 
+  // On a site whose every source is new, "new" says nothing about any of them.
   const allNew = (d?.rows ?? []).filter((r) => r.kind !== 'direct').every((r) => r.new);
   const best = useMemo(() => {
     if (allNew) return null;
@@ -86,6 +93,7 @@ export default function Sources() {
           <p className="text-[16px]">{data.error}</p>
         </div>
       );
+    // The shape of the page, not a spinner: whatever comes, the first card is this one.
     return (
       <section className="card min-h-[420px] p-3" aria-busy="true">
         <Title />
@@ -97,6 +105,8 @@ export default function Sources() {
   const named = d.platforms.filter((p) => p.source !== 'Direct');
   const tileCount = phone ? 12 : TILE_COUNT;
   const tiles = allTiles ? named : named.slice(0, tileCount);
+  // The strip adds up the places of each platform. When each has only one, it would say what the list says,
+  // twice.
   const strip = named.some((p) => d.rows.filter((r) => r.source === p.source).length > 1);
   const signs = d.platforms.some((p) => p.before !== undefined);
   const max = Math.max(...rows.filter((r) => r.kind !== 'direct').map((r) => Math.max(r.visitors, r.before ?? 0)), 1);
@@ -115,12 +125,14 @@ export default function Sources() {
     hue: channelHue(c.channel),
   }));
   const filtered = Boolean(only || channel);
+  // Only the tabs that would show something else than "All", and no search box over a handful of rows.
   const tabs = SHOW.filter(([v]) => (v === 'new' ? !allNew : v === 'money' ? hasMoney : true) || v === show);
   const few = d.rows.length <= 8 && !q;
   const clear = () => {
     setOnly(null);
     setChannel(null);
   };
+  /** Only this platform, or this kind: its links come to the front. */
   const see = (what: () => void) => {
     what();
     setLimit(30);
@@ -218,6 +230,8 @@ export default function Sources() {
       }}
     />
   );
+  // Who talks about the site, copies it, and holds its name: only what the whole site is about, never one
+  // platform of it.
   const name = !only && [
     <MentionsCard key="m" />,
     <CopiesCard key="c" />,
@@ -286,6 +300,7 @@ export default function Sources() {
           key: 'both',
           label: 'Links',
           icon: 'links',
+          // What this screen is for comes first, and its answer is already here; the longer looks follow.
           body: (
             <div className="mb-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
               {links}
@@ -295,6 +310,8 @@ export default function Sources() {
         },
         phone && { key: 'links', label: 'Links', icon: 'links', body: links },
         phone && { key: 'kinds', label: 'Kinds', icon: 'barChart', body: kinds },
+        // Each card shows once every card above it has its answer, so the page fills from the top and nothing
+        // you are reading is pushed down (inOrder.tsx). They all still load at once.
         !phone && {
           key: 'rest',
           label: 'More',
@@ -325,6 +342,7 @@ const Title = () => (
   </h2>
 );
 
+/** The newest place doing the most: the reason to open this screen again tomorrow. */
 function BestNew({ r, currency }: { r: SourceRow; currency: string }) {
   const { title } = describeRow(r);
   const Tag = r.url ? 'a' : 'div';
@@ -354,6 +372,7 @@ function BestNew({ r, currency }: { r: SourceRow; currency: string }) {
   );
 }
 
+/** How much of the traffic we can name, and what to do about the rest. */
 function Known({ all, direct }: { all: number; direct: number }) {
   const { base, isAdmin } = useApp();
   const proxy = useData<ProxyView>(isAdmin ? `${base}/proxy` : null);
@@ -436,6 +455,7 @@ function Waiting() {
   );
 }
 
+/** Where visits come from → where they land → how they end, as one moving picture. */
 function River({ onPick, hue }: { onPick: (source: string) => void; hue: (source: string) => string }) {
   const { base, qs, site } = useApp();
   const flow = useData<FlowData>(`${base}/flow?${qs}`, 120_000);
@@ -446,6 +466,7 @@ function River({ onPick, hue }: { onPick: (source: string) => void; hue: (source
     window.addEventListener('resize', f);
     return () => window.removeEventListener('resize', f);
   }, []);
+  // It keeps its place beside the hours while its answer is late, or they would jump aside when it comes.
   if (!flow.data && !flow.error) return <section className="card min-h-[384px]" aria-busy="true" />;
   if (!flow.data || !flow.data.visits || !flow.data.ends) return null;
   return (
@@ -463,6 +484,7 @@ function River({ onPick, hue }: { onPick: (source: string) => void; hue: (source
   );
 }
 
+/** The busiest days and hours, so you know when to post and when to be around. */
 function WhenCard() {
   const { base, qs, site } = useApp();
   const r = useData<{ tz: string; cells: Array<{ d: number; h: number; visits: number; revenue: number }> }>(

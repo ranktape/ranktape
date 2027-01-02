@@ -45,12 +45,21 @@ import { ideasFor } from './look';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
+/** A task holds at most this many keywords (their docs). */
 const TASK_SIZE = 1000;
+/**
+ * A task is bought when this many wait, or when the oldest has waited this long (a week while under $5 is
+ * left).
+ */
 const OLDEST_WAIT_MS = DAY;
 const oldestWait = async () => ((await balanceLow()) ? WEEK : OLDEST_WAIT_MS);
+/** Tasks one job buys at most: their limit is 12 a minute for the account, and the job waits its turn. */
 const TASKS_A_RUN = 20;
+/** A round that was stopped goes on where it stopped, for this long. Older than that, it is a new one. */
 const GOES_ON_MS = 3 * DAY;
+/** Sites sent for their weekly round each pass (an hour): 500 an hour covers 84,000 sites a week. */
 const SITES_A_PASS = 500;
+/** Their codes for a field or body they refused: the keywords are at fault. */
 const REFUSED = new Set([40501, 40503]);
 
 interface SavedLab {
@@ -58,6 +67,11 @@ interface SavedLab {
   found: Array<{ text: string; score: number }>;
 }
 
+/**
+ * The keywords a site has, most useful first, each as Google Ads takes it (others are left out, never
+ * changed). `ours`: the ones that may be asked about outside, because the owner typed them or the open web
+ * did. A word known only from their Search Console isn't among them.
+ */
 async function siteKeywords(site: Site): Promise<{ all: string[]; ours: Set<string> }> {
   const [tracked, search, labs] = await Promise.all([
     library.read<TrackedKeyword[]>(site.id, 'tracked', []),
@@ -104,18 +118,20 @@ const numbersOf = (keyword: string, n: VolumeNumber & { at: number }): BoughtNum
   at: n.at,
 });
 
+/** A number that needs no buying: bought or sent in the last 30 days, or the owner's own of unknown age. */
 function haveIt(m: KeywordMetric | undefined, now: number): boolean {
   if (!m) return false;
   if (m.at !== undefined) return now - m.at < 30 * DAY;
   return m.source !== VOLUME_SOURCE && (m.volume !== undefined || m.cpc !== undefined);
 }
 
-async function siteRound(
+export async function siteRound(
   site: Site,
   now = Date.now(),
 ): Promise<{ fromPool: number; waiting: number; searches: number; stopped: string | null }> {
   const room = await roomOf(site.team_id, now);
   if (!dataforseoOn()) return { fromPool: 0, waiting: 0, searches: 0, stopped: null };
+  // First, so what was bought for a Google the site has left is gone before anything is counted.
   const { location, language } = await settleMarket(site);
   const note = await library.read<BoughtNote>(site.id, 'bought', {});
   const metrics = new Map(
@@ -128,6 +144,7 @@ async function siteRound(
     site.id,
     [...pooled].map(([k, n]) => numbersOf(k, n)),
   );
+  // Keywords already waiting keep their place; the month's room goes to new ones.
   const waitingNow = new Set(
     (await db.all<{ keyword: string }>('SELECT keyword FROM bought_wants WHERE site_id = ?', site.id)).map(
       (r) => r.keyword,
@@ -157,6 +174,7 @@ async function siteRound(
     if (looked.has(t.keyword)) continue;
     const ask = { keyword: t.keyword, location, language };
     try {
+      // Somebody asked the same today: theirs is free, and here now.
       const have = await pooledResults(ask, now);
       if (have) await keepLooked(site, ask, have);
       else {
@@ -176,6 +194,7 @@ async function siteRound(
       looked.add(t.keyword);
       searches++;
     } catch (e) {
+      // spend.ts has logged the balance; a cap is logged here, once.
       if (e instanceof SpendCapped) {
         stopped = e.message;
         until = e.opensAt;
@@ -201,6 +220,8 @@ async function siteRound(
         );
     }
   }
+  // What the site and its rivals are found for, once a month each: the most telling numbers, and the last to
+  // be bought.
   if (!stopped) ({ stopped, until } = await readRace(site, now));
   await noteBought(
     site.id,
@@ -209,9 +230,20 @@ async function siteRound(
   return { fromPool, waiting, searches, stopped };
 }
 
+/**
+ * Searches a workspace may have looked up at once, in a month, the moment they are followed; and how many
+ * more go to the slow queue the same minute. One count for all its websites: 30 of them would otherwise cost
+ * 30 times as much.
+ */
 export const FIRST = { now: 10, soon: 25 } as const;
+/** What is being looked up this minute, so the page can say so. */
 const looking = new Map<string, Set<string>>();
 
+/**
+ * Follow searches, and look the new ones up now: nobody waits for the weekly round to see where they stand.
+ * The first few a month come live, in seconds; more go to the slow queue at once and come in minutes; past
+ * that they wait for the round.
+ */
 export async function follow(site: Site, keywords: string[], remove = false): Promise<{ tracked: number }> {
   const done = await trackKeywords(site, keywords, remove);
   if (!remove)
@@ -221,7 +253,11 @@ export async function follow(site: Site, keywords: string[], remove = false): Pr
   return done;
 }
 
-async function lookAtOnce(site: Site, keywords: string[], now = Date.now()): Promise<{ now: number; soon: number }> {
+export async function lookAtOnce(
+  site: Site,
+  keywords: string[],
+  now = Date.now(),
+): Promise<{ now: number; soon: number }> {
   const room = await roomOf(site.team_id, now);
   if (!dataforseoOn()) return { now: 0, soon: 0 };
   const [tracked, serps, note, { location, language }] = await Promise.all([
@@ -268,6 +304,7 @@ async function lookAtOnce(site: Site, keywords: string[], now = Date.now()): Pro
             )
             .finally(() => {
               looking.get(site.id)?.delete(k);
+              // Found or not, the page on screen hears that this one is over.
               publish(site.id, 'grow', { type: 'traffic' });
             }),
         ),
@@ -288,6 +325,7 @@ async function lookAtOnce(site: Site, keywords: string[], now = Date.now()): Pro
         maxTries: 9,
       });
     } catch (e) {
+      // A cap or the balance: the weekly round looks these up when it opens again.
       console.error('[bought] a search just followed waits for the round', site.domain, (e as Error).message);
       break;
     }
@@ -295,6 +333,10 @@ async function lookAtOnce(site: Site, keywords: string[], now = Date.now()): Pro
   return { now: live.length, soon: slow.length };
 }
 
+/**
+ * The Rankings page: each followed search with its place, and until the first look is in, Google's own
+ * average for it.
+ */
 export async function rankingsPage(site: Site) {
   const [r, , search, ideas] = await Promise.all([
     rankings(site),
@@ -328,6 +370,10 @@ export async function rankingsPage(site: Site) {
 
 type Ask = { keyword: string; location: number; language: string };
 
+/**
+ * Keep a look that is here, once it is believed: a page that is hard to believe is asked for again, live,
+ * this once.
+ */
 async function keepLooked(site: Site, ask: Ask, look: { value: SerpItem[]; at: number }): Promise<void> {
   const got = await believed(site, ask.keyword, { ...look, from: 'pool', cost: 0 }, () =>
     googleResults({ ...ask, exact: true, again: true }, site.id),
@@ -335,10 +381,12 @@ async function keepLooked(site: Site, ask: Ask, look: { value: SerpItem[]; at: n
   if (got) await keepGoogle(site, ask.keyword, got.value, got.at, true);
 }
 
+/** A look that was bought the slow way is ready, or not yet (then the queue asks again later). */
 async function keepLook(p: Ask & { site: string; task: string }): Promise<void> {
   const site = getSite(p.site);
   if (!site) return;
   const got = (await pooledResults(p)) ?? (await getGoogleTask(p.task, p));
+  // The site moved to another country's Google meanwhile: this place isn't one there.
   const m = await marketOf(site);
   if (m.location !== p.location || m.language !== p.language) return;
   await keepLooked(site, { keyword: p.keyword, location: p.location, language: p.language }, got).catch(
@@ -346,8 +394,14 @@ async function keepLook(p: Ask & { site: string; task: string }): Promise<void> 
   );
 }
 
+/** Phrases one look in the keyword lab may ask numbers for at once: about 5 cents from the site's own share. */
 const NOW_AT_ONCE = 300;
 
+/**
+ * Numbers for the phrases somebody is looking at, now: from the pool, and what is missing bought from the
+ * site's own share. A failure is logged and answers false: the phrases are shown without numbers, and the
+ * weekly round asks again.
+ */
 export async function numbersNow(site: Site, phrases: string[], now = Date.now()): Promise<boolean> {
   const room = await roomOf(site.team_id, now);
   if (!dataforseoOn()) return false;
@@ -380,14 +434,24 @@ export async function numbersNow(site: Site, phrases: string[], now = Date.now()
   }
 }
 
-async function buyWaiting(now = Date.now()): Promise<{ tasks: number; keywords: number; stopped: string | null }> {
+/**
+ * Buy the keywords that wait, a task at a time, while a task is due: 1,000 wait, or the oldest has waited a
+ * day. A task DataForSEO refuses for its keywords is split in two for the next tries, down to one keyword, so
+ * one bad keyword can't hold back the other 999; a keyword refused by itself gets no number this month and
+ * isn't paid for again. Each site that wanted a keyword gets its numbers. Returns the tasks bought.
+ */
+export async function buyWaiting(
+  now = Date.now(),
+): Promise<{ tasks: number; keywords: number; stopped: string | null }> {
   let tasks = 0;
   let keywords = 0;
   const wait = await oldestWait();
   for (let round = 0; round < TASKS_A_RUN; round++) {
+    // One country and language to a task: that is what a number belongs to.
     const levels = await db.all<{ location: number; language: string; most: number; n: number; oldest: number }>(
       'SELECT location, language, most, count(DISTINCT keyword)::int AS n, min(at) AS oldest FROM bought_wants GROUP BY location, language, most ORDER BY min(at), most DESC',
     );
+    // A split task is bought at once: its keywords have waited already.
     const due = levels.find(
       (l) => Number(l.most) < TASK_SIZE || Number(l.n) >= TASK_SIZE || now - Number(l.oldest) >= wait,
     );
@@ -405,6 +469,7 @@ async function buyWaiting(now = Date.now()): Promise<{ tasks: number; keywords: 
       )
     ).map((r) => r.keyword);
     if (!words.length) break;
+    // Someone may have bought some of them meanwhile: those are free.
     const numbers = await pooledVolumes(words, location, language, now);
     const toBuy = words.filter((k) => !numbers.has(k));
     if (toBuy.length) {
@@ -418,6 +483,7 @@ async function buyWaiting(now = Date.now()): Promise<{ tasks: number; keywords: 
         if (got.from === 'bought') tasks++;
       } catch (e) {
         if (e instanceof SpendCapped) {
+          // The balance was logged by spend.ts; a cap is logged here. They wait, nothing was bought.
           if (e.cap !== 'balance') console.warn(`[bought] keyword numbers wait: ${e.message}`);
           return { tasks, keywords, stopped: e.message };
         }
@@ -436,6 +502,8 @@ async function buyWaiting(now = Date.now()): Promise<{ tasks: number; keywords: 
           );
           continue;
         }
+        // One keyword, refused by itself: nobody gets a number for it this month, and it is not paid for
+        // again.
         console.warn(
           `[bought] DataForSEO refused the keyword "${toBuy[0]}" by itself (${e.message}); it gets no number this month`,
         );
@@ -448,6 +516,7 @@ async function buyWaiting(now = Date.now()): Promise<{ tasks: number; keywords: 
   return { tasks, keywords, stopped: null };
 }
 
+/** Does a workspace that pays wait for one of these? */
 async function someonePays(words: string[], location: number, language: string, now: number): Promise<boolean> {
   const sites = await db.all<{ site_id: string }>(
     'SELECT DISTINCT site_id FROM bought_wants WHERE location = ? AND language = ? AND keyword = ANY(?::text[])',
@@ -460,6 +529,7 @@ async function someonePays(words: string[], location: number, language: string, 
   return false;
 }
 
+/** Every site that waits for one of these keywords gets its numbers, and the keywords stop waiting. */
 async function handOut(
   numbers: Map<string, VolumeNumber & { at: number }>,
   location: number,
@@ -492,6 +562,8 @@ async function handOut(
   return words.length;
 }
 
+// the queue
+
 defineJob<{ site: string }>('bought-site', {
   run: async (job) => {
     const site = getSite(job.payload.site);
@@ -517,7 +589,12 @@ defineJob('bought-volumes', {
   timeoutMs: 10 * 60_000,
 });
 
-async function planBought(now = Date.now()): Promise<{ sites: number; volumes: boolean }> {
+/**
+ * One pass: send the sites due their weekly round (oldest first, at most SITES_A_PASS), and a task of
+ * keywords when one is due. Nothing while bought data is off, or while the balance can't buy anything (said
+ * once in the log per pass). Returns what was sent.
+ */
+export async function planBought(now = Date.now()): Promise<{ sites: number; volumes: boolean }> {
   if (!dataforseoOn()) return { sites: 0, volumes: false };
   const paused = await boughtPaused({ fresh: true });
   if (paused) {
@@ -551,6 +628,10 @@ async function planBought(now = Date.now()): Promise<{ sites: number; volumes: b
   return { sites, volumes };
 }
 
+/**
+ * From when a site's next round is due: a week after the last one, or as soon as the cap that stopped it
+ * opens. One that read Google's main page read false pages (suppliers/dataforseo.ts): it is due again now.
+ */
 function nextRound(value: string): number {
   try {
     const note = JSON.parse(value) as BoughtNote;

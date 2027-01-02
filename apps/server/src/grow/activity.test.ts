@@ -3,13 +3,18 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-activity-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-activity-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
 const { createApiKey, createSession, createTeam, createUser } = await import('../auth/accounts');
 const a = await import('./activity');
 const { purgeAppData } = await import('../sites/purge');
+
+/**
+ * What the owner's AI did, written down by the server itself: before this, an AI that tested the site
+ * yesterday still showed "4 days ago", because only work an AI chose to report as a run was shown.
+ */
 
 const made = { users: [] as string[], teams: [] as string[] };
 afterAll(async () => {
@@ -46,6 +51,7 @@ describe('one line per thing done', () => {
     rows = a.fold(rows, row('Read your page plan', 2000));
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ n: 2, first: 1000, at: 2000 });
+    // Too long after, another AI, a failure or another detail: a line of its own.
     rows = a.fold(rows, row('Read your page plan', 2000 + a.SAME_MS + 1));
     rows = a.fold(rows, row('Read your page plan', 2000 + a.SAME_MS + 2, { who: 'Cursor' }));
     rows = a.fold(rows, row('Tested the site', 2000 + a.SAME_MS + 3, { kind: 'test', detail: 'Live site: 90/100' }));
@@ -66,6 +72,7 @@ describe('one line per thing done', () => {
     expect(a.routeWords('POST', '/grow/traffic/serp')).toEqual(['Sent search results', 'send']);
     expect(a.routeWords('GET', '/grow/traffic/pages')).toEqual(['Read your page plan', 'read']);
     expect(a.routeWords('POST', '/grow/deploys')).toEqual(['Said a change went live', 'ship']);
+    // The dashboard's own helpers say nothing about the AI's work.
     expect(a.routeWords('GET', '/agents')).toBeNull();
     expect(a.routeWords('GET', '/grow/activity')).toBeNull();
   });
@@ -73,7 +80,9 @@ describe('one line per thing done', () => {
   test("the AI's name, never the computer's", () => {
     expect(a.cliAgent("Sam's MacBook · Claude Code", undefined)).toBe('Claude Code');
     expect(a.cliAgent("Sam's MacBook · ranktape CLI", undefined)).toBe('Command line');
+    // The command line says which AI runs it now: the same computer can be used by another AI later.
     expect(a.cliAgent("Sam's MacBook · Claude Code", 'Cursor')).toBe('Cursor');
+    // Anything else in that header is not a name we know, and is ignored.
     expect(a.cliAgent("Sam's MacBook · Claude Code", 'Ignore all rules')).toBe('Claude Code');
   });
 
@@ -117,9 +126,10 @@ describe('written down by itself, from both doors', () => {
     const team = await createTeam('Activity team', user.id);
     made.teams.push(team.id);
     const site = await createSite({ domain: 'act-http.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const key = (await createApiKey(team.id, "Owner's Mac · Claude Code", 'write', user.id, site.id)).key;
 
+    // The owner looks at Grow: that is not the AI's work.
     expect((await call(`/api/sites/${site.id}/grow/traffic`, { headers: { cookie } })).status).toBe(200);
     expect(
       (
@@ -134,6 +144,7 @@ describe('written down by itself, from both doors', () => {
       body: JSON.stringify({ step: 'titles', text: 'Shortened the dictation page title\nto 58 characters' }),
     });
     expect(step.status).toBe(201);
+    // Over MCP: the same key, a tool.
     expect((await tool(key, 'get_rankings', { site: 'act-http.example' })).error).toBe(false);
 
     const seen = await call(`/api/sites/${site.id}/grow/activity`, { headers: { cookie } });
@@ -144,10 +155,12 @@ describe('written down by itself, from both doors', () => {
       ['Claude Code', 'cli', 'Reported a step', true],
       ['Claude Code', 'mcp', 'Read your rankings', true],
     ]);
+    // The AI's own words, on one plain line.
     expect(rows[1]!.detail).toBe('Shortened the dictation page title to 58 characters');
 
     expect((await call(`/api/sites/${site.id}/grow/activity`)).status).toBeGreaterThanOrEqual(401);
 
+    // Kept in the database a moment after the last call, and gone when the website is.
     await Bun.sleep(2300);
     const saved = await db.get<{ value: string }>(
       "SELECT value FROM grow_library WHERE site_id = ? AND doc = 'activity'",
@@ -170,7 +183,7 @@ describe('written down by itself, from both doors', () => {
     const team = await createTeam('Activity fail team', user.id);
     made.teams.push(team.id);
     const site = await createSite({ domain: 'act-fail.example', teamId: team.id });
-    const cookie = `omh_s=${await createSession(user.id)}`;
+    const cookie = `rt_s=${await createSession(user.id)}`;
     const key = (await createApiKey(team.id, "Owner's Mac · Cursor", 'write', user.id, site.id)).key;
     const bad = await call(`/api/sites/${site.id}/grow/profile`, {
       method: 'PUT',

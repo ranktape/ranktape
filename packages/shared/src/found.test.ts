@@ -20,9 +20,11 @@ describe('which form is it', () => {
     expect(formKind(form({ passwords: 1, email: true, button: 'Create account' }))).toBe('signup');
     expect(formKind(form({ passwords: 1, email: true, button: 'Create an account' }))).toBe('signup');
     expect(formKind(form({ passwords: 1, email: true, button: 'Continue', where: '/signup' }))).toBe('signup');
+    // An email and nothing else, as "magic links" do it.
     expect(formKind(form({ email: true, button: 'Sign up' }))).toBe('signup');
     expect(formKind(form({ email: true, button: 'Start free trial' }))).toBe('signup');
     expect(formKind(form({ email: true, button: 'Continue', where: '/register' }))).toBe('signup');
+    // Lovable and Supabase starters keep both forms on /auth or /login: the button decides.
     expect(formKind(form({ passwords: 1, email: true, button: 'Sign Up', where: '/login' }))).toBe('signup');
   });
   test('a log-in is never called a sign-up', () => {
@@ -41,6 +43,7 @@ describe('which form is it', () => {
   test('what we never look at', () => {
     expect(formKind(form({ other: true, email: true, button: 'Pay' }))).toBeNull();
     expect(formKind(form({ button: 'Search' }))).toBeNull();
+    // The box people talk to an AI in: no email, nothing to count.
     expect(formKind(form({ message: true, button: 'Send' }))).toBeNull();
     expect(formKind(form({ passwords: 2, button: 'Reset password' }))).toBeNull();
     expect(formKind(form({ passwords: 2, fresh: true, button: 'Save', where: '/reset-password' }))).toBeNull();

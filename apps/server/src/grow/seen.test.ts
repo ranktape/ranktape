@@ -31,8 +31,10 @@ describe('the Seen-It Clock', () => {
         { page: '/pricing', since: LIVE },
         [
           row('OAI-SearchBot', LIVE + 2 * DAY + 3_600_000, 2),
+          // ChatGPT opened it live for someone before its crawler came: that is when ChatGPT first saw it.
           row('ChatGPT-User', LIVE + DAY + 60_000, 1),
           row('Googlebot', LIVE + 3_600_000, 5),
+          // Perplexity read it only before the release: not yet.
           row('PerplexityBot', 0, 0, LIVE - 10 * DAY),
         ],
         ALL,
@@ -58,6 +60,7 @@ describe('the Seen-It Clock', () => {
   test('an engine RankTape can\'t see on the site is "can\'t see", never "not yet"', () => {
     const m = byEngine(marksFor({ page: '/pricing', since: LIVE }, [], new Set<EngineId>(['google'])));
     expect([m.chatgpt!.state, m.chatgpt!.label, m.google!.state]).toEqual(['unknown', "Can't see", 'not_yet']);
+    // A read of this very page before the release shows RankTape does see that engine here.
     expect(
       marksFor({ page: '/pricing', since: LIVE }, [row('Claude-SearchBot', 0, 0, LIVE - DAY)], new Set())[1]!.state,
     ).toBe('not_yet');
@@ -102,6 +105,7 @@ describe('the Seen-It Clock', () => {
     expect(seenSentence('/pricing', LIVE, marks(['chatgpt', 'claude', 'perplexity', 'google']), now)).toBe(
       'ChatGPT, Claude, Perplexity and Google have read the new /pricing.',
     );
+    // Engines it can't see are said once for the release, not on every page.
     const blindToo = marks(['chatgpt', 'google'], ['claude', 'perplexity']);
     expect(seenSentence('/pricing', LIVE, blindToo, now)).toBe('ChatGPT and Google have read the new /pricing.');
     expect(blindSentence([{ marks: blindToo }, { marks: marks(['chatgpt'], ['google']) }])).toBe(
@@ -119,6 +123,7 @@ describe('the Seen-It Clock', () => {
     expect(seenSentence('/pricing', LIVE, marks, LIVE + 40 * DAY)).toBe(
       "ChatGPT hasn't read the new /pricing yet, so its answers can't reflect it. It's been 40 days, longer than the 28 in which ChatGPT re-reads half of pages: check that robots.txt lets it in.",
     );
+    // Perplexity's usual wait is "more than 90 days", so 120 days is still not late for it.
     const slow = marksFor(
       { page: '/pricing', since: LIVE },
       [row('OAI-SearchBot', LIVE + DAY), row('Claude-SearchBot', LIVE + DAY), row('Googlebot', LIVE + DAY)],

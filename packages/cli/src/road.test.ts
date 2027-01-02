@@ -50,6 +50,7 @@ describe('ranktape road', () => {
     expect(t).toMatch(/makers\.com +1 in 6 +links to rival\.com and other\.io\n/);
     expect(t).toContain('and 40 more');
     expect(t).toContain('not a promise');
+    // One in hundreds is the same for everybody, so it isn't said.
     const poor = text({}, { ...C, places: [{ ...C.places[0]!, oneIn: 211 }] });
     expect(poor).toMatch(/makers\.com +links to rival\.com/);
     expect(poor).not.toContain('1 in');

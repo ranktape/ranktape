@@ -6,10 +6,17 @@ import { navigate, useRoute, type Route, type View } from '../router';
 import { Icon } from './icons';
 import { Button, IconButton } from './ui';
 
+/**
+ * "Show me on my screen": a ring stands on the button to press and one line says what to do. Press it, and
+ * the ring goes over to the next one, so the eye follows it as it would a finger.
+ */
+
+/** The screen a guide's steps happen on. */
 const screenOf = (g: Guide): Pick<Route, 'view' | 'params'> => {
   const { view = 'overview', ...params } = Object.fromEntries(new URLSearchParams(g.open));
   return { view: view as View, params };
 };
+/** The first tab of the settings and of Grow has no name in the address when it was reached by the menu. */
 const FIRST_TAB = new Set(['site', 'setup']);
 const onScreen = (r: Route, g: Guide): boolean => {
   const s = screenOf(g);
@@ -18,6 +25,7 @@ const onScreen = (r: Route, g: Guide): boolean => {
     Object.entries(s.params).every(([k, v]) => r.params[k] === v || (k === 'tab' && !r.params.tab && FIRST_TAB.has(v)))
   );
 };
+/** One that happens before a website is chosen. */
 const anySite = (g: Guide): boolean => /view=sites|add=site/.test(g.open);
 
 const words = (s: string) =>
@@ -32,14 +40,18 @@ const words = (s: string) =>
   );
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const GLIDE_MS = 520;
+/** Quick to leave, slow to land. */
 const ease = (t: number) => 1 - (1 - t) ** 4;
 const PAD = 6;
 
 type Box = { x: number; y: number; w: number; h: number };
 
+/** How long a button may take to come (a list on its way, a box opening) before we say it isn't here. */
 const PATIENCE_MS = 2600;
+/** Pushed this many px by what arrived above it, the button comes back to the middle. */
 const PUSHED = 120;
 
+/** `asked`: where they were when they asked for it. */
 export default function GuideRing({
   id,
   asked,
@@ -62,6 +74,7 @@ export default function GuideRing({
   const ring = useRef<HTMLDivElement>(null);
   const bubble = useRef<HTMLDivElement>(null);
 
+  // Chosen when it opens: turning the phone never changes the step someone is on.
   const steps = useMemo(() => (guide ? ringSteps(guide, window.innerWidth < NARROW) : []), [guide]);
   const total = steps.length;
   const step = steps[at];
@@ -75,6 +88,8 @@ export default function GuideRing({
     if (guide) navigate({ ...screenOf(guide), filters: {} });
   }, [guide]);
 
+  // To the guide's own screen, once: when it opens, or as soon as the website is chosen. After that they walk
+  // by themselves. Whoever asked for it there and went on before its code came isn't pulled back.
   const taken = useRef(Boolean(guide && (site || anySite(guide)) && onScreen(asked, guide)));
   useEffect(() => {
     if (!guide) return onClose();
@@ -83,10 +98,13 @@ export default function GuideRing({
     if (!here) start();
   }, [guide, choosing, here, start, onClose]);
 
+  // Look for the step's button until it is there, and again when the page changed under it.
   useEffect(() => {
     if (!guide || choosing) return;
     let since = Date.now();
     let last: Element | null = null;
+    // Lists above it are still arriving and push it down: it is kept in view until they move the page
+    // themselves.
     let mine = true;
     const theirs = () => void (mine = false);
     const place = (e: Element) => e.getBoundingClientRect().top + window.scrollY;
@@ -95,6 +113,8 @@ export default function GuideRing({
       stood = place(e);
       e.scrollIntoView({ block: 'center', behavior: calm() ? 'instant' : how });
     };
+    // `turn`: on a phone, bring the part of the screen it stands in to the front. Never while they are only
+    // pressing something.
     const target = (i: number, turn = true): Element | null => {
       const s = steps[i];
       if (!s?.at) return null;
@@ -114,9 +134,13 @@ export default function GuideRing({
         if (mid < 0.12 || mid > 0.88 || Math.abs(place(now) - stood) > PUSHED) show(now, 'smooth');
       }
       const lost = !now && Boolean(steps[at]?.at) && Date.now() - since > PATIENCE_MS;
+      // Pressed some other way, or done before they came: if the next button stands there, that is where they
+      // are.
       if (lost && target(at + 1)) setAt(at + 1);
       else setMissing(lost);
     };
+    // A press on the button (or already on the one after it) is the step done. "Show it" only takes a cover
+    // away.
     const pressed = (e: Event) => {
       const on = e.target as Element;
       if (bubble.current?.contains(on)) return;
@@ -145,6 +169,7 @@ export default function GuideRing({
     };
   }, [guide, steps, at, choosing]);
 
+  // Scrolled out of sight, on the page or inside a box: the bubble offers the way back.
   useEffect(() => {
     if (!el) return setAway(false);
     const eye = new IntersectionObserver(([e]) => setAway(!e!.isIntersecting));
@@ -152,6 +177,7 @@ export default function GuideRing({
     return () => eye.disconnect();
   }, [el]);
 
+  // The ring and the bubble follow the button every frame: pages scroll, lists arrive, boxes grow.
   const drawn = useRef<{ box: Box | null; round: number; x: number; y: number }>({
     box: null,
     round: 12,
@@ -192,6 +218,8 @@ export default function GuideRing({
         r.style.width = `${box.w}px`;
         r.style.height = `${box.h}px`;
         r.style.borderRadius = `${Math.min(drawn.current.round, box.h / 2)}px`;
+        // Beside an open box when there is room, so it never lies over what they are filling in; else under
+        // the button, else over it.
         const d = side?.getBoundingClientRect();
         if (d && d.right + 16 + bw <= vw - 12) [x, y] = [d.right + 16, c.top + c.height / 2 - bh / 2];
         else if (d && d.left - 16 - bw >= 12) [x, y] = [d.left - 16 - bw, c.top + c.height / 2 - bh / 2];
@@ -211,6 +239,7 @@ export default function GuideRing({
     return () => cancelAnimationFrame(frame);
   }, [el, at, choosing, guide]);
 
+  // A press on the bubble is not a press outside the menu or list they have open (ui.tsx, Popover).
   useEffect(() => {
     const b = bubble.current;
     if (!b) return;
@@ -222,6 +251,7 @@ export default function GuideRing({
   }, []);
 
   if (!guide) return null;
+  // What a viewer can't do here isn't on their screen: say so instead of "it isn't here".
   const needs = guide.who && rank !== null && rank < (guide.who === 'owner' ? 3 : 2) ? guide.who : null;
   const say = choosing ? 'First, press the website it is for.' : done ? words(guide.then) : words(step!.do);
   const gone = missing && !done && !choosing;

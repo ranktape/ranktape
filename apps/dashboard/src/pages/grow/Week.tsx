@@ -16,6 +16,13 @@ import { BTN, BTN_ICON, BTN_QUIET, BTN_SOFT, useWidth } from './trafficKit';
 import { dayMonth, mondayOf, weekDays } from './weekLines';
 import { Figure, Ghost, Stamp } from './WeekPictures';
 
+/**
+ * This week. The brain asks the same eight questions every week, and prints the answers as eight stamps on
+ * one tape; the white tile lies on the one you are reading, and the week's job is under it. Below, what came
+ * of the earlier ones.
+ */
+
+/** What an answer's button says. Where it goes comes with the answer. */
 const OPEN: Record<LookId, string> = {
   google: 'See your Google numbers',
   place: 'Open Rankings',
@@ -26,6 +33,7 @@ const OPEN: Record<LookId, string> = {
   after: 'Open Behaviour',
   build: 'Open Keywords',
 };
+/** On the tape each question is a word; the whole of it stands over its answer. */
 const SHORT: Record<LookId, string> = {
   google: 'Who moved?',
   place: 'Your places',
@@ -42,6 +50,10 @@ const NEEDS: Record<NonNullable<WeekLook['needs']>, string> = {
   check: 'Check my site',
   visits: 'Add the line',
 };
+/**
+ * Under this the eight stamps stand below each other, and each opens in its place: a place like #1,522,195
+ * needs 125 px.
+ */
 const ONE_ROW = 1040;
 
 function Clock() {
@@ -70,6 +82,7 @@ const STATE: Record<WeekLook['state'], string> = {
   unread: "Couldn't be read",
 };
 
+/** The one with this week's job says so, from the edge of the tape. */
 function Pill({ job }: { job: 'open' | 'ai' | 'done' }) {
   if (job === 'done')
     return (
@@ -80,6 +93,10 @@ function Pill({ job }: { job: 'open' | 'ai' | 'done' }) {
   return <span className="wk-pill">{job === 'ai' ? 'With your AI' : 'To do'}</span>;
 }
 
+/**
+ * Good is a check; a clock and a turning arrow say why there is no answer yet. What isn't set up says so in
+ * words.
+ */
 function Mark({ l }: { l: WeekLook }) {
   if (l.state === 'act' || l.state === 'off') return null;
   return (
@@ -105,6 +122,10 @@ const WHO: Record<string, string> = {
   C: 'One study, or an expert',
 };
 
+/**
+ * One quiet line under an answer: how long it takes, the whole request, and the rules it rests on, each a
+ * press from the page that says so.
+ */
 function Under({ l, how, children }: { l: WeekLook; how?: string; children?: ReactNode }) {
   const [open, setOpen] = useState<'how' | 'why' | null>(null);
   const fold = (id: 'how' | 'why', words: string, name: string) => (
@@ -167,6 +188,7 @@ function Job({
   const job = w.job!;
   const said = w.answer?.what ?? null;
   const done = said === 'done';
+  /** The day it is looked at stands in this week's own result. */
   const later = done ? w.results.find((r) => r.week === w.week)?.says : null;
   const hand = () => {
     copy(job.how, 'job');
@@ -345,6 +367,8 @@ function Panel({
   );
 }
 
+// the weeks before
+
 const CAME: Record<WeekResult['verdict'], string> = {
   better: 'It worked',
   worse: 'It got worse',
@@ -377,6 +401,7 @@ function Verdict({ v }: { v: WeekResult['verdict'] }) {
   );
 }
 
+/** Twelve weeks, a square each: what came of its job, by colour and shape. Nothing yet is only a dot. */
 function Weeks({ w }: { w: SiteWeek }) {
   const now = mondayOf(w.week);
   const by = new Map(w.before.map((b) => [mondayOf(b.week), b]));
@@ -505,6 +530,9 @@ function Shared({ w }: { w: SiteWeek }) {
   );
 }
 
+// the page
+
+/** The tape is printed once for each new week, and then the tile goes to the job. */
 function useFirstLook(key: string, week: string | undefined): boolean {
   const [fresh, setFresh] = useState(false);
   const seen = useRef<string | null>(null);
@@ -534,6 +562,7 @@ function useWeek() {
   return q;
 }
 
+/** This week's job on one line, for Start here. Nothing while there is no job. */
 export const WEEK_ROOM: Room = [72, 72];
 
 export function WeekStrip() {
@@ -609,6 +638,7 @@ export function WeekTab() {
     setBusy(false);
   };
   const oneRow = width >= ONE_ROW;
+  // On a phone the job comes first, open; the others open under their own row.
   const order = oneRow
     ? looks
     : [...looks.filter((x) => x.id === w.job?.look), ...looks.filter((x) => x.id !== w.job?.look)];

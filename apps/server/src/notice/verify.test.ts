@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { words, type ChangeFacts, type IncidentFacts } from './explain';
 import { verify } from './verify';
 
+/** The verifier passes what the facts support and refuses anything else: a wrong number, name, day, or word. */
+
 const FACTS: ChangeFacts = {
   kind: 'change',
   metric: 'visits',
@@ -138,6 +140,7 @@ describe('what the facts don’t support is refused', () => {
     const v = verify(swap('I think', 'I’m sure'), FACTS);
     expect(v.problems).toContain('must say "I think" at the likely level');
     expect(v.problems).toContain('says "I’m sure" at the likely level');
+    // The plain apostrophe is held to the same phrase.
     expect(verify(swap('I think', "I'm sure"), FACTS).ok).toBe(false);
   });
 

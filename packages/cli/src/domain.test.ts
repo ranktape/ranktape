@@ -35,6 +35,7 @@ describe('ranktape domain', () => {
     expect(t).toMatch(/github\.com +86% +█{24}\n/);
     expect(t).toMatch(/mcp\.market +<1% +█\n/);
     expect(t).toMatch(/19 more +8%/);
+    // 17.9 of 100 on a tape of 64, and 10M where a website with that place would end.
     const [bar, marks] = t.split('\n').filter((l) => /[█░]{30}|╵10M/.test(l));
     expect(bar!.trim().replace(/░/g, '')).toHaveLength(11);
     expect(marks!.indexOf('╵10M') - 2).toBe(9);

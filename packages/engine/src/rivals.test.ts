@@ -55,6 +55,7 @@ describe('finding where a rival lives', () => {
       waits.push(o?.timeoutMs ?? 0);
       await Bun.sleep(5);
       open--;
+      // The .com belongs to nobody who answers, the .app to someone else, and .io and .org are theirs.
       const text =
         url === 'https://matomoo.app/'
           ? '<html><head><title>Matomoo pasta</title></head><body><h1>Pasta</h1></body></html>'
@@ -85,6 +86,7 @@ describe('finding where a rival lives', () => {
     expect(report.rivals.map((r) => r.url)).toEqual(['https://matomoo.io/']);
     expect(most).toBe(5);
     expect(Math.max(...waits)).toBe(4000);
+    // A number is nobody's name.
     expect(report.namesSeen).toEqual(['matomoo']);
   });
 
@@ -185,6 +187,7 @@ describe('what only you say', () => {
       `<html><head><title>Clipto - Ten clipboards on number keys</title><meta name="description" content="Snap windows. Still wins. Keep reading. Paste without limits."></head>
        <body><h1>Ten clipboards</h1><h2>Ditto alternative</h2><a href="/paste-app-alternative">Paste</a> <a href="/best-free-alternative">More</a></body></html>`,
     ),
+    // A sign-in or licence page says nothing about what the product stands for.
     at(
       '/activate',
       '<html><head><title>Premium licence</title></head><body><h1>Activate your licence key</h1></body></html>',
@@ -225,6 +228,7 @@ describe('what only you say', () => {
     ])
       expect(r.onlyYou).not.toContain(t);
     const names = r.namesSeen.map((x) => x.toLowerCase());
+    // "/paste-app-alternative" is about Paste; "/best-free-alternative" names nobody.
     expect(names).toContain('paste');
     expect(names.some((n) => n.includes('best') || n.includes('free'))).toBe(false);
   });
@@ -271,6 +275,7 @@ describe('the sentence to say who you are for', () => {
     expect(await said({ audience: 'writers', unique: ['keeps every copy for a year'] })).toBe(
       'For writers, Clipto is the clipboard manager that keeps every copy for a year.',
     );
+    // What nobody told us stays a blank to fill, never a guess.
     expect(await said({})).toBe(
       'For [who it is for], Clipto is the clipboard manager that [does the one thing only you do].',
     );
@@ -287,6 +292,8 @@ describe('rivals the owner wrote a page about', () => {
       finalUrl: `https://clipto.example${path}`,
       depth: 0,
     });
+  // The home page links to a page about each rival, the way clipfen.com does; those pages weren't read by the
+  // test.
   const home = at(
     '/',
     `<html><head><title>Clipto - Ten clipboards on number keys</title></head><body><h1>Ten clipboards</h1>
@@ -315,6 +322,7 @@ describe('rivals the owner wrote a page about', () => {
     asked.push(url);
     const u = new URL(url);
     if (u.hostname === 'clipto.example' && yours[u.pathname]) return ok(url, yours[u.pathname]!);
+    // A launcher: its clipboard history is named far down the page, past what a quick look reads.
     if (url === 'https://raycast.com/')
       return ok(
         url,
@@ -325,11 +333,13 @@ describe('rivals the owner wrote a page about', () => {
         url,
         '<html><head><title>GitHub - hluk/CopyQ: Clipboard manager with advanced features</title></head><body><h1>CopyQ</h1><p>Clipboard manager with editing and scripting features.</p></body></html>',
       );
+    // "paste-app" is also written pasteapp: its real home.
     if (url === 'https://pasteapp.io/')
       return ok(
         url,
         '<html><head><title>Paste — Clipboard Manager for Mac, iPhone &amp; iPad</title></head><body><h1>Paste</h1><p>The clipboard manager for Apple devices.</p></body></html>',
       );
+    // Another company with the same name, in another market.
     if (url === 'https://paste.com/')
       return ok(
         url,
@@ -359,20 +369,25 @@ describe('rivals the owner wrote a page about', () => {
     });
     const by = Object.fromEntries(r.rivals.map((x) => [x.name, x]));
     expect(Object.keys(by).sort()).toEqual(['CopyQ', 'Flycut', 'Paste', 'Raycast']);
+    // Read to the end of its page: it really keeps a clipboard history.
     expect(by.Raycast).toMatchObject({
       url: 'https://raycast.com/',
       reached: true,
       from: 'site',
       yourPage: '/raycast-alternative',
     });
+    // The owner's page links to its code: that is its home, no guessing (CopyQ has no copyq.com).
     expect(by.CopyQ).toMatchObject({
       url: 'https://github.com/hluk/CopyQ',
       reached: true,
       yourPage: '/copyq-alternative',
     });
     expect(asked).not.toContain('https://copyq.com/');
+    // pastebin.com is not Paste's home, and paste.com sells glue: pasteapp.io is the one in the market.
     expect(by.Paste).toMatchObject({ url: 'https://pasteapp.io/', reached: true, yourPage: '/paste-app-alternative' });
+    // No site found from here, still a rival: the owner wrote a page about it.
     expect(by.Flycut).toMatchObject({ reached: false, from: 'site', yourPage: '/flycut-alternative', url: '' });
+    // "Mac vs Windows" names no rival.
     expect(r.rivals.some((x) => /windows/i.test(x.name))).toBe(false);
   });
 });

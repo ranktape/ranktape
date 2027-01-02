@@ -16,6 +16,7 @@ const { sendWeek } = await import('../night/send');
 type Kept = import('./mine').Kept;
 type Site = import('../db/app').Site;
 
+/** A real test of the demo website, without what it says about old pages and copies. */
 const REPORT = {
   ...(JSON.parse(
     readFileSync(new URL('../../../../scripts/fixtures/grow/after.json', import.meta.url), 'utf8'),
@@ -25,6 +26,7 @@ const REPORT = {
 };
 const DAY = 86_400_000;
 const MIN = 60_000;
+/** A Monday. */
 const NOW = Date.parse('2026-12-28T09:00:00Z');
 let n = 0;
 const stamp = Date.now().toString(36);
@@ -76,6 +78,7 @@ async function checked(site: Site, at: number, old: number, towns: string[] = []
     await db.run('INSERT INTO audit_pages (audit_id, url, status) VALUES (?, ?, 200)', id, url(p));
 }
 const states = (w: SiteWeek) => Object.fromEntries(w.looks.map((l) => [l.id, l.state]));
+/** What the domain watch keeps for a site (linkmap/watch.ts), with places it could be linked from. */
 async function strong(site: Site, next: string[], found: FoundLink[] = []) {
   const standing = { place: 7_000_000, strength: 15, links: 4 };
   const to = next.map(
@@ -106,6 +109,7 @@ async function strong(site: Site, next: string[], found: FoundLink[] = []) {
 const itemState = async (site: Site, id: string) =>
   (await library.read<Record<string, { state: string }>>(site.id, 'states', {}))[id]?.state ?? 'open';
 
+// There is no ClickHouse here, so every question to it fails: what a week looks like on the worst day.
 const quiet = console.error;
 beforeEach(() => {
   console.error = () => {};
@@ -121,6 +125,7 @@ describe("a site's week", () => {
     const w = await workWeek(site, NOW);
     expect(w).toMatchObject({ v: 1, week: '2026-W53', answer: null, results: [], before: [] });
     expect(w.looks.map((l) => l.id)).toEqual(['google', 'place', 'named', 'links', 'old', 'made', 'after', 'build']);
+    // This server has no map of the web, and says that instead of "nobody links to you".
     expect(states(w)).toEqual({
       google: 'unread',
       place: 'unread',
@@ -133,6 +138,7 @@ describe("a site's week", () => {
     });
     expect(w.job).toMatchObject({ id: 'old:/prices-0', title: 'Bring 2 pages up to date' });
     for (const l of w.looks) expect([l.id, l.because.length > 0, l.asks.endsWith('?')]).toEqual([l.id, true, true]);
+    // The home test runner has never read Google's status page: it says so instead of "quiet".
     expect(w.google).toMatchObject({ state: 'unknown', coming: null });
   });
 
@@ -146,8 +152,10 @@ describe("a site's week", () => {
     expect([w2.job!.id, w3.job!.id].sort()).toEqual(['made:plumber in ___', 'old:/prices-5']);
     const none = await answerWeek(site, w3.job!.id, 'no', NOW + 3 * MIN);
     expect([none.job, none.more]).toEqual([null, false]);
+    // Worked out again the same week, and the week after: a refused job stays away.
     expect((await workWeek(site, NOW + 4 * MIN)).job).toBeNull();
     expect((await workWeek(site, NOW + 7 * DAY)).job).toBeNull();
+    // Eight weeks on it may be asked once more.
     expect((await workWeek(site, NOW + 57 * DAY)).job).not.toBeNull();
     await expect(answerWeek(site, 'old:/nothing', 'no', NOW)).rejects.toThrow("not this week's job");
   });
@@ -158,9 +166,12 @@ describe("a site's week", () => {
     const w = await workWeek(site, NOW);
     const done = await answerWeek(site, w.job!.id, 'done', NOW + DAY);
     expect(done).toMatchObject({ job: { id: 'old:/prices-0' }, answer: { what: 'done', at: NOW + DAY } });
+    // The day it is looked at stands there at once: 28 days of clicks, and three more until Google's numbers
+    // are final.
     expect(done.results).toMatchObject([
       { week: '2026-W53', verdict: 'early', says: 'Too early to say. We look on 29 January.' },
     ]);
+    // The same week it stays done, however often it is worked out.
     expect((await workWeek(site, NOW + 2 * DAY)).answer).toMatchObject({ what: 'done' });
     const next = await workWeek(site, NOW + 7 * DAY);
     expect(next).toMatchObject({ week: '2027-W01', job: { id: 'old:/prices-5' }, answer: null });
@@ -168,6 +179,7 @@ describe("a site's week", () => {
       { week: '2026-W53', job: 'Bring 5 pages up to date', done: true, states: { old: 'act' } },
     ]);
     expect(next.results).toMatchObject([{ week: '2026-W53', verdict: 'early', done: '2026-12-29' }]);
+    // A press taken back.
     await answerWeek(site, 'old:/prices-5', 'done', NOW + 7 * DAY);
     const back = await answerWeek(site, 'old:/prices-5', 'open', NOW + 7 * DAY);
     expect([back.answer, back.results.map((r) => r.week)]).toEqual([null, ['2026-W53']]);
@@ -202,6 +214,8 @@ describe("a site's week", () => {
         'cli',
         at,
       );
+    // GPTBot reads for training, and ChatGPT-User only comes when somebody asks: neither decides, so neither
+    // is named.
     await tested(NOW - DAY, ['OAI-SearchBot', 'GPTBot', 'ChatGPT-User']);
     const w = await workWeek(site, NOW);
     expect(w.job).toMatchObject({
@@ -209,6 +223,7 @@ describe("a site's week", () => {
       title: 'Let ChatGPT search in',
       measure: { what: 'shut', of: 'OAI-SearchBot', was: 1 },
     });
+    // Nothing to do with the test of a copy on somebody's own computer.
     await tested(NOW + MIN, [], { local: true });
     expect((await workWeek(site, NOW + 2 * MIN)).answer).toBeNull();
     await tested(NOW + 2 * DAY, []);
@@ -216,6 +231,7 @@ describe("a site's week", () => {
       job: { id: 'named:shut' },
       answer: { what: 'done', seen: true },
     });
+    // A day later the test after it is the answer to what came of it.
     await tested(NOW + 4 * DAY, []);
     expect((await workWeek(site, NOW + 4 * DAY + MIN)).results).toMatchObject([
       { verdict: 'better', says: 'They can read you now.' },
@@ -227,6 +243,8 @@ describe("a site's week", () => {
     await checked(site, NOW - DAY, 7);
     const ids: Array<string | undefined> = [];
     for (let week = 0; week < 7; week++) ids.push((await workWeek(site, NOW + week * 7 * DAY)).job?.id);
+    // Two weeks each. By the fifth Monday the first one has rested its three weeks, just as the second one
+    // goes to rest.
     expect(ids).toEqual([
       'old:/prices-0',
       'old:/prices-0',
@@ -275,10 +293,12 @@ describe("a site's week", () => {
       title: 'Get a link from lists.example',
       win: 'It would bring you from #7,000,000 to about #900,000.',
     });
+    // Here first, then there.
     await answerWeek(site, 'links:lists.example', 'ai', NOW);
     expect(await itemState(site, 'map:lists.example')).toBe('ai');
     await answerWeek(site, 'links:lists.example', 'open', NOW);
     expect(await itemState(site, 'map:lists.example')).toBe('open');
+    // There first, then here: not for me brings the next one at once.
     await setItem(site, 'map:lists.example', 'skip');
     expect(await weekKept(site.id)).toMatchObject({ job: { id: 'links:press.example' }, answer: null });
     await setItem(site, 'map:blog.example', 'done');
@@ -315,6 +335,7 @@ describe("a site's week", () => {
 
   test('a tool that is there was built, whoever pressed what', async () => {
     const { site } = await owner();
+    // A database of visits that answers, and holds nothing: Google was never connected.
     const empty = spyOn(ch, 'query').mockImplementation((async () => ({ json: async () => [] })) as never);
     try {
       await library.write(site.id, 'tracked', [{ keyword: 'late fee calculator', addedAt: NOW, history: [] }]);
@@ -328,6 +349,7 @@ describe("a site's week", () => {
         look: 'build',
         title: 'Make one small tool: “late fee calculator”',
       });
+      // The next check of its pages finds it.
       await checked(site, NOW + DAY, 0, [], ['/late-fee-calculator']);
       const after = await workWeek(site, NOW + 2 * DAY);
       expect(after.answer).toEqual({ what: 'done', at: NOW + 2 * DAY, seen: true });
@@ -394,6 +416,7 @@ test('a job rests only as long as it should', () => {
       NOW,
     ),
   ]).toEqual(['a']);
+  // Two weeks in a row, both without an answer. One week, or one that the AI has, is not that.
   expect([
     ...resting(
       k([
@@ -555,6 +578,7 @@ describe('who gets it, and how', () => {
   test('of two Google updates in between, the one that moves places more is named', async () => {
     expect(await updateBetween('2026-11-26', '2026-12-24')).toBe('December 2026 core update');
     expect(await updateBetween('2026-12-19', '2026-12-24')).toBeNull();
+    // Only a spam update ran here.
     expect(await updateBetween('2026-09-01', '2026-10-30')).toMatch(/spam/);
   });
 

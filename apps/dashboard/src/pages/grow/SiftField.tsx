@@ -19,8 +19,18 @@ import { useCopy, useEdgeFade } from '../../components/ui';
 import { useFlip } from './flip';
 import { FIRST, offersFor, type Offer } from './siftSay';
 
+/**
+ * The question, put together by pressing. A button goes up into it, everything that doesn't fit falls
+ * through, and × sends it back. Words are understood too, and so is a formula somebody posted. Nobody has to
+ * write one.
+ */
+
 const BIT = new Map(LENSES.map((l, i) => [l.id, 1 << i]));
 const NO_ONE = { ctr: [], before: false, rivals: [] };
+/**
+ * Whether a dot stays, as far as the dots themselves can say: a page, a formula or a country only the server
+ * knows.
+ */
 export const canSay = (s: Sift): boolean => !s.page && !s.formula && !s.country && !s.device;
 export function dotStays(d: SiftDot, s: Sift): boolean {
   if (s.place && !inPlaces(d.place, s.place)) return false;
@@ -34,7 +44,7 @@ export function dotStays(d: SiftDot, s: Sift): boolean {
 export const bandCounts = (dots: SiftDot[], on: boolean[]): number[] =>
   dots.reduce((b, d, i) => (on[i] ? (b[bandOf(d.place)]!++, b) : b), [0, 0, 0, 0]);
 
-const MORE = 'omh_sift_more';
+const MORE = 'rt_sift_more';
 
 function Pick({ lens, n, off, onPick }: { lens: Lens; n: number | undefined; off: boolean; onPick: () => void }) {
   return (
@@ -65,6 +75,7 @@ export function SiftField({
   onSift: (s: Sift) => void;
   answer: SiftAnswer | null;
   dots: SiftDot[];
+  /** every search is among the dots: what typed words would leave can be counted while they are typed */
   whole: boolean;
   formula: { match: string[]; skip: string[]; beyond: string[] };
   right?: ReactNode;
@@ -78,6 +89,7 @@ export function SiftField({
     onSift(s);
   };
   const counts = answer?.counts ?? {};
+  // A wish nobody on this website has at all isn't offered in the short row.
   const any = useMemo(() => dots.reduce((a, d) => a | d.bits, 0), [dots]);
   const left = (list: Lens[]) => list.filter((l) => !sift.lenses.includes(l.id));
   const short = left(FIRST.map((id) => LENSES.find((l) => l.id === id)!)).filter(
@@ -146,6 +158,7 @@ export function SiftField({
   );
 }
 
+/** One line of buttons. On a phone it slides sideways, and its edge fades where there are more. */
 function Row({ children }: { children: ReactNode }) {
   return (
     <div ref={useEdgeFade<HTMLDivElement>()} className="sv-row edge-fade no-scrollbar mt-3">
@@ -154,6 +167,7 @@ function Row({ children }: { children: ReactNode }) {
   );
 }
 
+/** The sentence itself: what is asked so far, and room for the next word. */
 function Ask({
   sift,
   parts,
@@ -300,6 +314,7 @@ function Ask({
   );
 }
 
+/** For who wants to check it on Google's own screen, which takes one formula at a time. */
 function AsFormula({ f }: { f: { match: string[]; skip: string[]; beyond: string[] } }) {
   const [copied, copy] = useCopy();
   const lines: Array<[string, string]> = [

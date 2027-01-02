@@ -5,8 +5,11 @@ import { EVENTS, chTime, query } from '../db/clickhouse';
 import { getLink, shortUrl } from '../links/store';
 import { NET_REVENUE } from './money';
 
+/** Every platform, website and link that sent visitors. */
+
 const DAY = 86_400_000;
 
+/** Redirect pages: their address says nothing about where the link was. */
 const REDIRECT_PATHS = [
   '',
   '/',
@@ -22,6 +25,7 @@ const REDIRECT_PATHS = [
   '/r',
   '/safelink',
 ];
+/** Short links: the address is one specific link (each X post gets its own t.co address). */
 const SHORT_HOSTS = new Set([
   't.co',
   'lnkd.in',
@@ -41,6 +45,12 @@ const SHORT_HOSTS = new Set([
   't.ly',
 ]);
 
+/**
+ * What we know about this row: tracked = one of the site's own links · page = the exact page · short = a
+ * platform's short link · site = only the website (the page was hidden) · app = an Android app · in_app =
+ * inside an app's browser · tag = a tag on the link · click = an id the platform put on the link · direct =
+ * no clue at all
+ */
 export type SourceKind = 'tracked' | 'page' | 'short' | 'site' | 'app' | 'in_app' | 'tag' | 'click' | 'direct';
 
 export interface SourceRow {
@@ -50,6 +60,7 @@ export interface SourceRow {
   channel: string;
   host: string;
   path: string;
+  /** a link to open, when there is one */
   url: string;
   campaign: string;
   tracked: { id: string; label: string; short: string } | null;
@@ -58,7 +69,9 @@ export interface SourceRow {
   revenue: number;
   first_seen: number;
   last_seen: number;
+  /** first visit from this place ever happened in the period */
   new: boolean;
+  /** people in the days these are held against; missing when nobody was counting for all of them */
   before?: number;
 }
 
@@ -90,6 +103,7 @@ export function kindOf(r: {
   return r.chan === 'direct' ? 'direct' : 'tag';
 }
 
+/** `then`: the days these are held against. Each place then also says how many people it sent in them. */
 export async function sourcesReport(site: Site, from: Date, to: Date, limit = 300, then?: { from: Date; to: Date }) {
   const hist = Math.min(to.getTime() - 400 * DAY, then?.from.getTime() ?? Infinity);
   const params = {
@@ -122,6 +136,7 @@ export async function sourcesReport(site: Site, from: Date, to: Date, limit = 30
       first_ms: number;
       last_ms: number;
     }>(
+      // A tracked link is one place, wherever the click happened to come from.
       `SELECT source AS src, channel AS chan, if(link_id != '', '', referrer_host) AS rhost,
               if(link_id != '' OR referrer_path IN {redirects:Array(String)}, '', referrer_path) AS rpath,
               link_id AS lid, utm_campaign AS camp, anyLast(via) AS how, anyHeavyIf(entry_path, entry_path != '') AS landing,

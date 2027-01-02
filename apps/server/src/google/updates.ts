@@ -11,6 +11,13 @@ import { kvGet, kvSet } from '../db/app';
 import { safeFetch } from '../growth/safe-fetch';
 import { defineJob, enqueue } from '../ops/queue';
 
+/**
+ * Google's ranking updates, read once a day through the job queue and kept in kv. When the feed can't be
+ * read, the last good copy stands, and the list read by hand is always there underneath. How the feed is
+ * read, and the two things in it that are not what they look like: packages/engine/src/updates.ts, open to
+ * everybody.
+ */
+
 export {
   BUNDLED,
   mergeUpdates,
@@ -29,6 +36,7 @@ const DAY = 86_400_000;
 type Fetch = (url: string) => Promise<{ status: number; text: string }>;
 let fetcher: Fetch = (url) => safeFetch(url, { timeoutMs: 20_000, maxBytes: 2_000_000 });
 
+/** Tests only: answer the feed from a function. */
 export function useUpdatesFetch(f: Fetch | null): void {
   fetcher = f ?? ((url) => safeFetch(url, { timeoutMs: 20_000, maxBytes: 2_000_000 }));
   memo = null;
@@ -57,6 +65,10 @@ export async function googleUpdates(): Promise<GoogleUpdate[]> {
   return list;
 }
 
+/**
+ * Reads the dashboard and keeps what it says. A failed read throws (the queue tries again) and changes
+ * nothing.
+ */
 export async function refreshGoogleUpdates(now = Date.now()): Promise<number> {
   await kvSet(TRIED, { at: now });
   const res = await fetcher(FEED);
@@ -78,6 +90,10 @@ defineJob('google-updates', {
   timeoutMs: 2 * 60_000,
 });
 
+/**
+ * Once a day: the job's name is the day, so however many servers ask, it runs once. After a failed read it is
+ * tried again the next day, not every hour: the dashboard is Google's, and we read it politely.
+ */
 export async function planGoogleUpdates(now = Date.now()): Promise<boolean> {
   const [kept, tried] = await Promise.all([kvGet<Kept>(KEY), kvGet<{ at: number }>(TRIED)]);
   if (kept?.coming && now - kept.at < DAY) return false;
@@ -85,10 +101,14 @@ export async function planGoogleUpdates(now = Date.now()): Promise<boolean> {
   return (await enqueue('google-updates', { id: `google-updates:day:${Math.floor(now / DAY)}` }, now)).added;
 }
 
+/** What Google Search is doing right now, for the sign-in page. */
 export interface GoogleToday {
+  /** moving: an update is rolling out. quiet: none is. unknown: we haven't been able to read it for two days. */
   state: 'moving' | 'quiet' | 'unknown';
+  /** the one rolling out, or else the last one that finished */
   update: GoogleUpdate | null;
   coming: ComingUpdate | null;
+  /** the last few, newest first */
   recent: GoogleUpdate[];
 }
 
@@ -100,6 +120,8 @@ export async function googleToday(now = Date.now()): Promise<GoogleToday> {
   const recent = (kept?.list?.length ? mergeUpdates(kept.list) : BUNDLED).slice(0, 6);
   const fresh = Boolean(kept && now - kept.at < 2 * DAY);
   const moving = recent.find((u) => u.end === null) ?? null;
+  // The one that ended last, which is not always the one that started last: a small one can come and go
+  // inside a big one.
   const last = [...recent].sort((a, b) => (b.end ?? '').localeCompare(a.end ?? ''))[0] ?? null;
   return {
     state: !fresh ? 'unknown' : moving ? 'moving' : 'quiet',

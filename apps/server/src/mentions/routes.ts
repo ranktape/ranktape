@@ -11,16 +11,19 @@ import { hideMention } from './store';
 
 export const mentionRoutes = new Hono<AppEnv>();
 
+/** Who says the name is the owner's business: share links never see it. */
 function needsAccount(c: Context<AppEnv>) {
   if (!c.get('principal')) throw new HttpError(403, 'This is not part of shared dashboards.');
 }
 
+/** Who says your name, with the exact link and the sentence; starts the searches that are stale. */
 mentionRoutes.get('/:site/mentions', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
-  return c.json(await mentionsView(site, { paid: true }));
+  return c.json(await mentionsView(site));
 });
 
+/** The names to search by: the owner's own (up to 3), or none to go back to the one we read from the site. */
 mentionRoutes.put('/:site/mentions/names', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ names?: unknown }>(c, 4_000);
@@ -33,9 +36,10 @@ mentionRoutes.put('/:site/mentions/names', async (c) => {
     if (!names.some((o) => o.toLowerCase() === n.toLowerCase())) names.push(n);
   }
   await changeNames(site.id, names);
-  return c.json(await mentionsView(site, { paid: true }));
+  return c.json(await mentionsView(site));
 });
 
+/** Not about us (or it is, after all). */
 mentionRoutes.post('/:site/mentions/hide', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ url?: unknown; hidden?: unknown }>(c, 4_000);
@@ -45,12 +49,14 @@ mentionRoutes.post('/:site/mentions/hide', async (c) => {
   return c.json({ ok: true });
 });
 
+/** The name on other domains: what each is, checking what is missing or old. */
 mentionRoutes.get('/:site/mentions/domains', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await domainsView(site));
 });
 
+/** "That's mine", "not related", or undo (mark: null). Only a domain the card shows. */
 mentionRoutes.post('/:site/mentions/domains/mark', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ domain?: unknown; mark?: unknown }>(c, 2_000);
@@ -63,12 +69,14 @@ mentionRoutes.post('/:site/mentions/domains/mark', async (c) => {
   return c.json(await domainsView(site));
 });
 
+/** The name on platforms: taken, free or yours on each, checking what is missing or old. */
 mentionRoutes.get('/:site/mentions/handles', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await handlesView(site));
 });
 
+/** "That's mine", "not related", or undo (mark: null). Only a name the card shows. */
 mentionRoutes.post('/:site/mentions/handles/mark', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ platform?: unknown; name?: unknown; mark?: unknown }>(c, 2_000);
@@ -163,7 +171,7 @@ addTools(({ tool, access }) => {
     },
     async (a) => {
       const { site } = await access(a.site);
-      const v = await mentionsView(site, { paid: true });
+      const v = await mentionsView(site);
       return {
         names: v.names,
         mentions: v.items.slice(0, a.limit ?? 30).map((m) => ({

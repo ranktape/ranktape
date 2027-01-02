@@ -24,6 +24,7 @@ const search = (q: string, more: Partial<ToolSearch> = {}): ToolSearch => ({
   page: null,
   ...more,
 });
+/** Page one with `n` tools (or templates) on it, each on a site of its own, and articles below them. */
 const look = (q: string, n: number, make: 'tool' | 'template' = 'tool', at = NOW - DAY): PageOneLook => ({
   q,
   at,
@@ -52,6 +53,7 @@ describe('a wish for a thing', () => {
     ['how to calculate late fees', 'calculator', ['late', 'fee']],
     ['heic to jpg', 'converter', ['heic', 'jpg']],
     ['free invoice template word', 'template', ['invoice', 'word']],
+    // Made of cells, so people take it away and fill it in.
     ['late fee calculator excel', 'template', ['late', 'fee', 'excel']],
   ] as const)('%s → %s', (q, word, about) => {
     expect(wishOf(q)).toMatchObject({ word, about: [...about] });
@@ -69,6 +71,8 @@ describe('a wish for a thing', () => {
     expect(wishOf(q)).toBeNull();
   });
 
+  // These share a word with what somebody is really after: a job, a login, a machine. Inside a search they
+  // are its subject.
   test.each([
     'salary calculator',
     'salary to hourly calculator',
@@ -108,6 +112,8 @@ describe('a wish for a thing', () => {
     'how to work out when pregnant',
     'how to figure out what career i want',
     'how to figure out who called me',
+    // Done with a ruler or on one's fingers: the study never saw one of these, so nothing is promised for
+    // them.
     'how to measure ring size',
     'how to count guitar strings',
   ])('%s is none', (q) => {
@@ -154,6 +160,7 @@ describe('what to build next', () => {
   test('page one shows people something else: that is said, and no idea is made of it', () => {
     const p = plan([search('late fee calculator', { shown: 90 })], { looks: [look('late fee calculator', 2)] });
     expect(p.ideas).toEqual([]);
+    // With what stood there, so the owner can see why.
     expect(p.no).toMatchObject([
       { q: 'late fee calculator', n: 2, of: 10, why: 'other', word: 'calculator', first: { length: 10 } },
     ]);
@@ -234,6 +241,7 @@ describe('what to build next', () => {
         { own },
       );
       expect([p.wishes, p.ideas, p.no]).toEqual([0, [], []]);
+      // The site's own searches are its own, however hard: Google already shows it for them.
       expect(plan([search('invoice generator', { shown: 90, place: 40, difficulty: 61 })], { own }).ideas).toHaveLength(
         1,
       );
@@ -247,6 +255,7 @@ describe('what to build next', () => {
         read: 0,
         ideas: [],
       });
+      // Calculator.net is a name too, and the word is still everybody's.
       expect(plan([theirs('late payment calculator')], { own, names: ['Acme', 'Calculator'] }).ideas).toHaveLength(1);
     });
 
@@ -257,6 +266,7 @@ describe('what to build next', () => {
       ]);
       expect(ownSubject(['invoice'], used, 40)).toBe(1);
       expect(ownSubject(['business', 'name'], used, 40)).toBe(0.125);
+      // A site of three pages has no "many".
       expect(ownSubject(['business'], used, 3)).toBe(1);
       expect(ownSubject([], used, 3)).toBe(0);
     });
@@ -329,10 +339,13 @@ describe('what to build next', () => {
           : host === 'site0.example'
             ? null
             : 40_000;
+    // The articles on smaller websites say nothing about a tool, and a website nobody knows the size of isn't
+    // counted.
     expect(withSizes(p, { you: 1_700_000, placeOf }).ideas.map((i) => [i.name, i.smaller])).toEqual([
       ['invoice total calculator', 5],
       ['late fee calculator', 0],
     ]);
+    // A new website has no place yet: nothing is smaller than it that we could name.
     expect(withSizes(p, { you: null, placeOf }).ideas.map((i) => [i.name, i.smaller])).toEqual([
       ['late fee calculator', null],
       ['invoice total calculator', null],

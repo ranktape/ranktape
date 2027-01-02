@@ -19,6 +19,12 @@ import { Panes } from '../components/Panes';
 import { AskAiButton } from '../components/setup';
 import { InfoTip, LiveDot, Short, Spinner } from '../components/ui';
 
+/**
+ * AI crawls: every time an AI or search company reads a page of the site, including the moment ChatGPT or
+ * Claude opens a page because someone asked about it. Click a company to see only its reads, click a page to
+ * see who read it. Reads are never counted as visits.
+ */
+
 interface Read {
   at: number;
   org: string;
@@ -31,6 +37,7 @@ interface Read {
 
 interface Report {
   reads: number;
+  /** null: nobody was reporting reads for all of the days these are held against */
   readsBefore: number | null;
   daily_before?: Array<{ day: string; reads: number }> | null;
   pages: number;
@@ -50,6 +57,7 @@ interface Report {
     missing: number;
   }>;
   daily: Array<{ day: string; org: string; reads: number }>;
+  /** every day of the dates, and the site's first visit ever (ms) */
   days?: string[];
   first_visit_at?: number | null;
   pagesRead: Array<{ path: string; reads: number; orgs: string[]; last: number; missing: number }>;
@@ -59,6 +67,7 @@ interface Report {
   reads_command?: string;
 }
 
+/** Why it read, as a picture. */
 const WHY = [
   { key: 'user_fetch', icon: 'user', word: 'Asked', says: 'Opened it because someone asked' },
   { key: 'search', icon: 'search', word: 'Answers', says: 'Reads you to find you for answers' },
@@ -75,6 +84,8 @@ export default function Crawls() {
   const [live, setLive] = useState<Read[]>([]);
   const [moment, setMoment] = useState<{ org: string; path: string; at: number } | null>(null);
 
+  // Every read as it lands, and the big moment: an AI opening a page because someone just asked about the
+  // site.
   useLiveEvent<{ at: number; bot: string; org: string; purpose: string; path: string }>(base, 'read', (e) =>
     setLive((l) => [{ ...e, status: 200, verified: 1 }, ...l].slice(0, 20)),
   );
@@ -94,8 +105,11 @@ export default function Crawls() {
   const maxPage = Math.max(...pages.map((p) => p.reads), 1);
   const maxOrg = Math.max(...byOrg.map((o) => o.reads), 1);
   const fromServer = Boolean(r.capture?.edgeAt && Date.now() - r.capture.edgeAt < 14 * 86_400_000);
+  // Nothing seen, and nothing that could show us ChatGPT's and Claude's readers: that is "we can't see",
+  // never "0".
   const blind = !fromServer && r.reads === 0 && live.length === 0;
 
+  /** how many, more or less than before, and each day beside the one it is held against */
   const reads = (
     <section className="card rise min-w-0 p-4 sm:p-5" style={{ '--i': 0 } as CSSProperties}>
       <header className="flex min-h-8 items-center justify-between gap-3">
@@ -364,6 +378,8 @@ export default function Crawls() {
     </section>
   );
 
+  // Once the site's own server reports, a small light says so in the corner of the first card; until then,
+  // how to start it.
   const start = !fromServer && (
     <Capture base={base} domain={site.domain} command={r.reads_command} tested={r.capture} />
   );
@@ -423,6 +439,7 @@ export default function Crawls() {
   );
 }
 
+/** One row per company: its bots together, newest read first among equals. */
 function groupOrgs(bots: Report['bots']) {
   const m = new Map<
     string,
@@ -440,6 +457,7 @@ function groupOrgs(bots: Report['bots']) {
   return [...m.values()].sort((a, b) => b.reads - a.reads || b.last - a.last);
 }
 
+/** Reads each day, beside the day it is held against. */
 function Days({ r, tz, height }: { r: Report; tz: string; height: number }) {
   const { route } = useApp();
   const made = useMemo(() => {
@@ -447,6 +465,7 @@ function Days({ r, tz, height }: { r: Report; tz: string; height: number }) {
     for (const d of r.daily) on.set(d.day, (on.get(d.day) ?? 0) + d.reads);
     const point = (day: string, n: number): Point => ({ bucket: day, visitors: 0, pageviews: n, revenue: 0 });
     const days = shownDays(r.days, [...on.keys()], r.first_visit_at, tz);
+    // A new site starts at its first day: the days it is held against start there too.
     const then = r.daily_before?.slice(-days.length);
     return columnsOf(
       days.map((day) => point(day, on.get(day) ?? 0)),
@@ -472,6 +491,11 @@ function Days({ r, tz, height }: { r: Report; tz: string; height: number }) {
   );
 }
 
+/**
+ * Where reads come from. Googlebot and a few others run the tag, so those show anyway. ChatGPT's and Claude's
+ * readers never run scripts: they show only once the site's own server reports them, which the owner's AI
+ * turns on with one line. Once it's on, this says so in a few words.
+ */
 function Capture({
   base,
   domain,
@@ -484,6 +508,8 @@ function Capture({
   tested?: Report['capture'];
 }) {
   const [busy, setBusy] = useState(false);
+  // A test that passed long ago proves nothing today: only a failed one is worth repeating. A pass shows as
+  // live anyway, since the test's own read counts as a report for the next 14 days.
   const [result, setResult] = useState<boolean | null>(tested?.checkAt && !tested.checkOk ? false : null);
   const last = tested?.edgeAt;
   const test = async () => {

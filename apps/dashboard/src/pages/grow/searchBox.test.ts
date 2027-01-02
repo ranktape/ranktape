@@ -6,8 +6,10 @@ const only = (suggested: Record<string, string[]>) => ({ suggested });
 test('the box on the screen is one that offers you, Google first', () => {
   const both = boxOf(only({ google: ['clipfen app', 'clipton'], bing: ['clipfen'] }), 'Clipfen');
   expect(both).toEqual({ engine: 'google', name: 'Google', offers: ['clipfen app', 'clipton'], you: 'clipfen app' });
+  // Google offers somebody else, Bing offers you: the list with you in it, under Bing's own name.
   const bing = boxOf(only({ google: ['clipton', 'clip fen seconds'], bing: ['clipton', 'clipfen'] }), 'Clipfen');
   expect(bing).toEqual({ engine: 'bing', name: 'Bing', offers: ['clipton', 'clipfen'], you: 'clipfen' });
+  // Nobody offers you: Google's list if it has one, else the first that has.
   expect(boxOf(only({ google: ['clipton'], bing: ['clip on'] }), 'Clipfen')).toMatchObject({
     engine: 'google',
     you: null,
@@ -25,11 +27,13 @@ test('the offer that is you is always among the five shown', () => {
 });
 
 test('what Google offers is only ever what Google answered', () => {
+  // Only Bing knows the name. The tile says "Google offers", so it must not say "Your name".
   expect(googleOffers({ exact: only({ google: [], bing: ['clipfen'] }), instead: null }, 'Clipfen')).toBe('Nothing');
   expect(googleOffers({ exact: only({ google: ['clipton'], bing: ['clipfen'] }), instead: 'clipton' }, 'Clipfen')).toBe(
     '"clipton"',
   );
   expect(googleOffers({ exact: only({ google: ['clipfen'] }), instead: null }, 'Clipfen')).toBe('Your name');
+  // Google said nothing at all: that isn't "nothing offered".
   expect(googleOffers({ exact: only({ bing: ['clipfen'] }), instead: null }, 'Clipfen')).toBe('–');
   expect(googleOffers({ exact: null, instead: null }, 'Clipfen')).toBe('–');
 });

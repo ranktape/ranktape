@@ -1,6 +1,14 @@
 import { keyOf } from './paths';
 import type { MapPage, Stage } from './pages';
 
+/**
+ * A page's life in Google, from Google's own answer about it (the URL Inspection API of Search Console, 2,000
+ * questions a day for one property): not known, known, read, kept. Or stopped, by one thing that can be named
+ * and taken away.
+ *
+ * Google answers in enums and in one English line. The enums decide; its line is only kept to be shown.
+ * developers.google.com/webmaster-tools/v1/urlInspection.index/UrlInspectionResult
+ */
 export interface Inspected {
   verdict?: string;
   coverageState?: string;
@@ -17,8 +25,10 @@ export type Stop = 'noindex' | 'robots' | 'gone' | 'empty' | 'server' | 'door' |
 export interface Answer {
   stage: Stage;
   stop: Stop | null;
+  /** Google's own line about it */
   said: string;
   read: number | null;
+  /** the page Google shows in its place */
   canonical?: string;
 }
 
@@ -56,6 +66,7 @@ export function answerOf(url: string, r: Inspected): Answer {
   return { ...base, stage: /unknown/i.test(base.said) ? 'unknown' : 'known', stop: null };
 }
 
+/** What stands in the way, and what to do about it. Said as one person tells another. */
 export const STOPS: Record<Stop, { says: string; fix: string }> = {
   noindex: {
     says: 'The page itself says "don\'t list me"',
@@ -100,6 +111,10 @@ export const WAITS: Record<Exclude<Stage, 'kept' | 'stopped'>, { says: string; f
 };
 
 const DAY = 86_400_000;
+/**
+ * Which pages to ask Google about now. New ones first; then those not kept yet, a day after the last
+ * question; then the kept ones, the most visited of them every other day and the rest every week.
+ */
 export function toAsk(pages: MapPage[], now: number, most: number): MapPage[] {
   const due = (p: MapPage): number => {
     if (p.is === 'new') return -1;
@@ -127,6 +142,7 @@ export interface Move {
   at: number;
 }
 
+/** Write Google's answer on the page. Returns the move, when the page is somewhere else than before. */
 export function take(p: MapPage, a: Answer, now: number): Move | null {
   const before = p.google;
   p.google = {

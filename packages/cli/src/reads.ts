@@ -3,11 +3,27 @@ import { dirname, join } from 'node:path';
 import { readDeps } from './install';
 import { tell } from '@ranktape/engine';
 
+/**
+ * AI apps read pages without running scripts, so the tag can't see them. A small file on the site's own
+ * server can: it looks at who is asking, and only for AI and search bots it tells RankTape which page they
+ * read. People never reach that step, so the site isn't slower for them. The server keeps known bots only and
+ * checks their addresses, so the check here can stay short and generous.
+ *
+ * It does one thing for people. Some websites (Claude, ChatGPT for work) send you someone and hide that they
+ * did. The browser still tells the site's server that a link on another website opened the page
+ * (Sec-Fetch-Site), and tells no script. So the file passes that one word on to the tag, in a response header
+ * made for it. Nothing is sent anywhere, and nobody is told which website it was: the browser never says.
+ */
+
 export interface ReadsPlan {
+  /** where the site runs, in words */
   platform: string;
+  /** the file to add, relative to the project */
   file?: string;
   content?: string;
+  /** our file is already there, with nothing to change */
   already?: boolean;
+  /** we can't add a file here: what to do instead */
   manual?: string;
 }
 
@@ -15,6 +31,7 @@ const NOTE = `// Added by RankTape (ranktape reads): tells your dashboard when a
 // People never reach the request below, so your site isn't slower for them. When a link on another website opened the
 // page but hides its name, it says so to the RankTape tag on that page, in one header. Safe to delete.`;
 const READERS = `const READERS = /bot|crawl|spider|slurp|gpt|claude|anthropic|perplexity|google-|meta-|cohere|mistral|duckassist|ranktape-check/i;`;
+/** Pages only: not images, scripts, robots.txt or the site's own API (webhooks must never pass through this). */
 const PAGES = `/((?!api/|_next/|_vercel/|assets/|.*\\\\.(?:js|mjs|css|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|pdf|txt|xml|json)$).*)`;
 
 function send(server: string, domain: string, ip: string): string {
@@ -26,10 +43,15 @@ function send(server: string, domain: string, ip: string): string {
   }).catch(() => {})`;
 }
 
+/**
+ * A page opened from a link on another website that hides its name. A visit that says where it came from
+ * needs no help.
+ */
 const SENT = `const sent = (h) => h.get('sec-fetch-site') === 'cross-site' && h.get('sec-fetch-dest') === 'document' && !h.get('referer');`;
 
 const FORWARDED = `(request.headers.get('x-forwarded-for') || '').split(',')[0].trim()`;
 
+/** Vercel (any framework) and Next.js: a middleware file. Next 16 renamed it to proxy. */
 function vercelFile(server: string, domain: string): string {
   return `${NOTE}
 ${READERS}
@@ -104,6 +126,7 @@ const isOurs = (file: string): boolean => {
   }
 };
 
+/** A Vercel project can live in a folder of the repo. `vercel pull` writes down which. */
 function vercelRoot(cwd: string): string {
   try {
     const root = (
@@ -116,6 +139,7 @@ function vercelRoot(cwd: string): string {
   return '';
 }
 
+/** Folders that hold a host's own settings: where a website in a repo (site/, web/, apps/www) really lives. */
 const HOST_FILES = [
   'vercel.json',
   '.vercel',
@@ -153,6 +177,11 @@ function websiteFolders(cwd: string): string[] {
   return out;
 }
 
+/**
+ * Where reads can be seen from, and the file that does it. The folder we're in first; if it isn't a website a
+ * host serves, the one folder in the repo that is (ClipFen keeps its site in site/). Two such folders: we
+ * don't guess.
+ */
 export function planReads(cwd: string, t: { server: string; domain: string }): ReadsPlan {
   const here = planReadsAt(cwd, t);
   if (here.platform !== 'this host') return here;
@@ -223,6 +252,7 @@ function withFile(cwd: string, platform: string, file: string, content: string, 
       manual: `${there} already exists and we won't overwrite it. Add this at the start of that file's handler (for known bots only, and without making the page wait):\n\n${content}`,
     };
   }
+  // Ours already: only touch it when it would say something different.
   return readFileSync(join(cwd, there), 'utf8') === content
     ? { platform, file: there, already: true }
     : { platform, file: there, content };

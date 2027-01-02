@@ -8,6 +8,12 @@ import { Icon } from './icons';
 import { Sign } from './Sign';
 import { BrandIcon } from './logos';
 
+/**
+ * The foot of the main chart: the last release, and people a day before it and after it. Pressed, both levels
+ * are drawn on the chart and the verdict comes (grow/results.ts: judged on day 7, 14 and 28 against the
+ * site's own ups and downs). Until there is one the sign stays quiet: the two happened together, which isn't
+ * proof.
+ */
 const SAYS: Record<Verdict, { say: string; tone?: string }> = {
   helped: { say: 'Helped', tone: 'var(--up-good)' },
   hurt: { say: 'Hurt', tone: 'var(--down-bad)' },

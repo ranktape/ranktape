@@ -13,6 +13,7 @@ import type { Report, SpellingResult } from './types';
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** What the server answers about the name: asked again live, and where a search for it really puts the site. */
 interface NameView {
   name: string;
   market: string;
@@ -40,6 +41,7 @@ const ordinal = (n: number): string => {
   return `${r}${s}`;
 };
 
+/** A search box, typing what people really type, with what the search engine really answered. */
 function SearchBox({ spelling, box, where }: { spelling: SpellingResult; box: Box | null; where: string }) {
   const [typed, setTyped] = useState(spelling.typed);
   useEffect(() => {
@@ -90,6 +92,10 @@ function SearchBox({ spelling, box, where }: { spelling: SpellingResult; box: Bo
   );
 }
 
+/**
+ * The request for the owner's AI: look up a search for the name, the way a person would, and send what came
+ * back.
+ */
 function lookUpPrompt(name: string, domain: string): string {
   return [
     `Search the web for "${name}" exactly as written, the way a person who heard of ${domain} would, with your own web search.`,
@@ -98,17 +104,23 @@ function lookUpPrompt(name: string, domain: string): string {
   ].join('\n\n');
 }
 
+/**
+ * Does your name reach you, spelled right or wrong? Asked again live; where the name really puts you, from
+ * real data only.
+ */
 export function NameTab({ report }: { report: Report }) {
   const { base, site } = useApp();
   const now = useNow(20_000);
   const [poll, setPoll] = useState<number | undefined>(undefined);
   const q = useData<NameView>(`${base}/grow/name`, poll);
   const v = q.data;
+  // While Google is being asked, look again every second and a half; stop the moment the answer is in.
   useEffect(() => setPoll(v?.checking ? 1500 : undefined), [v?.checking]);
   const { name: aiName, handOver } = useAgent();
   const [asked, setAsked] = useState(false);
 
   const b = report.brand;
+  // A check no search box answered says nothing about the name: the last test's answers stay on screen.
   const live = v?.check && !v.check.failed ? v.check : null;
   const exact = live?.exact ?? b.exact;
   const variants = live?.variants ?? b.variants;
@@ -122,6 +134,7 @@ export function NameTab({ report }: { report: Report }) {
   const lost = variants.filter((x) => !x.reachesYou);
   const name = v?.name || b.name;
 
+  // Walks through the spellings by itself, until you pick one.
   useEffect(() => {
     if (reduced()) return;
     const t = setInterval(() => {
@@ -149,6 +162,8 @@ export function NameTab({ report }: { report: Report }) {
   const ai = found?.ai ?? null;
   const ask = lookUpPrompt(name, site.domain);
 
+  // The first tile: where a search for the name puts the site. Only from real data; otherwise it's the button
+  // that asks.
   const quoted = `“${name.toLowerCase()}”`;
   const first = place ? (
     <Cell
@@ -184,6 +199,8 @@ export function NameTab({ report }: { report: Report }) {
     />
   );
 
+  // What was asked last is a moment away: the older test first, and then other words, would jump under the
+  // reader's eyes.
   if (!v && !q.error) return <div className="card min-h-[420px]" aria-busy="true" />;
   if (!shown) {
     return (

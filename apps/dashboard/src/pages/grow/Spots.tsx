@@ -12,6 +12,12 @@ import { CopyPrompt, useCli } from './shared';
 import { count, headline, manyPages, nth, saySites, spotPrompt, typedSays, type Spot, type SpotsView } from './spotSay';
 import { BTN, BTN_SOFT } from './trafficKit';
 
+/**
+ * Open spots: what people type about the thing you sell, and how many websites have made that page. The bars
+ * say how often it is typed; every dot is a website that has the page, and the green ring is the room left
+ * for yours.
+ */
+
 const Often = ({ often }: { often: Spot['often'] }) =>
   often === null ? null : (
     <span className="sp-often" role="img" aria-label={typedSays[often]} title={typedSays[often]}>
@@ -21,6 +27,7 @@ const Often = ({ often }: { often: Spot['often'] }) =>
     </span>
   );
 
+/** Up to nine websites one by one; a crowd is a crowd. */
 function Field({ sites }: { sites: number | null }) {
   const n = sites ?? 0;
   return (
@@ -134,6 +141,7 @@ export function SpotsTab() {
 
   const d = q.data;
   const busy = Boolean(d?.busy || asked);
+  // Behind a proxy that holds the live line back, the answer is still noticed.
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(q.reload, 2500);
@@ -197,7 +205,7 @@ export function SpotsTab() {
               maxLength={60}
               disabled={!can || !d.on}
               placeholder="What do you sell?"
-              className="omh-field h-12 w-full rounded-full bg-hover pl-12 pr-4 text-[17px]"
+              className="rt-field h-12 w-full rounded-full bg-hover pl-12 pr-4 text-[17px]"
               autoComplete="off"
               enterKeyHint="search"
             />

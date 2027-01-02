@@ -19,8 +19,16 @@ import { cliLine, ensureState, stateDir } from '../project';
 import { bold, CliError, dim, flag, green, has, list, red, say, yellow, type Args } from '../ui';
 import { liveFromGit } from './pace';
 
+/**
+ * ranktape gate: an AI isn't done while its change costs the site its place on Google.
+ *
+ * The check itself is the engine's (gate.ts). Here is what stands around it: which files changed since the
+ * site went live, how each AI app is told to go on, and the owner's word, which beats ours and is written
+ * down.
+ */
 export type Agent = 'claude' | 'codex' | 'gemini' | 'cursor';
 const AGENTS: Agent[] = ['claude', 'codex', 'gemini', 'cursor'];
+/** After this many tries with nothing repaired the AI is let go, and the owner is told what still stands. */
 export const TRIES = 3;
 
 const run = (args: string[], cwd: string): string =>
@@ -30,6 +38,10 @@ const run = (args: string[], cwd: string): string =>
     stdio: ['ignore', 'pipe', 'ignore'],
     maxBuffer: 256 * 1024 * 1024,
   });
+/**
+ * Git ends with a number when a branch, a remote or a file isn't there: that is an answer. Anything else is
+ * told.
+ */
 export function notThere(args: string[], cwd: string, e: unknown): void {
   if (typeof (e as { status?: unknown }).status !== 'number') tell(`[gate] git ${args[0]}`, cwd, e);
 }
@@ -42,6 +54,10 @@ const quiet = (args: string[], cwd: string): string => {
   }
 };
 
+/**
+ * What is live: the last commit this branch shares with the one on the server. Without a server, the last
+ * commit.
+ */
 export function liveCommit(cwd: string, asked?: string): string {
   if (asked) {
     const at = quiet(['merge-base', 'HEAD', asked], cwd) || quiet(['rev-parse', '--verify', `${asked}^{commit}`], cwd);
@@ -57,11 +73,13 @@ export function liveCommit(cwd: string, asked?: string): string {
 
 const READABLE =
   /\.(tsx?|jsx?|mjs|cjs|mdx?|astro|vue|svelte|html?|liquid|njk|hbs|php|txt|xml|json|toml|ya?ml|csv)$|(^|\/)(_redirects|_headers|\.htaccess|robots\.txt)$/i;
+// The folders AI apps keep their guides in are no part of the website: ours name addresses as examples.
 const SKIP =
   /(^|\/)(\.agents|\.claude|\.codex|\.cursor|\.gemini|node_modules|\.next|dist|build|out|coverage|\.git|\.ranktape|\.vercel|\.svelte-kit|\.astro|\.nuxt|vendor)\/|\.min\.\w+$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock)$/;
 const MOST_FILES = 600;
 const MOST_LETTERS = 600_000;
 
+/** Everything that differs from what is live: committed or not, new files too. */
 export function changesSince(root: string, base: string): GateChange[] {
   const was = (path: string): string | null => {
     const args = ['show', `${base}:${path}`];
@@ -95,6 +113,7 @@ export function changesSince(root: string, base: string): GateChange[] {
   return out;
 }
 
+/** The whole check, for the folder this runs in. Null: not a git folder, or nothing was ever committed. */
 export function lookAt(cwd: string, asked?: string): { root: string; base: string; report: GateReport } | null {
   const root = quiet(['rev-parse', '--show-toplevel'], cwd);
   const base = root && liveCommit(root, asked);
@@ -127,18 +146,27 @@ export function lookAt(cwd: string, asked?: string): { root: string; base: strin
   const theme = existsSync(design) ? (JSON.parse(readFileSync(design, 'utf8')) as Theme) : null;
   const planned = changes.filter((c) => c.was === null && c.now !== null).length;
   const live = planned >= 10 ? liveFromGit(root) : null;
+  // A site's first weeks are allowed to be busy: it has to have been there before a burst can be one.
   const old = live && live.live.filter((d) => d.getTime() < Date.now() - 30 * 86_400_000).length >= 5;
   const fresh = changes.filter((c) => c.was === null).map((c) => c.path);
   const pace = old ? paceOf({ live: live.live, planned: fresh.length }) : null;
   return { root, base, report: gate({ changes, files, read, grep, theme, pace }) };
 }
 
+// the owner's word, and how often we asked
+
 interface State {
+  /** "keep it": what the owner allowed, in their words */
   ok: Record<string, { why: string; at: string }>;
+  /** each conversation: how often it was sent back, and for what */
   tries: Record<string, { n: number; keys: string[] }>;
+  /** what an AI couldn't repair: said once to the owner, and not asked again */
   let: string[];
+  /** the last thing we said when all was well, so it isn't said after every answer */
   said?: string;
+  /** what an AI was sent back for, newest last: `ranktape gate log` */
   caught?: Array<{ at: string; key: string; what: string }>;
+  /** job cards handed over, by conversation (job.ts): their names only, never the request */
   cards?: Record<string, string[]>;
 }
 const stateFile = () => join(stateDir(), 'gate.json');
@@ -159,6 +187,7 @@ export function writeState(s: State): void {
 }
 
 const where = (f: GateFinding) => `${f.file}${f.line > 1 ? `:${f.line}` : ''}`;
+/** What the AI is told: what is wrong, where, how to repair it, and how the owner can say otherwise. */
 export function told(stops: GateFinding[], line: string): string {
   const shown = stops.slice(0, 6);
   return [
@@ -172,12 +201,17 @@ export function told(stops: GateFinding[], line: string): string {
   ].join('\n');
 }
 
+/** What goes back to each app, in the words its own documentation asks for. */
 function answer(agent: Agent, block: string | null, note: string | null): string {
   if (agent === 'cursor') return JSON.stringify(block ? { followup_message: block } : {});
   if (block) return JSON.stringify({ decision: agent === 'gemini' ? 'deny' : 'block', reason: block });
   return JSON.stringify(note ? { systemMessage: note } : {});
 }
 
+/**
+ * Called by the AI app each time its AI wants to stop. It never breaks the app: whatever goes wrong here, the
+ * AI may go.
+ */
 export function hook(agent: Agent, input: string, cwd = process.cwd()): string {
   try {
     const said = (input.trim() ? JSON.parse(input) : {}) as {
@@ -203,6 +237,7 @@ export function hook(agent: Agent, input: string, cwd = process.cwd()): string {
       return answer(agent, null, line);
     }
     const before = state.tries[who];
+    // Something was repaired since: the count starts again, because it is getting somewhere.
     const n = before && keys.length >= before.keys.length ? before.n + 1 : 1;
     if (n > TRIES) {
       delete state.tries[who];
@@ -227,12 +262,27 @@ export function hook(agent: Agent, input: string, cwd = process.cwd()): string {
   }
 }
 
+// putting it in, and taking it out
+
+/**
+ * Both hooks go through one small file in the project, `.ranktape/hook.mjs`. It runs the copy of this program
+ * kept on this computer, so an AI waits a fifth of a second and not the second and a half npx takes to look
+ * around; a teammate who doesn't have that copy yet gets it on their first run. It is short on purpose:
+ * whoever is asked to trust it can read it.
+ */
 const LAUNCHER = 'hook.mjs';
+/** From the project's own folder. */
 export const LOCAL = () => `node ${basename(stateDir())}/${LAUNCHER}`;
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : resolve(p));
+/** A file as somebody in that folder would write it. */
 export const pathFrom = (from: string, to: string): string => relative(real(from), real(to)).replace(/\\/g, '/');
+/**
+ * How an AI in this project runs us: the small file that is already here, so nothing is downloaded and nobody
+ * is asked to trust an address. `from`: the folder the AI is in, which may lie above or below ours.
+ */
 export function lineHere(from = process.cwd()): string {
   const file = join(stateDir(), LAUNCHER);
+  // As a plugin we aren't in the project at all: brain/hooks/run.mjs says where it lies.
   if (!existsSync(file)) return process.env.RANKTAPE_HOOK ? `node "${process.env.RANKTAPE_HOOK}"` : cliLine();
   const to = pathFrom(from, file);
   return `node ${/\s/.test(to) ? `"${to}"` : to}`;
@@ -265,6 +315,10 @@ if (!hook) process.exitCode = run.status ?? 1;
 else if (run.status !== 0) console.log('{}');
 `;
 
+/**
+ * Put the copy that is running now where the launcher looks for it. A copy run from its source code isn't one
+ * file.
+ */
 export function keepCopy(id?: string): string {
   const me = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : '';
   if (!me.endsWith('ranktape.js')) return id ?? 'source';
@@ -293,7 +347,9 @@ const MINE = /\.ranktape\/hook\.mjs/;
 type Json = Record<string, any>;
 interface App {
   file: string;
+  /** the AI wants to stop */
   stop: string;
+  /** a request comes in; not every app lets a tool add to it */
   start?: string;
   name: string;
 }
@@ -312,11 +368,13 @@ function readJson(file: string): Json {
   }
 }
 const isMine = (h: unknown) => MINE.test(JSON.stringify(h ?? ''));
+/** Our line out of the list; everybody else's stays as it was. */
 const without = (hooks: any[]): any[] =>
   hooks
     .map((h) => (Array.isArray(h?.hooks) ? { ...h, hooks: h.hooks.filter((x: unknown) => !isMine(x)) } : h))
     .filter((h) => (Array.isArray(h?.hooks) ? h.hooks.length > 0 : !isMine(h)));
 
+/** One line for one moment, in the shape each app's own documentation gives. */
 function lineFor(agent: Agent, when: 'start' | 'stop', below: string): Json {
   const file = `${below}${basename(stateDir())}/${LAUNCHER}`;
   if (agent === 'cursor') return { command: `node ${file} ${when} cursor`, loop_limit: TRIES + 1 };
@@ -357,6 +415,7 @@ export function putIn(agent: Agent, line: string, dir = '.'): string {
   const { file, stop, start } = FILES[agent];
   const at = join(dir, file);
   const json = readJson(at);
+  // Codex names the file from the top of the repository, and this folder may lie deeper.
   const below = agent === 'codex' ? quiet(['rev-parse', '--show-prefix'], dir) : '';
   const hooks = (json.hooks ??= {}) as Json;
   for (const [event, when] of [
@@ -371,6 +430,7 @@ export function putIn(agent: Agent, line: string, dir = '.'): string {
   writeFileSync(at, `${JSON.stringify(json, null, 2)}\n`);
   return file;
 }
+/** Folders we made and nobody else put anything in. */
 export function dropEmpty(...dirs: string[]): void {
   for (const d of dirs) if (existsSync(d) && !readdirSync(d).length) rmdirSync(d);
 }
@@ -386,6 +446,7 @@ export function takeOut(agent: Agent, dir = '.'): boolean {
     if (!hooks[event].length) delete hooks[event];
   }
   if (!Object.keys(hooks).length) delete json.hooks;
+  // A file that held only our lines goes away with them.
   if (!Object.keys(json).filter((k) => k !== 'version').length) rmSync(at);
   else writeFileSync(at, `${JSON.stringify(json, null, 2)}\n`);
   return true;
@@ -413,6 +474,7 @@ jobs:
           BASE: \${{ github.base_ref }}
 `;
 
+/** Which AI apps this folder is used with. */
 const here = (): Agent[] => {
   const found = (Object.keys(FILES) as Agent[]).filter((a) => existsSync(dirname(FILES[a].file)));
   if (existsSync('CLAUDE.md') && !found.includes('claude')) found.push('claude');
@@ -460,6 +522,7 @@ export function gateCommand(a: Args): void {
   if (sub === 'off') {
     const out = AGENTS.filter((x) => takeOut(x));
     if (existsSync(ACTION)) rmSync(ACTION);
+    // What this put there goes; reports and answers from other commands stay, out of git's sight.
     for (const mine of [LAUNCHER, 'cards', 'gate.json'])
       rmSync(join(stateDir(), mine), { recursive: true, force: true });
     const ignore = join(stateDir(), '.gitignore');

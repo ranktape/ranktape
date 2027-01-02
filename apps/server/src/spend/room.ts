@@ -10,11 +10,13 @@ export const roomOf = async (_teamId: string | null | undefined, _now = Date.now
 
 export const carriedBy = async (_teamId: string | null | undefined, _now = Date.now()): Promise<Plan> => LIMITS;
 
+/** The workspace's websites, the oldest first: when there isn't enough for all, the first ones come first. */
 const together = (site: Site): Site[] =>
   (site.team_id ? sitesForTeams([site.team_id]) : [site]).sort(
     (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1),
   );
 
+/** Everybody gets the same, and what one doesn't need goes to the others. */
 export function shareOut(room: number, wants: number[]): number[] {
   const got = wants.map(() => 0);
   let left = Math.max(0, Math.floor(room));
@@ -31,6 +33,10 @@ export function shareOut(room: number, wants: number[]): number[] {
   return got;
 }
 
+/**
+ * How long a list in the growth library is, for each of these websites: the whole document, or one part of
+ * it.
+ */
 async function lengths(doc: string, part: string | null, sites: Site[]): Promise<number[]> {
   const rows = await db.all<{ site_id: string; n: number }>(
     `SELECT site_id, CASE WHEN jsonb_typeof(list) = 'array' THEN jsonb_array_length(list) ELSE 0 END AS n
@@ -43,12 +49,14 @@ async function lengths(doc: string, part: string | null, sites: Site[]): Promise
   return sites.map((s) => by.get(s.id) ?? 0);
 }
 
+/** How many of this website's followed searches are looked up on Google every week. */
 export async function searchesOf(site: Site, plan: Plan): Promise<number> {
   const sites = together(site);
   return shareOut(plan.searches, await lengths('tracked', null, sites))[sites.findIndex((s) => s.id === site.id)] ?? 0;
 }
 
 const RIVALS_A_SITE = 5;
+/** How many of this website's rivals are read. */
 export async function rivalsRoom(site: Site, plan: Plan): Promise<number> {
   const sites = together(site);
   const named = (await lengths('gaps', 'given', sites)).map((n) => Math.min(n, RIVALS_A_SITE));
@@ -71,14 +79,20 @@ export async function isRead(site: Site, plan: Pick<Plan, 'readSites'>): Promise
   return order.findIndex((o) => o.id === site.id) < plan.readSites;
 }
 
+/** Keywords whose numbers may still be bought this month. */
 export async function keywordsLeft(teamId: string | null, plan: Plan, now = Date.now()): Promise<number> {
   return teamId ? Math.max(0, plan.keywords - (await used(teamId, 'keywords', now))) : plan.keywords;
 }
 
+/** Looks at Google and ChatGPT (grow/look.ts) left this month. */
 export async function looksLeft(teamId: string | null, plan: Plan, now = Date.now()): Promise<number> {
   return teamId ? Math.max(0, plan.looks - (await used(teamId, 'looks', now))) : plan.looks;
 }
 
+/**
+ * The different questions a workspace watches, in the order it wrote them, in small letters. One question on
+ * two of its websites is asked once and counts once.
+ */
 export async function questionsOf(owner: { team: string } | { site: string }): Promise<string[]> {
   const rows = await db.all<{ q: string }>(
     `SELECT lower(q.question) AS q FROM ai_watch w JOIN ai_questions q ON q.id = w.question_id JOIN sites s ON s.id = w.site_id

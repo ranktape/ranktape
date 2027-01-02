@@ -8,12 +8,26 @@ import { Sign } from './Sign';
 import { CardBody, Drawer, Input, useEdgeFade } from './ui';
 import { OnscreenContext, useFailing, type Near } from '../onscreen';
 
+/**
+ * The dashboard's building blocks: tabbed cards, ranked rows with real logos, numbers that count up, and
+ * score rings. Built to be read in a glance: pictures and numbers first, words last.
+ */
+
+// motion
+
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/**
+ * Runs `draw` from where it was to where it is (0 to `value` on the very first screen), easing out. It writes
+ * straight to the page, so React draws nothing while it moves; a screen full of numbers costs a few text
+ * changes per frame. After the first screen a page shows its numbers as they are; only a number that really
+ * changes moves (motion.ts).
+ */
 function useGrow(value: number, draw: (v: number) => void, ms = 600): void {
   const at = useRef<number | null>(null);
   const how = useRef(draw);
   how.current = draw;
+  // Before the browser paints, so the end of the count never shows for a moment first.
   useLayoutEffect(() => {
     const from = at.current ?? (settled() ? value : 0);
     if (reduced() || from === value) {
@@ -35,16 +49,21 @@ function useGrow(value: number, draw: (v: number) => void, ms = 600): void {
   }, [value, ms]);
 }
 
+/** A number that counts to its value. Read aloud, it is always the real one. */
 export function CountUp({ value, format }: { value: number; format: (n: number) => string }) {
   const el = useRef<HTMLSpanElement>(null);
+  // While counting, round like the final value would (no "1,234.5678").
   useGrow(value, (v) => {
     if (el.current) el.current.textContent = format(Number.isInteger(value) ? Math.round(v) : v);
   });
   return <span ref={el}>{format(value)}</span>;
 }
 
+// cards
+
 type TabDef<T extends string> = [T, ReactNode];
 
+/** A card whose header is a row of pill tabs (no title text needed: the tabs say what it is). */
 export function TabCard<T extends string>({
   tabs,
   tab,
@@ -63,7 +82,12 @@ export function TabCard<T extends string>({
   children: ReactNode;
   className?: string;
   style?: React.CSSProperties;
+  /** Whether the card is near the screen (onscreen.ts): what it holds loads and refreshes only then. */
   near?: Near<HTMLElement>;
+  /**
+   * The pointer or a finger reached the tabs: a tab is about to be pressed, so its list can start loading
+   * now.
+   */
   onIntent?: () => void;
 }) {
   const strip = useEdgeFade<HTMLDivElement>();
@@ -75,6 +99,8 @@ export function TabCard<T extends string>({
     },
     [strip, glide],
   );
+  // Once a tab has been pressed, this card's bars grow when its list changes. Coming back to a page never
+  // does that.
   const [pressed, setPressed] = useState(false);
   return (
     <section
@@ -116,12 +142,17 @@ export function TabCard<T extends string>({
   );
 }
 
+/**
+ * A TabCard's insides: what loads for the card near the screen (its `near`) and inside it can each say it
+ * failed.
+ */
 function TabCardBody({ near, children }: { near?: Near<HTMLElement>; children: ReactNode }) {
   const outside = useFailing(near?.where);
   const body = near ? <OnscreenContext.Provider value={near.where}>{children}</OnscreenContext.Provider> : children;
   return <CardBody failed={outside.length ? () => outside.forEach((f) => f.retry()) : null}>{body}</CardBody>;
 }
 
+/** At the foot of a card: the whole list, with search and more numbers. It says how many there are. */
 export function SeeAll({ n, shown, onClick }: { n: number; shown: number; onClick: () => void }) {
   return (
     <button
@@ -135,6 +166,7 @@ export function SeeAll({ n, shown, onClick }: { n: number; shown: number; onClic
   );
 }
 
+/** Small round icon button for card headers (expand, sort…). */
 export function HeaderButton({
   icon,
   label,
@@ -159,22 +191,35 @@ export function HeaderButton({
   );
 }
 
+// ranked rows
+
 export interface RankRow {
   key: string;
   label: ReactNode;
   icon?: ReactNode;
   visitors: number;
   revenue?: number;
+  /** text to search on in the full list */
   text?: string;
   hint?: string;
+  /** a quiet word beside the name */
   note?: string;
+  /** the bar's colour, when the row has one of its own (a channel) */
   hue?: string;
+  /** share of these visitors who bought (%), shown in the full list */
   conversion?: number;
+  /** how many in the days it is held against; null or missing: nothing to hold it against */
   before?: number | null;
 }
 
 export type SortBy = 'visitors' | 'revenue';
 
+/**
+ * A row's length: a slim bar on a track (0 to 100). Blue is people; pass a colour for anything else. `was`:
+ * how long it was before, then the bar speaks the columns' language: green is what was gained, an empty red
+ * outline what was lost. `under` sits it under the name it measures; without it, it lies along the bottom of
+ * the row, stopping short of the numbers (`end`).
+ */
 export function RowBar({
   w,
   was,
@@ -215,6 +260,10 @@ export function RowBar({
   );
 }
 
+/**
+ * Ranked rows: logo + name over a soft bar (visitors), a thin bright underline for money (revenue), and the
+ * numbers on the right. Click a row to filter by it.
+ */
 export function BarRows({
   rows,
   currency,
@@ -234,6 +283,7 @@ export function BarRows({
   empty?: ReactNode;
   unit?: string;
   showMoney?: boolean;
+  /** the full list: fixed columns, and the share who bought */
   detail?: boolean;
 }) {
   const sorted = useMemo(
@@ -252,6 +302,8 @@ export function BarRows({
   const signs = sortBy === 'visitors' && rows.some((r) => r.before !== undefined && r.before !== null);
   const maxV = Math.max(...rows.map((r) => Math.max(r.visitors, signs ? (r.before ?? 0) : 0)), 1);
   const maxR = Math.max(...rows.map((r) => r.revenue ?? 0), 0);
+  // On a card a row says how it moved; what it earned is one press away (the money key), and in the full list
+  // beside it.
   const money_ = showMoney && maxR > 0 && (detail || !signs);
   return (
     <ul className="space-y-[3px]">
@@ -311,6 +363,10 @@ export function BarRows({
   );
 }
 
+/**
+ * The full list in a side panel, with search. A row opens the people behind it on top; their panel goes back
+ * here.
+ */
 export function AllRows({
   open,
   onClose,
@@ -330,6 +386,7 @@ export function AllRows({
   const shown = q ? rows.filter((r) => (r.text ?? r.key).toLowerCase().includes(q.toLowerCase())) : rows;
   const paid = rows.some((r) => (r.revenue ?? 0) > 0);
   const signs = rows.some((r) => r.before !== undefined && r.before !== null);
+  // What only came in the days before stands in the list with its minus; it is not one of today's.
   const here = rows.filter((r) => r.visitors > 0 || r.revenue).length;
   return (
     <Drawer open={open} onClose={onClose} title={title} width={560}>
@@ -350,6 +407,9 @@ export function AllRows({
   );
 }
 
+// rings and chips
+
+/** How far along a short list of steps: "2/6" in a small ring. */
 export function StepRing({ done, total }: { done: number; total: number }) {
   return (
     <span className="relative block h-9 w-9 shrink-0">
@@ -399,6 +459,7 @@ export function ScoreRing({
   );
 }
 
+/** What a score out of 100 says, in a colour and a word: the same on every ring of the app. */
 export const toneOf = (v: number) =>
   v >= 80
     ? { ink: 'var(--ring-good)', word: 'Good' }
@@ -406,6 +467,7 @@ export const toneOf = (v: number) =>
       ? { ink: 'var(--ring-fair)', word: 'Fair' }
       : { ink: 'var(--ring-bad)', word: 'Needs work' };
 
+/** The arc of a ring, 0 to 100. It grows with the number inside it. */
 export function RingArc({
   value,
   size,
@@ -447,6 +509,10 @@ export function RingArc({
   );
 }
 
+/**
+ * Up or down since before, as the same sign everywhere (Sign.tsx). `quiet`: nothing at all when there is
+ * nothing to compare with.
+ */
 export function Change({
   cur,
   prev,
@@ -465,6 +531,7 @@ export function Change({
   if (quiet && (cur === prev || (unit !== 'pt' && prev === 0))) return null;
   return <Sign now={cur} before={prev} sure={real} upIsGood={upIsGood} points={unit === 'pt'} />;
 }
+/** What kind of finding this is, in plain words. The one at the front of the row says it comes first. */
 export function KindWord({
   kind,
   inverted,
@@ -487,6 +554,7 @@ export function KindWord({
   return <span className={`text-[15px] font-medium ${inverted ? 'text-invert-2' : 'text-muted'}`}>{word}</span>;
 }
 
+/** A path like /blog/how-to-write as a quiet monospace chip. */
 export function PathChip({ path, className = '' }: { path: string; className?: string }) {
   return (
     <span

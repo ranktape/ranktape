@@ -7,6 +7,7 @@ import { claimOf } from './rulebook';
 
 const TODAY = '2026-12-27';
 
+/** Said by people who build with AI, in the ways they say it: short, long, wrong spelling, no capital letters. */
 const SAID: Array<[words: string, job: string]> = [
   ['fix my seo', 'new-site'],
   ['We go live today. Make sure Google can find us.', 'new-site'],
@@ -70,6 +71,7 @@ const SAID: Array<[words: string, job: string]> = [
   ['spam user profiles are getting indexed', 'user-pages'],
 ];
 
+/** Said every day to the same AI, about code. Not one of them may bring a card. */
 const CODE = [
   'fix the login bug',
   'add a redirect after sign-in',
@@ -118,6 +120,7 @@ describe('job cards', () => {
     expect(JOBS.length).toBeGreaterThanOrEqual(30);
     expect(new Set(JOBS.map((j) => j.id)).size).toBe(JOBS.length);
     for (const j of JOBS) expect([j.asks, findJob(j.asks)?.id]).toEqual([j.asks, j.id]);
+    // No card that nobody would ever get by saying it their own way.
     for (const j of JOBS) expect([j.id, SAID.some(([, id]) => id === j.id)]).toEqual([j.id, true]);
   });
 
@@ -136,6 +139,7 @@ describe('job cards', () => {
   test('work on code brings none by itself', () => {
     const all = [...CODE, ...UNSEEN.filter(([, id]) => id === null).map(([w]) => w)];
     expect(all.map((w) => [w, clearJob(w)?.id]).filter(([, id]) => id)).toEqual([]);
+    // The list may come up now and then: it is short, once in a conversation, and the AI leaves it aside.
     expect(all.filter(perhapsSearch).length).toBeLessThan(all.length * 0.45);
   });
 

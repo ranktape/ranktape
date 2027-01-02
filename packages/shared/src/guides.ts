@@ -1,12 +1,28 @@
+/**
+ * What a step points at, by the words a person sees: `press:New goal` (a button, a link, a tab, a switch),
+ * `type:Email` (a box to fill in, by its label or the grey words in it), `see:What they click` (a heading or
+ * a part of the page). `mark:pages` is for what has the customer's own words on it, or words that change
+ * ("Give it to my AI" is "Ask Claude" once Claude is connected): the element that carries data-guide="pages"
+ * in the dashboard.
+ */
 export type AtKind = 'press' | 'type' | 'see' | 'mark';
 export type At = `${AtKind}:${string}`;
 
 export interface GuideStep {
+  /** what to do; the words that stand on the screen are between ** ** */
   do: string;
+  /** where on the screen; none for something done outside RankTape */
   at?: At;
+  /** the heading it stands under, when the same words stand in two places */
   near?: string;
+  /** the walk doesn't press it: it would leave the app, or needs what only the owner has */
   hold?: true;
+  /**
+   * it only goes to the guide's own screen: the ring, whose link opened that screen, begins with the next
+   * step
+   */
   here?: true;
+  /** said and shown another way on a narrow screen, where this stands somewhere else */
   phone?: Pick<GuideStep, 'do' | 'at' | 'near' | 'hold'>;
 }
 
@@ -23,13 +39,20 @@ export type GuideArea =
 export interface Guide {
   id: string;
   area: GuideArea;
+  /** as a person would ask it */
   title: string;
+  /** what they get, in one sentence */
   gives: string;
+  /** other words people use for it, for the search */
   words: string;
+  /** the presses from the dashboard to the screen */
   way: string[];
+  /** the screen's address, after ?site=…& ('' is the dashboard) */
   open: string;
   steps: GuideStep[];
+  /** what they see when it worked */
   then: string;
+  /** who may: a viewer can look at every report, and change nothing */
   who?: 'admin' | 'owner';
 }
 
@@ -39,6 +62,7 @@ const PRIVACY = [...SETTINGS, 'Privacy'];
 const settings = (tab: string) => `view=settings&tab=${tab}`;
 const grow = (tab: string) => `view=grow&tab=${tab}`;
 
+/** Each payment company: what it calls its own page, and what it gives back. */
 const PAY: Array<{ id: string; name: string; there: string; secret: string; make?: true }> = [
   { id: 'stripe', name: 'Stripe', there: 'Developers → Webhooks → Add endpoint', secret: 'signing secret' },
   { id: 'lemonsqueezy', name: 'Lemon Squeezy', there: 'Settings → Webhooks → +', secret: 'signing secret', make: true },
@@ -87,6 +111,7 @@ const payGuide = (p: (typeof PAY)[number]): Guide => ({
 });
 
 export const GUIDES: Guide[] = [
+  // Start
   {
     id: 'add-website',
     area: 'Start',
@@ -276,6 +301,7 @@ export const GUIDES: Guide[] = [
     then: 'Each website shows its visitors and what needs you today.',
   },
 
+  // Read your numbers
   {
     id: 'dashboard',
     area: 'Read your numbers',
@@ -551,6 +577,7 @@ export const GUIDES: Guide[] = [
     then: 'Each row is one week of new people.',
   },
 
+  // Money
   {
     id: 'connect-payment',
     area: 'Money',
@@ -682,6 +709,7 @@ export const GUIDES: Guide[] = [
     who: 'admin',
   },
 
+  // Your AI
   {
     id: 'connect-ai',
     area: 'Your AI',
@@ -731,6 +759,7 @@ export const GUIDES: Guide[] = [
     then: 'A running AI shows live.',
   },
 
+  // Grow
   {
     id: 'what-next',
     area: 'Grow',
@@ -1245,6 +1274,7 @@ export const GUIDES: Guide[] = [
     then: 'Use the tracked link it gives you, so the post is counted.',
   },
 
+  // Alerts and reports
   {
     id: 'alert',
     area: 'Alerts and reports',
@@ -1339,6 +1369,7 @@ export const GUIDES: Guide[] = [
     who: 'admin',
   },
 
+  // Team and account
   {
     id: 'invite',
     area: 'Team and account',
@@ -1400,7 +1431,7 @@ export const GUIDES: Guide[] = [
     id: 'simple-pro',
     area: 'Team and account',
     title: 'How do I see everything, or less?',
-    gives: 'Simple is the few numbers that matter. Pro is every chart and screen your plan has.',
+    gives: 'Simple is the few numbers that matter. Pro is every chart and screen.',
     words:
       'simple pro mode view switch everything more charts all screens hidden missing where is menu icons too much clean less text',
     way: [],
@@ -1453,6 +1484,7 @@ export const GUIDES: Guide[] = [
     then: 'Your data leaves within the hour.',
   },
 
+  // Privacy
   {
     id: 'privacy-notice',
     area: 'Privacy',
@@ -1524,6 +1556,7 @@ const STOP = new Set(
     ' ',
   ),
 );
+/** The bare words of a question: small letters, no endings that only change the number of a thing. */
 const wordsOf = (s: string): string[] =>
   s
     .toLowerCase()
@@ -1534,6 +1567,10 @@ const wordsOf = (s: string): string[] =>
     .filter((w) => w && !STOP.has(w))
     .map((w) => (w.length > 4 ? w.replace(/(ing|ed|es|s)$/, '') : w.length > 3 ? w.replace(/s$/, '') : w));
 
+/**
+ * One letter missing, added or wrong: "paymet" is payment. Only for longer words, where it can't be another
+ * one.
+ */
 function near(a: string, b: string): boolean {
   if (a === b) return true;
   if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
@@ -1554,13 +1591,16 @@ const INDEX = GUIDES.map((g) => ({
   title: wordsOf(g.title),
   words: wordsOf(g.words),
 }));
+/** How many guides say a word: one that few say decides more ("razorpay") than one that many do ("connect"). */
 const SAID = new Map<string, number>();
 for (const x of INDEX) for (const w of new Set([...x.id, ...x.title, ...x.words])) SAID.set(w, (SAID.get(w) ?? 0) + 1);
 
+/** The guides that answer a question, best first; none when nothing fits. */
 export function findGuides(question: string, most = 4): Guide[] {
   const exact = GUIDES.find((g) => g.id === question.trim().toLowerCase());
   if (exact) return [exact];
   const said = wordsOf(question);
+  // "Razor pay", "time zone": two words that are one of ours when put together.
   const joined = said.flatMap((w, i) => (said[i + 1] && SAID.has(w + said[i + 1]!) ? [w + said[i + 1]!] : []));
   const asked = [...new Set([...said, ...joined])];
   if (!asked.length) return [];
@@ -1571,12 +1611,14 @@ export function findGuides(question: string, most = 4): Guide[] {
       const weight = (list: string[], worth: number) =>
         list.includes(w) ? worth : list.some((v) => near(w, v)) ? worth * 0.8 : 0;
       const [title, words] = [weight(x.title, 3), weight(x.words, 2)];
+      // In its title and among its other words: what the guide is about, not only a word in it.
       const best = Math.max(weight(x.id, 3), title, words) + (title && words ? 0.3 : 0);
       if (!best) continue;
       const known = SAID.get(w) ?? Math.min(...[...SAID].filter(([v]) => near(w, v)).map(([, n]) => n), GUIDES.length);
       score += best * Math.log(1 + GUIDES.length / known);
       hit++;
     }
+    // Of two that say the same words, the one whose title is about little else.
     const about = x.title.filter((v) => asked.some((w) => near(w, v))).length / Math.max(1, x.title.length);
     return { g: x.g, at, score: score * (0.5 + (0.5 * hit) / asked.length) * (1 + 0.15 * about) };
   })
@@ -1589,11 +1631,18 @@ export function findGuides(question: string, most = 4): Guide[] {
     .map((x) => x.g);
 }
 
+/**
+ * The steps as the ring in the dashboard goes them, on the guide's own screen. `narrow`: a phone or a small
+ * window.
+ */
 export const ringSteps = (g: Guide, narrow: boolean): GuideStep[] =>
   g.steps.filter((s) => !s.here).map((s) => (narrow && s.phone ? { ...s, ...s.phone } : s));
+/** Below this the dashboard has its phone layout (Tailwind's `lg`). */
 export const NARROW = 1024;
 
+/** A step without its ** **, for places that show plain words. */
 export const plainStep = (s: string): string => s.replaceAll('**', '');
+/** What a step points at: the kind and the words. */
 export const atOf = (at: At): { kind: AtKind; name: string } => {
   const i = at.indexOf(':');
   return { kind: at.slice(0, i) as AtKind, name: at.slice(i + 1) };

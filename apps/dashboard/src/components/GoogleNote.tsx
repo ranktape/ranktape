@@ -1,3 +1,7 @@
+/**
+ * Beside every button that goes to Google: what becomes of what it tells us, and the page that says it whole.
+ * Google asks apps to say this inside the app, not only in a policy.
+ */
 export const GoogleNote = ({ className = '' }: { className?: string }) => (
   <p className={`text-[15px] text-muted ${className}`}>
     What Google tells you stays in your workspace.{' '}

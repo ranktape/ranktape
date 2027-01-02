@@ -10,6 +10,7 @@ const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const TARGET = 'proxy.ranktape.test';
 let ipSeq = 60;
 
+/** A browser (cookie jar) talking to the app in memory. */
 class Client {
   cookie = '';
   ip = `198.51.100.${ipSeq++}`;
@@ -26,7 +27,7 @@ class Client {
       }),
     );
     const set = res.headers.get('set-cookie');
-    if (set?.startsWith('omh_s=')) this.cookie = set.split(';')[0]!;
+    if (set?.startsWith('rt_s=')) this.cookie = set.split(';')[0]!;
     return { status: res.status, json: (await res.json().catch(() => null)) as any };
   }
 }

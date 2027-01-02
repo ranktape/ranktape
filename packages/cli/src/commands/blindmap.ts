@@ -36,8 +36,13 @@ import { bold, CliError, dim, flag, green, has, note, onOneLine, progress, say, 
 import { otherPages, sendOn, taste } from './blind';
 
 const MOST_READ = 60;
+/**
+ * Questions at once. Each has a search and three short answers behind it, and the AI is yours: a crowd gets
+ * told to slow down.
+ */
 const AT_ONCE = 3;
 
+/** The site's own pages that a stranger could land on, with their words. */
 export async function readSite(
   url: string,
   fetcher: Fetcher,
@@ -86,6 +91,7 @@ interface Earlier {
   at: string;
   rows: MapRow[];
 }
+/** The map made here before, or null. A file somebody cut in half is no map. */
 function earlier(file: string): Earlier | null {
   if (!existsSync(file)) return null;
   try {
@@ -100,6 +106,10 @@ function earlier(file: string): Earlier | null {
   }
 }
 
+/**
+ * Yours, one on each line; the same as last time, so that two maps can be compared; or the ones your AI works
+ * out from the pages.
+ */
 async function questionsFor(
   a: Args,
   host: string,
@@ -134,6 +144,10 @@ async function questionsFor(
   return found;
 }
 
+/**
+ * ranktape blind <site> --map [--questions file.txt] [--many 8] [--fresh] [--ai claude] [--json] The whole
+ * site at once: the questions its next customers ask, the page that answers each, and whether an AI uses it.
+ */
 export async function mapCommand(a: Args, fetcher: Fetcher = defaultFetcher, given?: Taster): Promise<void> {
   const source = a._[0] ?? flag(a, 'map');
   if (!source) throw new CliError('Which site? ranktape blind yoursite.com --map');
@@ -158,6 +172,8 @@ export async function mapCommand(a: Args, fetcher: Fetcher = defaultFetcher, giv
     const was = has(a, 'fresh') ? null : earlier(`${file}.json`);
     p.step(was ? 'The same questions as last time' : `${taster.name} works out what your next customers ask`);
     const questions = await questionsFor(a, host, pages, many, was, taster);
+    // Yours stands for each question where it stood last time, among the same pages: otherwise two maps say
+    // how the dice fell.
     const stood = questions.map((q) => was?.rows.find((r) => r.question === q));
     const known = stood.map((r) => (r?.page ? pages.findIndex((p) => p.url === r.page) : -1));
     const matched = known.every((k) => k >= 0)
@@ -186,8 +202,11 @@ export async function mapCommand(a: Args, fetcher: Fetcher = defaultFetcher, giv
           results[i] = await taste(question, table, pour(question, table), MAP_ROUNDS, taster, quiet, '', 2);
           return rowOf(question, mine.url, results[i]!);
         };
+        // Eight questions in a minute: a search that came back with too little, or an AI told to slow down,
+        // gets one more try.
         return await once().catch((e: Error) => (note(dim(`  Again: “${question}” (${e.message})`)), once()));
       } catch (e) {
+        // One question without an answer is a gap in the map, and it says which and why.
         return rowOf(question, k === null ? null : pages[k]!.url, null, (e as Error).message);
       } finally {
         done++;
@@ -199,6 +218,7 @@ export async function mapCommand(a: Args, fetcher: Fetcher = defaultFetcher, giv
     if (failed.length === rows.length) throw new CliError(`No question could be tested. ${failed[0]!.failed}`);
 
     const next = nextOnMap(rows);
+    // Only the same questions make two maps one story.
     const before = was && was.rows.map((r) => r.question).join('\n') === questions.join('\n') ? was : null;
     mkdirSync(dir, { recursive: true });
     const out = {

@@ -20,14 +20,19 @@ interface GoalStat {
   value: number | null;
   completions: number;
   visitors: number;
+  /** people who did it in the days these are held against; null when nobody was counting for all of them */
   before?: number | null;
   conversion_rate: number;
   total_value: number;
   revenue: number;
   top_channel: string;
+  /** the last time it happened, within 90 days */
   last_at?: number | null;
+  /** it happened every day and stopped, while visitors kept coming */
   stopped?: { last_week: number } | null;
+  /** never happened: the real event or page it was probably meant to be */
   hint?: Seen | null;
+  /** it made itself: the script saw the first one happen */
   found?: boolean;
 }
 interface GoalsData {
@@ -41,6 +46,7 @@ interface Options {
 }
 type Draft = { id?: string; name: string; kind: 'event' | 'page'; match: string; value: string };
 
+/** A goal nobody had to make says how it counts, in place of an event name the owner never wrote. */
 const FOUND_HOW: Record<string, string> = {
   [FOUND_EVENTS.signup]: 'Found by itself · a sign-up form that went through',
   [FOUND_EVENTS.checkout]: 'Found by itself · someone left for the checkout',
@@ -50,6 +56,10 @@ const FOUND_HOW: Record<string, string> = {
 
 const EMPTY: Draft = { name: '', kind: 'event', match: '', value: '' };
 
+/**
+ * Names most sites use for the moments that matter: a typo of one of these is caught even before the site
+ * sends it.
+ */
 const USUAL = [
   'signup',
   'login',
@@ -67,6 +77,7 @@ const USUAL = [
   'booking',
 ].map((name) => ({ name, count: 1 }));
 
+/** What the goal counts, for whoever points at it. */
 const counts = (g: Pick<GoalStat, 'kind' | 'match' | 'found'>) =>
   g.found
     ? (FOUND_HOW[g.match] ?? 'Found by itself')
@@ -74,6 +85,7 @@ const counts = (g: Pick<GoalStat, 'kind' | 'match' | 'found'>) =>
       ? `Counts “${g.match}”`
       : `Counts visits to ${g.match}`;
 
+/** Everything else about a goal, for whoever points at it. */
 function about(g: GoalStat, currency: string): string {
   return [
     counts(g),
@@ -88,9 +100,11 @@ function about(g: GoalStat, currency: string): string {
 
 const did = (kind: 'event' | 'page', match: string) => (kind === 'event' ? `done “${match}”` : `opened ${match}`);
 
+/** For the owner's AI: send the event the goal waits for, from the right moment in their code. */
 const sendRequest = (domain: string, g: { name: string; match: string }) =>
   `On ${domain}, send the RankTape event "${g.match}" at the moment it happens${g.name && g.name !== g.match ? ` (the owner's goal "${g.name}")` : ''}: call window.ranktape?.('${g.match}') right after it succeeds, or add data-ranktape-event="${g.match}" to the button that does it. If it isn't clear which moment that is, ask me one short question first. Then deploy the way this project deploys, and tell me in one line where you put it.`;
 
+/** What was probably meant: a real name from the site first, then a usual event name. */
 function meant(kind: 'event' | 'page', match: string, real: Seen[]): (Seen & { real: boolean }) | null {
   const near = closestName(match, real);
   if (near) return { ...near, real: true };
@@ -122,6 +136,7 @@ function GoalEditor({
   const typed = d.match.trim();
   const exact = real.find((s) => s.name === typed);
   const fix = typed && !exact ? meant(d.kind, typed, real) : null;
+  // The real ones to pick from, narrowed by what's typed.
   const picks = real
     .filter((s) => s.name !== typed && (!typed || s.name.toLowerCase().includes(typed.toLowerCase())))
     .slice(0, 8);
@@ -262,6 +277,7 @@ function GoalEditor({
   );
 }
 
+/** A line under a goal that isn't working: stopped, or never happened (with the fix). */
 function Health({ g, onUse }: { g: GoalStat; onUse: (match: string) => void }) {
   const { site, canEdit } = useApp();
   if (g.stopped)

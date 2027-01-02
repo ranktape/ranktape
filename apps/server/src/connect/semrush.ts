@@ -19,10 +19,12 @@ import {
 
 const API = 'https://api.semrush.com/apis/v4/domain-analytics/v1/organic-search/keywords/monthly';
 let api = API;
+/** Tests point the API at a stand-in Semrush. */
 export function setSemrushApi(next: string | null): void {
   api = next ?? API;
 }
 
+/** How many searches a month's read brings back: the owner picks, and pays 10 units for each. */
 const SEMRUSH_SIZES = [100, 500, 1000] as const;
 const EVERY_MS = 30 * 86_400_000;
 const FIELDS = 'keyword,position,position_previous,volume,url,traffic,keyword_difficulty,intents';
@@ -57,6 +59,7 @@ export interface SemrushLink {
 
 const snapKey = (siteId: string) => `semrush:${siteId}`;
 
+/** One call to Semrush. Its refusals, in the owner's words. */
 async function ask<T>(key: string, path: string, params: Record<string, string | number>): Promise<T> {
   const url = `${api}${path}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`;
   let r: Response;
@@ -99,6 +102,7 @@ const base = (site: Site, c: { country: string; device: string }) => ({
   position_type: 'ORGANIC',
 });
 
+/** Reads this month's searches, if a month has passed since the last read (or `now` is asked for). */
 async function readSemrush(site: Site, force = false, now = Date.now()): Promise<Snapshot | null> {
   const i = await integrationFor(site.id, 'semrush');
   if (!i) return null;
@@ -132,11 +136,13 @@ async function readSemrush(site: Site, force = false, now = Date.now()): Promise
     await setIntegrationStatus(i.id, 'ok');
     return snap;
   } catch (e) {
+    // A refused key stays refused until the owner acts: say so on the card. Slow or busy Semrush: next time.
     if (e instanceof HttpError && e.status === 400) await setIntegrationStatus(i.id, 'error', e.message);
     throw e;
   }
 }
 
+/** One line of Semrush's answer, or nothing when it isn't one. */
 export function keywordFrom(r: Record<string, unknown>): SemrushKeyword | null {
   const keyword = typeof r.keyword === 'string' ? r.keyword.slice(0, 200) : '';
   const position = Number(r.position);
@@ -154,6 +160,7 @@ export function keywordFrom(r: Record<string, unknown>): SemrushKeyword | null {
   };
 }
 
+/** The path we keep for an address: no host, no ending slash (but "/" stays "/"). */
 export function pathOf(url: string): string | null {
   try {
     const p = new URL(url).pathname;
@@ -166,12 +173,14 @@ export function pathOf(url: string): string | null {
 export interface SemrushPage {
   path: string;
   keywords: Array<Pick<SemrushKeyword, 'keyword' | 'position' | 'previous' | 'volume'>>;
+  /** Semrush's estimate of the visits a month its searches bring this page */
   estimate: number;
   visits: number;
   buyers: number;
   revenue: number;
 }
 
+/** Semrush's searches, by the page that ranks, next to what Google's visitors did there in the last 30 days. */
 export async function semrushPages(site: Site, snap: Snapshot): Promise<SemrushPage[]> {
   const pages = new Map<string, SemrushPage>();
   for (const k of snap.rows) {
@@ -196,6 +205,7 @@ export async function semrushPages(site: Site, snap: Snapshot): Promise<SemrushP
   }
   const top = [...pages.values()].sort((a, b) => b.estimate - a.estimate || (a.path < b.path ? -1 : 1)).slice(0, 50);
   if (!top.length) return [];
+  // Our paths may end with a slash or not: both are asked for, and counted under one.
   const asked = top.flatMap((p) => (p.path === '/' ? ['/'] : [p.path, `${p.path}/`]));
   const rows = await query<{
     entry_path: string;
@@ -260,6 +270,7 @@ async function linkSemrush(
   try {
     await readSemrush(site, true);
   } catch (e) {
+    // A key that can't read keeps nothing: the owner sees why and tries again.
     await deleteIntegration(site.id, i.id);
     await db.run('DELETE FROM kv WHERE k = ?', snapKey(site.id));
     throw e;
@@ -273,6 +284,7 @@ async function unlinkSemrush(site: Site): Promise<void> {
   await db.run('DELETE FROM kv WHERE k = ?', snapKey(site.id));
 }
 
+/** Sites whose month has run out, read a few at a time, once an hour at most. */
 let looping = false;
 export async function readDueSemrush(now = Date.now()): Promise<number> {
   if (looping) return 0;

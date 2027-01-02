@@ -35,12 +35,30 @@ import { latestTest } from './store';
 import { library, whoIs, type SavedSerp } from './traffic';
 import { pathOn } from './writing';
 
+/**
+ * What should this website build next? Some searches wish for a thing ("late fee calculator"), and Google
+ * answers them with pages where the thing works. The rules are the engine's (tools.ts): this reads what one
+ * website has for them.
+ *
+ *  - Its searches: Google's own numbers for it, the ones it follows, the phrases its keyword lab found, and the ones its
+ *    rivals are found for. A rival's count only when they are in reach and about what this site is about.
+ *  - What stood on Google's page one for them, from every look already made; and up to two more looks a week, for the
+ *    ideas about the most people. Only searches the owner typed, the open web suggested or a rival is found for are looked
+ *    at. A search known only from Search Console never leaves this server (Google's Limited Use rules): the owner's own AI
+ *    looks at that page one, which is the first step of the request it gets.
+ *  - The pages the site has, so nothing is suggested that is already there.
+ */
+
 const DAYS = 28;
+/** Page ones read each week for things a site could build. */
 export const IDEA_LOOKS = 2;
 const KEEP_LOOKS = 40;
+/** Deeper than page two nobody finds a rival (race.ts says the same). */
 const FOUND_BY = 20;
+/** Page ones whose websites are looked up on the map of the web, for the best ideas. */
 const SIZED = 8;
 
+/** Words of a search that may wish for a thing. The database only thins the list with this; wishOf decides. */
 const MAY_WISH = String.raw`calc|estimat|work out|figure out|comput|convert|\bto [a-z0-9]{2,5}$|check|\btest|validat|analy[sz]er|scanner|detector|finder|lookup|generator|maker|creator|builder|randomi|template|printable|worksheet|\bform|sample|spreadsheet`;
 
 const WISHES_SQL = `
@@ -64,6 +82,10 @@ interface Row {
   position: number;
 }
 
+/**
+ * What Google showed the site for, a line for each search: all its times together, and the page and place it
+ * was shown most.
+ */
 function bySearch(rows: Row[]): ToolSearch[] {
   const by = new Map<string, ToolSearch & { most: number }>();
   for (const r of rows) {
@@ -75,6 +97,7 @@ function bySearch(rows: Row[]): ToolSearch[] {
   return [...by.values()].map(({ most: _most, ...s }) => s);
 }
 
+/** null: Google isn't connected, and nobody sent its numbers. */
 async function fromGoogle(site: Site, now: number): Promise<ToolSearch[] | null> {
   const w = await searchWindow(site, resolvePeriod('30d', site.timezone || 'UTC', new Date(now)));
   if (w) {
@@ -121,6 +144,7 @@ interface SavedLab {
   found: Array<{ text: string; score: number }>;
 }
 
+/** The searches the owner typed or the open web suggested, newest idea first. */
 async function ownWords(site: Site): Promise<string[]> {
   const [tracked, labs] = await Promise.all([
     library.read<TrackedKeyword[]>(site.id, 'tracked', []),
@@ -132,6 +156,10 @@ async function ownWords(site: Site): Promise<string[]> {
   return [...new Set([...tracked.map((t) => t.keyword.toLowerCase()), ...found.map((f) => f.toLowerCase())])];
 }
 
+/**
+ * What its rivals are found for, and what it was seen for itself: bought, so it may be asked about outside
+ * too.
+ */
 async function seenOutside(site: Site): Promise<ToolSearch[]> {
   const { rivals, own } = await foundFor(site);
   return [
@@ -165,8 +193,11 @@ async function seenOutside(site: Site): Promise<ToolSearch[]> {
 
 export interface BuildFacts {
   plan: ToolPlan;
+  /** Google's numbers are there to go by */
   google: boolean;
+  /** other searches there are to go by: followed, tried in the keyword lab, or what rivals are found for */
   own: number;
+  /** how big the websites on the best ideas' page ones are; null where there is no map of the web */
   sizes: Beside | null;
 }
 
@@ -195,6 +226,7 @@ export async function buildPlan(site: Site, now = Date.now()): Promise<BuildFact
       ...words.map((q): ToolSearch => ({ q, shown: null, place: null, page: null })),
       ...outside,
     ].map(withNumbers),
+    // The owner's AI may have looked with another search engine: what stands there is not Google's page one.
     looks: [
       ...Object.values(serps)
         .filter((s) => /google/i.test(s.engine))
@@ -231,6 +263,11 @@ export async function buildPlan(site: Site, now = Date.now()): Promise<BuildFact
   };
 }
 
+/**
+ * Looks at Google's page one for the ideas about the most people that nobody has looked at yet, at most
+ * IDEA_LOOKS of them. A cap or an empty balance that stops it throws SpendCapped, like every purchase of the
+ * weekly round.
+ */
 export async function lookForIdeas(site: Site, now = Date.now(), most = IDEA_LOOKS): Promise<string[]> {
   const [{ plan }, words, outside] = await Promise.all([buildPlan(site, now), ownWords(site), seenOutside(site)]);
   const may = new Set([...words, ...outside.map((s) => s.q.toLowerCase())]);
@@ -256,8 +293,11 @@ export async function lookForIdeas(site: Site, now = Date.now(), most = IDEA_LOO
   return next;
 }
 
+// for the owner's AI
+
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
 
+/** One idea, as an AI reads it. */
 function said(i: ToolIdea) {
   return {
     id: `build:${i.id}`,
@@ -290,6 +330,8 @@ function said(i: ToolIdea) {
 export function buildSaid({ plan, google, own }: BuildFacts, limit = 5) {
   const ideas = plan.ideas.filter(likely);
   return {
+    // Not how many were read: the database leaves out most that wish for nothing, so that number would be too
+    // low.
     searches_that_wish_for_a_thing: plan.wishes,
     ideas: ideas.slice(0, limit).map(said),
     best: ideas[0] ? { id: `build:${ideas[0].id}`, how: toolJob(ideas[0]) } : null,
@@ -310,6 +352,7 @@ export function buildSaid({ plan, google, own }: BuildFacts, limit = 5) {
   };
 }
 
+/** "5 lists, 3 articles and 2 videos" */
 export function wordsOfKinds(kinds: Array<keyof typeof PAGE_KINDS>): string {
   const by = new Map<keyof typeof PAGE_KINDS, number>();
   for (const k of kinds) by.set(k, (by.get(k) ?? 0) + 1);
@@ -320,6 +363,7 @@ export function wordsOfKinds(kinds: Array<keyof typeof PAGE_KINDS>): string {
   return parts.length < 2 ? (parts[0] ?? 'nothing') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** Opens one page of the site and tests it as a tool page. */
 export async function toolPage(site: Site, input: { page: string; search?: string }, fetcher = engineFetcher) {
   const path = pathOn(site, input.page);
   const url = `https://${site.domain}${path}`;

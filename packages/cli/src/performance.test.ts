@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { grown } from '@ranktape/engine';
 import { performanceLines } from './commands/performance';
 
+/** `ranktape dp`, run as people run it. */
 let home = '';
 beforeAll(() => {
   home = mkdtempSync(join(tmpdir(), 'ranktape-dp-'));
@@ -31,6 +32,7 @@ describe('ranktape dp', () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain('32.0  Domain Performance');
     expect(r.out).toContain('▲ +3.0   1,600 people in 28 days, twice as many');
+    // Where they came from isn't known, so it isn't said.
     expect(r.out).not.toContain('Search');
   });
 

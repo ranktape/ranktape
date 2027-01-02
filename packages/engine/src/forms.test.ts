@@ -10,6 +10,7 @@ describe('a form that puts what people type in the address', () => {
   test('a sign-in form with no method: the password, then the email', () => {
     expect(openForms(login('class="space-y-4"'))).toEqual([{ what: 'password', fields: ['password', 'email'] }]);
     expect(openForms(login('method="get"'))).toHaveLength(1);
+    // A word the browser doesn't know is the old way too.
     expect(openForms(login('method="put"'))).toHaveLength(1);
     expect(openForms(login('action="/login"'))).toHaveLength(1);
   });
@@ -20,6 +21,7 @@ describe('a form that puts what people type in the address', () => {
 
   test('a waitlist with one field and no button: Enter sends it', () => {
     expect(openForms('<form><input type="email" name="email"></form>')).toEqual([{ what: 'email', fields: ['email'] }]);
+    // Two fields and no button: the browser does nothing on Enter.
     expect(openForms('<form><input name="who"><input type="email" name="email"></form>')).toEqual([]);
   });
 
@@ -44,6 +46,7 @@ describe('a form that puts what people type in the address', () => {
     ).toHaveLength(1);
   });
 
+  // Each of these can't leak, by the HTML standard. Saying it could would be a false alarm.
   const safe: Array<[string, string]> = [
     ['sent by post', login('method="POST"')],
     ['the button sends by post', login('', '', '<button formmethod="post">Sign in</button>')],

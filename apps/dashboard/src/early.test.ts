@@ -21,6 +21,7 @@ test('after something is saved, no answer from before it is ever handed out', as
   browsers = 1;
   early.dropAll();
   expect(early.take('/doors')).toBeNull();
+  // Asked again after the save, it is today's answer.
   early.warm('/doors');
   expect(await text(early.take('/doors'))).toBe('1');
 });

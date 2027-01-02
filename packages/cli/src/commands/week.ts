@@ -9,6 +9,7 @@ import {
 } from '@ranktape/engine';
 import { bold, dim, green, has, note, onOneLine, say, yellow, type Args } from '../ui';
 
+/** Lines no wider than a terminal, each starting under the first. */
 function folded(text: string, indent: string, width = 96): string {
   const lines: string[] = [];
   let line = '';
@@ -57,6 +58,11 @@ function print(w: BrainWeek): void {
   say();
 }
 
+/**
+ * ranktape week [--rules] [--md] [--json] What Google is doing this week, and the eight things to look at on
+ * your site. Read live from Google and Bing. rules also opens the page behind every rule again and looks for
+ * its words (about a minute).
+ */
 export async function weekCommand(a: Args, fetcher: Fetcher = defaultFetcher, now = Date.now()): Promise<void> {
   const rules = has(a, 'rules');
   if (rules) note(dim('  Opening the page behind every rule, slowly. About a minute.'));

@@ -19,8 +19,10 @@ import {
 } from './integrations';
 import { announceIntegration, makeSecret, paymentSheetUrl, syncRevenueSource, webhookUrl } from './routes';
 
+/** What the store's API answers our key with, and where to reach it. */
 interface Store {
   home: string;
+  /** 'pretty': /wp-json/…; 'plain': ?rest_route=/… (the store's permalinks are "Plain") */
   rest: 'pretty' | 'plain';
 }
 
@@ -31,6 +33,7 @@ interface Keys {
 
 type Resolve = (host: string) => Promise<Array<{ address: string; family: number }>>;
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+/** The network, swapped out in tests: a store made from WooCommerce's documented answers. */
 const net: { fetch: Fetch; resolve: Resolve } = {
   fetch: (...a) => fetch(...a),
   resolve: (host) => lookup(host, { all: true }),
@@ -46,6 +49,7 @@ const SECRET_RE = /^cs_[0-9a-f]{32,64}$/;
 const callbackUrl = () => `${config.appUrl}/api/connect/woocommerce/keys`;
 const returnUrl = (domain: string) => `${paymentSheetUrl(domain, 'woocommerce')}&wc=back`;
 
+/** The address the owner typed, as a store address: https, no port, no login, no page of WordPress's admin. */
 export function storeAddress(input: unknown): string {
   const typed = typeof input === 'string' ? input.trim() : '';
   if (!typed) throw new HttpError(400, "Type your store's address, like shop.example.com.");
@@ -66,14 +70,19 @@ export function storeAddress(input: unknown): string {
   }
   if (u.port && u.port !== '443' && process.env.ALLOW_PRIVATE_FETCH !== '1')
     throw new HttpError(400, 'Type the address without a port number, the way your shoppers open it.');
+  // A link copied from WordPress's admin still names the store: keep what comes before it.
   const path = u.pathname.replace(/\/(wp-admin|wp-login\.php|wp-json)(\/.*)?$/, '').replace(/\/+$/, '');
+  // The key travels to the store's API, so only over https.
   return `https://${u.host.toLowerCase()}${path}`;
 }
 
+/** Reads WordPress's API description, which names the plugins' APIs and the store's own address (home). */
 async function describe(url: string): Promise<{ home: string | null; woo: boolean } | null> {
   let res!: Response;
   let at = url;
   try {
+    // shop.example.com often sends people on to www.shop.example.com: follow a few hops, each one checked
+    // again.
     for (let hop = 0; ; hop++) {
       res = await request('GET', at);
       const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
@@ -85,6 +94,8 @@ async function describe(url: string): Promise<{ home: string | null; woo: boolea
     console.error('[woo-connect] the store could not be reached', new URL(at).host, scrub((e as Error).message));
     return null;
   }
+  // The description lists every route after these two fields, so the first part is enough (a cut-off copy
+  // still has them).
   const { bytes } = await readCapped(res.body, 300_000);
   if (res.status !== 200) return null;
   const text = new TextDecoder().decode(bytes);
@@ -100,6 +111,7 @@ async function describe(url: string): Promise<{ home: string | null; woo: boolea
   return { home, woo: /"wc\/v3"/.test(spaces) };
 }
 
+/** Finds WooCommerce's API at the address, with either permalink setting, and the store's own address. */
 async function findStore(address: string): Promise<Store> {
   const host = new URL(address).host;
   let rest: Store['rest'] = 'pretty';
@@ -127,6 +139,10 @@ async function findStore(address: string): Promise<Store> {
   return { home, rest };
 }
 
+/**
+ * One request to a store. The name is looked up once and every address it has must be public (the same guard
+ * as safeFetch), https only, redirects are not followed, and time and size are capped.
+ */
 async function request(
   method: string,
   url: string,
@@ -153,6 +169,7 @@ async function request(
   } as RequestInit);
 }
 
+/** A message fit for the logs: never a key, even one inside an address. */
 const scrub = (text: string): string =>
   text.replace(/consumer_(key|secret)=[^&\s]+/g, 'consumer_$1=…').replace(/\bc[ks]_[0-9a-f]{20,}/g, 'c?_…');
 
@@ -165,6 +182,10 @@ class StoreError extends Error {
   }
 }
 
+/**
+ * A call to the store's WooCommerce API with our key: Basic auth, or the key in the address for servers that
+ * drop it.
+ */
 async function storeCall<T>(store: Store, keys: Keys, method: string, route: string, body?: unknown): Promise<T> {
   const [path, query = ''] = route.split('?');
   const base =
@@ -183,6 +204,8 @@ async function storeCall<T>(store: Store, keys: Keys, method: string, route: str
   let res: Response;
   try {
     res = await send(base, true);
+    // Some servers don't pass the Authorization header on to WordPress; WooCommerce then takes the key in the
+    // address (its docs, "Authentication over HTTPS").
     if (res.status === 401) {
       await res.body?.cancel().catch(() => {});
       res = await send(`${base}&consumer_key=${keys.ck}&consumer_secret=${keys.cs}`, false);
@@ -230,8 +253,11 @@ async function storeCall<T>(store: Store, keys: Keys, method: string, route: str
   );
 }
 
+// Making the webhooks
+
 export interface StoreLink {
   ok: boolean;
+  /** the store pinged the address we gave it while making the webhook */
   reached: boolean;
   problem?: string;
   fix?: 'again' | 'connect';
@@ -239,6 +265,12 @@ export interface StoreLink {
 
 const inFlight = new Map<string, Promise<StoreLink>>();
 
+/**
+ * Makes the store's webhooks with the key it gave us: removes any of ours left from before, then makes one
+ * per topic, each signed with the connection's secret. Runs once at a time per connection (the key's arrival
+ * starts it, and the owner's return to the dashboard waits for the same run). Done once, it isn't done again
+ * until a new key arrives.
+ */
 function linkStore(id: string): Promise<StoreLink> {
   let run = inFlight.get(id);
   if (!run) {
@@ -263,6 +295,7 @@ async function makeWebhooks(id: string): Promise<StoreLink> {
   const url = webhookUrl(i);
   const started = Date.now();
   try {
+    // Ours from an earlier try go first, so there is never more than one per topic.
     const listed = await storeCall<Array<{ id: number; delivery_url?: string }>>(
       store,
       keys,
@@ -286,6 +319,7 @@ async function makeWebhooks(id: string): Promise<StoreLink> {
       ids.push(made.id);
     }
     const now = Date.now();
+    // The store pinged each new webhook before answering, so the pings are already written down.
     const after = await getIntegration(id);
     const pings = Array.isArray(after?.config.wcPings)
       ? (after.config.wcPings as Array<{ id: number; at: number }>)
@@ -297,6 +331,7 @@ async function makeWebhooks(id: string): Promise<StoreLink> {
       { config: { wcHooks: ids, wcHooksAt: now, wcProblem: null, ...(reached ? { wcReachedAt: now } : {}) } },
       now,
     );
+    // The store holds the secret we set and reached our address: it works, though no sale has come yet.
     if (reached) await markIntegration(id, { ok: true, sale: false }, now);
     announceIntegration(i.site_id, 'woocommerce');
     return { ok: true, reached };
@@ -315,6 +350,10 @@ async function makeWebhooks(id: string): Promise<StoreLink> {
   }
 }
 
+/**
+ * The store pinged one of our webhooks ("webhook_id=…"): written down, so making it can tell the store
+ * reached us.
+ */
 export async function notePing(i: Integration, webhookId: number, now = Date.now()): Promise<void> {
   if (typeof i.config.wcStore !== 'string') return;
   const pings = (Array.isArray(i.config.wcPings) ? (i.config.wcPings as Array<{ id: number; at: number }>) : [])
@@ -323,6 +362,10 @@ export async function notePing(i: Integration, webhookId: number, now = Date.now
   await saveIntegration(i.site_id, 'woocommerce', { config: { wcPings: [...pings, { id: webhookId, at: now }] } }, now);
 }
 
+/**
+ * Removes our webhooks from the store when the connection is removed. The key itself only the owner can
+ * delete.
+ */
 export async function unlinkStore(i: Integration): Promise<void> {
   if (i.provider !== 'woocommerce' || typeof i.config.wcStore !== 'string' || !Array.isArray(i.config.wcHooks)) return;
   const keysJson = await integrationHidden(i.id, 'wcKeysEnc');
@@ -332,11 +375,13 @@ export async function unlinkStore(i: Integration): Promise<void> {
     try {
       await storeCall(store, JSON.parse(keysJson) as Keys, 'DELETE', `webhooks/${Number(h)}?force=true`);
     } catch (e) {
+      // It stops by itself: after 5 failed deliveries WooCommerce turns a webhook off.
       console.error('[woo-connect] a webhook could not be removed from the store', i.site_id, h, (e as Error).message);
     }
   }
 }
 
+/** What the dashboard shows about a store linked in one click. Never the key. */
 export function storeView(i: Integration): {
   url: string;
   linked_at: number;
@@ -355,8 +400,12 @@ export function storeView(i: Integration): {
   };
 }
 
+// Routes
+
+/** Signed-in: start, and finish when the owner is back. Mounted at /api/sites. */
 export const wooRoutes = new Hono<AppEnv>();
 
+/** The link to press Approve on. */
 wooRoutes.post('/:site/integrations/woocommerce/start', async (c) => {
   const x = await ctx(c, 'admin');
   const body = await readJson<{ store?: string }>(c);
@@ -368,6 +417,7 @@ wooRoutes.post('/:site/integrations/woocommerce/start', async (c) => {
     );
   }
   const store = await findStore(address);
+  // The code that ties the key to this site: one use, half an hour, kept only as a hash.
   const token = await createToken('wc_auth', 30 * 60_000, {
     data: { site: x.site.id, home: store.home, rest: store.rest },
   });
@@ -383,6 +433,7 @@ wooRoutes.post('/:site/integrations/woocommerce/start', async (c) => {
   return c.json({ store: store.home, approve_url: `${store.home}/?${q.toString()}` });
 });
 
+/** The owner is back from their store: the webhooks are made (or the run already going is waited for). */
 wooRoutes.post('/:site/integrations/woocommerce/finish', async (c) => {
   const x = await ctx(c, 'admin');
   const i = await integrationFor(x.site.id, 'woocommerce');
@@ -392,6 +443,7 @@ wooRoutes.post('/:site/integrations/woocommerce/finish', async (c) => {
   return c.json({ ...link, store: storeView((await getIntegration(i.id))!) });
 });
 
+/** Public: the store posts the key here when its admin presses Approve. Mounted at /api/connect. */
 export const wooKeysRoute = new Hono();
 const keysLimit = new RateLimiter(20, 0.2);
 
@@ -415,6 +467,8 @@ wooKeysRoute.post('/woocommerce/keys', async (c) => {
   const cs = typeof b.consumer_secret === 'string' ? b.consumer_secret : '';
   if (!KEY_RE.test(ck) || !SECRET_RE.test(cs) || b.key_permissions !== 'read_write')
     return c.json({ error: 'Not a WooCommerce key with read and write access' }, 400);
+  // Anything but 200 makes the store delete the key it just made, so a stranger's or an old link leaves
+  // nothing behind.
   const st = await consumeToken<{ site: string; home: string; rest: 'pretty' | 'plain' }>(
     'wc_auth',
     String(b.user_id ?? ''),
@@ -424,6 +478,7 @@ wooKeysRoute.post('/woocommerce/keys', async (c) => {
   if (!site) return c.json({ error: 'This site was removed' }, 410);
   const had = await integrationFor(site.id, 'woocommerce');
   const now = Date.now();
+  // A webhook secret we make: the store gets it from us through its API, so nobody copies it anywhere.
   const i = await saveIntegration(
     site.id,
     'woocommerce',
@@ -443,6 +498,7 @@ wooKeysRoute.post('/woocommerce/keys', async (c) => {
   );
   await syncRevenueSource(getSite(site.id)!);
   announceIntegration(site.id, 'woocommerce');
+  // The store waits for this answer before it sends the owner back, so the webhooks are made just after it.
   setTimeout(() => {
     linkStore(i.id).catch((e) =>
       console.error('[woo-connect] making the webhooks failed', site.id, (e as Error).message),

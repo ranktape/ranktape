@@ -8,6 +8,11 @@ import { clicksSince } from '../live/live';
 import { listLinks, shortUrl, type Link } from './store';
 import { NET_REVENUE } from '../analytics/money';
 
+/**
+ * Link analytics, from the first click to the last dollar: clicks (people) · previews (bots) · QR scans ·
+ * visits · engaged visits · signups · revenue, and "lost clicks": people who clicked but never loaded the
+ * page (slow page, ad blockers, bounced).
+ */
 interface LinkTotals {
   link_id: string;
   clicks: number;
@@ -103,6 +108,7 @@ function derived(l: Link, t: LinkTotals | undefined) {
     first_click: null,
     last_click: null,
   };
+  // Lost clicks only make sense when people used the short link (click ids).
   const lost = x.clicks > 0 ? Math.max(0, x.clicks - x.matched_clicks) : 0;
   return {
     ...x,
@@ -118,9 +124,14 @@ function derived(l: Link, t: LinkTotals | undefined) {
   };
 }
 
+/**
+ * Every link and its numbers. `held`: and how many visits it brought in the days these are held against
+ * (null: nobody was counting yet).
+ */
 export async function linkList(site: Site, p: Period, opts: { archived?: boolean; held?: boolean } = {}) {
   const links = listLinks(site.id, opts);
   const held = Boolean(opts.held) && countedBefore(await firstVisitAt(site), p);
+  // The list asks again every 15 seconds for the newest clicks. The days before them don't change.
   const then = held
     ? freshAnswer(
         site.id,
@@ -220,6 +231,7 @@ export async function linkDetail(site: Site, link: Link, p: Period) {
     ]);
   const cs = new Map(clickSeries.map((r) => [r.bucket, r.clicks]));
   const vs = new Map(visitSeries.map((r) => [r.bucket, r]));
+  // Live: clicks per minute over the last 30 minutes.
   const now = Date.now();
   const perMinute = Array.from({ length: 30 }, () => 0);
   for (const at of clicksSince(site.id, link.id, 30 * 60_000, now)) {

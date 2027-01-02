@@ -1,26 +1,49 @@
 import { sitesForTeams, type RecSettings, type Site } from '../db/app';
 import { recAreas } from '../areas/areas';
-import { RECORDINGS, chTime, command, query, recordingBuffer } from '../db/clickhouse';
+import { RECORDINGS, chTime, query, recordingBuffer } from '../db/clickhouse';
 import { carriedBy, type Plan } from '../spend/room';
 import { visitOf, type HitContext } from '../ingest/collect';
 import { config } from '../config';
 import { roomIsShort } from '../ops/room';
 
+/**
+ * Sealed recordings.
+ *
+ * A visitor's browser records the visit (packages/tracker/src/rec.ts) and locks every piece with the public
+ * half of the owner's key before sending it (packages/shared/src/seal.ts). This file takes those locked
+ * boxes, ties each to a visit that was already counted, and keeps them 30 days. It never sees what's inside:
+ * no key that opens a box ever reaches the server. The owner's browser fetches the boxes and opens them
+ * itself.
+ *
+ * What we do see, and say so on the "What we can see" list: which visit and page a box belongs to, its size
+ * and when it came.
+ */
+
+/** A box bigger than this is refused: the tracker stops recording that page. */
 export const MAX_BOX_BYTES = 512 * 1024;
-const MAX_VISIT_BYTES = 25 * 1024 * 1024;
+/** All the boxes of one visit together. */
+export const MAX_VISIT_BYTES = 25 * 1024 * 1024;
+/** The sender's one-time key (65 bytes) and AES-GCM's tag (16): anything smaller isn't a box. */
 const MIN_BOX_BYTES = 65 + 16 + 1;
+/** Boxes waiting to be saved. Past this the server says "busy" instead of holding more in its 1 GB of memory. */
 const MOST_WAITING = 32;
 const PART_RE = /^[a-z0-9]{8,24}$/;
 export const PUBLIC_KEY_RE = /^[A-Za-z0-9_-]{87}$/;
+/** How long boxes are kept (the table's TTL says the same). */
 export const KEEP_DAYS = 30;
 
 export const REC_DEFAULTS = { rate: 0.25, text: 'show' as const };
 
+/** The site's recording settings when recording is on and a key exists; null otherwise. */
 function recordingOn(site: Site): RecSettings | null {
   const r = site.settings.rec;
   return r?.on && PUBLIC_KEY_RE.test(r.key ?? '') ? r : null;
 }
 
+/**
+ * What the tracker on the site needs to start recording (widget/widget.ts hands it out with the other
+ * extras).
+ */
 export function recExtra(
   site: Site,
   base = config.appUrl,
@@ -29,6 +52,8 @@ export function recExtra(
   | undefined {
   const r = recordingOn(site);
   if (!r) return undefined;
+  // The parts of the app the owner chose not to record: the recorder pauses there (the server refuses them
+  // too).
   const areas = recAreas(site);
   return {
     src: `${base}/js/rec.js`,
@@ -40,6 +65,7 @@ export function recExtra(
   };
 }
 
+/** A change the owner asks for, checked. Throws with a sentence they can read. */
 export function cleanRecPatch(body: unknown, current: RecSettings | undefined, now = Date.now()): RecSettings {
   const b = (body ?? {}) as Partial<Record<keyof RecSettings, unknown>>;
   const key = b.key === undefined ? (current?.key ?? '') : String(b.key);
@@ -53,6 +79,8 @@ export function cleanRecPatch(body: unknown, current: RecSettings | undefined, n
   return { on, key, keySince: key === current?.key ? current.keySince : now, rate: Math.round(rate * 100) / 100, text };
 }
 
+// how many this month
+
 const monthStart = (now: number) => {
   const d = new Date(now);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
@@ -64,10 +92,15 @@ interface Month {
   bytes: number;
 }
 type Carries = Pick<Plan, 'recordings' | 'recordingGb'>;
+/** Recordings started this month and their size, per team: counted in ClickHouse once, then kept here. */
 const months = new Map<
   string,
   { from: number; used: Promise<Month>; extra: Month; limit: Carries | null; limitAt: number }
 >();
+/**
+ * Visits already counted as a recording, and the bytes they sent: their next boxes are free. Forgotten an
+ * hour after their last box.
+ */
 const counted = new Map<string, { at: number; bytes: number }>();
 let sweptAt = 0;
 
@@ -80,8 +113,10 @@ async function usedThisMonth(siteIds: string[], from: number): Promise<Month> {
   return { visits: Number(rows[0]?.visits ?? 0), bytes: Number(rows[0]?.size ?? 0) };
 }
 
-const recCount = { used: usedThisMonth };
+/** How this month's count is read: ClickHouse, except in unit tests. */
+export const recCount = { used: usedThisMonth };
 
+/** Whether one more recording fits in the team's month, by number and by size, and counts it if so. */
 async function takeOne(site: Site, now: number): Promise<boolean> {
   const owner = site.team_id ?? `site:${site.id}`;
   const from = monthStart(now);
@@ -90,6 +125,7 @@ async function takeOne(site: Site, now: number): Promise<boolean> {
     const ids = site.team_id ? sitesForTeams([site.team_id]).map((s) => s.id) : [site.id];
     m = { from, used: recCount.used(ids, from), extra: { visits: 0, bytes: 0 }, limit: null, limitAt: 0 };
     months.set(owner, m);
+    // A count that failed is asked again next time instead of being kept as zero.
     m.used.catch((e) => {
       console.error('[rec] counting this month', (e as Error).message);
       if (months.get(owner) === m) months.delete(owner);
@@ -107,6 +143,7 @@ async function takeOne(site: Site, now: number): Promise<boolean> {
   return true;
 }
 
+/** This month's recordings of a workspace (or of a website without one): how many, and how many gigabytes. */
 async function recordedBy(
   owner: { team: string } | { site: string },
   now = Date.now(),
@@ -138,6 +175,8 @@ function sweep(now: number): void {
   for (const [k, v] of counted) if (now - v.at > 3_600_000) counted.delete(k);
 }
 
+// taking a box
+
 interface BoxQuery {
   s?: string;
   part?: string;
@@ -146,6 +185,10 @@ interface BoxQuery {
   vid?: string;
 }
 
+/**
+ * What the tracker is told. 204 kept; 409 the visit isn't known yet (keep it, and go again once a later one
+ * is taken); anything else: stop.
+ */
 type BoxAnswer = { status: 204 | 400 | 403 | 404 | 409 | 413 | 429; why?: string };
 
 export async function takeBox(
@@ -189,16 +232,20 @@ export async function takeBox(
   return { status: 204 };
 }
 
+// reading, for the owner's own browser
+
 export interface RecordedVisit {
   session_id: string;
   visitor_id: string;
   started: string;
   ended: string;
+  /** page loads recorded */
   parts: number;
   bytes: number;
   path: string;
 }
 
+/** Recorded visits, newest first; with `sessions`, only those visits (to put a play button on them). */
 export async function recordedVisits(
   site: Site,
   opts: { sessions?: string[]; limit?: number } = {},
@@ -246,6 +293,7 @@ export interface RecordedPart {
   path: string;
 }
 
+/** The page loads of one recorded visit, in order. Empty when the visit wasn't recorded. */
 export async function partsOf(site: Site, sessionId: string): Promise<RecordedPart[]> {
   const rows = await query<{
     part: string;
@@ -273,6 +321,7 @@ export async function partsOf(site: Site, sessionId: string): Promise<RecordedPa
   }));
 }
 
+/** The locked boxes of one page load, in order, as they came: base64, for the owner's browser to open. */
 export async function boxesOf(site: Site, sessionId: string, part: string): Promise<Array<{ n: number; box: string }>> {
   if (!PART_RE.test(part)) return [];
   const rows = await query<{ i: number; box: string }>(
@@ -286,10 +335,8 @@ export async function boxesOf(site: Site, sessionId: string, part: string): Prom
   return rows.map((r) => ({ n: Number(r.i), box: r.box }));
 }
 
-export async function forgetRecordings(siteId: string, visitorIds: string[]): Promise<void> {
-  if (!visitorIds.length) return;
-  await command(`DELETE FROM ${RECORDINGS} WHERE site_id = {site:String} AND visitor_id IN {ids:Array(String)}`, {
-    site: siteId,
-    ids: visitorIds,
-  });
+/** For tests: start counting from nothing. */
+export function forgetCounts(): void {
+  months.clear();
+  counted.clear();
 }

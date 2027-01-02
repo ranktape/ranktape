@@ -15,6 +15,7 @@ const START = Date.UTC(2026, 11, 1);
 const DAY = 24 * HOUR;
 const SITES = 40;
 
+/** mulberry32: small, fast and the same on every machine. */
 function random(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -28,6 +29,7 @@ function random(seed: number): () => number {
 
 const onTick = (t: number) => START + Math.floor((t - START) / TICK) * TICK;
 
+/** The day's faults, drawn before the day starts, from their own stream (so the visits don't move them). */
 function faultsOf(r: () => number) {
   const moods: Array<{ from: number; to: number; mood: Mood }> = [];
   for (let i = 1 + Math.floor(r() * 5); i > 0; i--) {
@@ -41,15 +43,23 @@ function faultsOf(r: () => number) {
   const at = (k: number) => Array.from({ length: k }, () => onTick(START + r() * DAY));
   const deploys = at(Math.floor(r() * 5));
   const crashes = at(Math.floor(r() * 3));
+  // Killed in the middle of writing to the disk: it only writes while the database fails, so these fall in a
+  // bad spell.
   const torn = Array.from({ length: Math.floor(r() * 3) }, () => {
     const m = moods[Math.floor(r() * moods.length)]!;
     return onTick(m.from + r() * (m.to - m.from));
   });
+  // Killed while writing, then rolled back (the rollback watcher stops the bad version within about a
+  // minute).
   for (const t of torn) deploys.push(t + TICK * (1 + Math.floor(r() * 7)));
   const full = at(r() < 0.5 ? 1 : 0).map((from) => ({ from, to: from + Math.round(r() * 3 * HOUR) }));
   return { moods, deploys: new Set(deploys), crashes: new Set(crashes), torn: new Set(torn), full };
 }
 
+/**
+ * ClickHouse as we run it: a save it already has (same token, or with none the same rows) is dropped, 1,000
+ * remembered.
+ */
 function fakeClickHouse(r: () => number, moodNow: () => Mood) {
   const landed = new Map<number, number>();
   const seen = new Set<string>();
@@ -72,6 +82,7 @@ function fakeClickHouse(r: () => number, moodNow: () => Mood) {
   };
 }
 
+/** Visits a second at this moment of the day: quiet at night, busy in the afternoon (about 30,000 a day). */
 const rate = (t: number) => 0.35 * (1 + 0.8 * Math.sin((2 * Math.PI * ((t - START) / HOUR - 9)) / 24));
 
 function poisson(r: () => number, mean: number): number {
@@ -93,15 +104,17 @@ interface Day {
 }
 
 async function simulate(seed: number): Promise<Day> {
-  const dir = await mkdtemp(join(tmpdir(), 'omh-badday-'));
+  const dir = await mkdtemp(join(tmpdir(), 'rt-badday-'));
   const r = random(seed);
   const faults = faultsOf(random(seed ^ 0x9e3779b9));
   const moodNow = () => faults.moods.find((m) => Date.now() >= m.from && Date.now() < m.to)?.mood ?? 'up';
   const db = fakeClickHouse(random(seed ^ 0x51ed270b), moodNow);
   const trace: string[] = [];
   const problems: string[] = [];
+  /** Visits that were only in memory when the server died: lost, or landed already, never twice. */
   const maybe = new Set<number>();
   let unreadable = 0;
+  /** Lines the machine left cut short: each must be counted lost once, no more. */
   let cuts = 0;
   let dying = false;
 
@@ -117,20 +130,24 @@ async function simulate(seed: number): Promise<Day> {
       if (faults.full.some((f) => Date.now() >= f.from && Date.now() < f.to))
         throw new Error('the disk limit is reached');
       if (!dying) return spool.add(table, rows, token);
+      // The machine dies in the middle of this write: the bytes it got out are on the disk, the rest is gone.
       const text = rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
       const cut = 1 + Math.floor(r() * (text.length - 1));
       if (token && r() < 0.5) return spool.add(table, rows, token);
       if (token)
         await writeFile(join(dir, 'spool', `${table}.${Date.now()}.999.${token}.batch.part`), text.slice(0, cut));
       else {
+        // Written the way the spool writes: on a line of its own, even after an earlier death left one cut.
         const live = join(dir, 'spool', `${table}.jsonl`);
         const before = await readFile(live, 'utf8').catch(() => '');
         await appendFile(live, (before && !before.endsWith('\n') ? '\n' : '') + text.slice(0, cut));
         let end = 0;
         for (const row of rows as Row[]) {
-          end += JSON.stringify(row).length + 1;
+          const from = end;
+          end += JSON.stringify(row).length;
           if (end <= cut) written.add(row.n);
-          else if (end - JSON.stringify(row).length - 1 < cut) cuts++;
+          else if (from < cut) cuts++;
+          end++;
         }
       }
       trace.push(
@@ -141,6 +158,7 @@ async function simulate(seed: number): Promise<Day> {
     const buffer = new InsertBuffer<Row>('events', Number.MAX_SAFE_INTEGER, db.insert, spill, ledger);
     return { ledger, spool, buffer, ticks: 0 };
   };
+  /** Rows whose whole line reached the disk before the machine died. */
   const written = new Set<number>();
   let now = life();
   const send = () => now.spool.send(deliverFromDisk(db.insert, now.ledger)).catch(() => {});
@@ -166,7 +184,9 @@ async function simulate(seed: number): Promise<Day> {
       setSystemTime(new Date(t));
       for (let k = poisson(r, (rate(t) * TICK) / 1000); k > 0; k--)
         now.buffer.push({ site_id: `s${Math.floor(r() * SITES)}`, n: visits++ });
+      // The save timer (every half second in the server; a failed save waits a second, less than a tick).
       if (now.buffer.size && !(await now.buffer.flush())) trace.push(`${t}: save failed`);
+      // The disk check, every 30 seconds of this server's life, as startFlushing does.
       if (++now.ticks % 3 === 0) {
         const gone = await checkDiskOf(now.spool, now.buffer, now.ledger, send);
         if (gone) problems.push(`${new Date(t).toISOString()}: the disk is short ${gone} rows it said it kept`);
@@ -184,12 +204,15 @@ async function simulate(seed: number): Promise<Day> {
         die(`${t}: killed while writing`);
       } else if (faults.crashes.has(t)) die(`${t}: killed`);
       if (faults.deploys.has(t)) {
+        // Redeployed: what didn't reach the database goes to the disk (index.ts stops this way), then a new
+        // server.
         await now.buffer.flush();
         await now.buffer.spillAll();
         balanced(`${new Date(t).toISOString()} before a restart`);
         die(`${t}: restarted`);
       }
     }
+    // Evening: the database is back for good, and everything that waited goes in.
     faults.moods.length = 0;
     faults.full.length = 0;
     setSystemTime(new Date(START + DAY + HOUR));
@@ -219,6 +242,7 @@ async function simulate(seed: number): Promise<Day> {
     `visits ${visits} landed ${db.landed.size} twice ${twice} missing ${missing.join(',')} lost ${lostInCrashes} unreadable ${unreadable}`,
     ...problems,
   );
+  // DAYLOG=<seed> prints that day's story, to follow a failure step by step.
   if (process.env.DAYLOG === String(seed))
     process.stdout.write(trace.filter((l) => !l.includes('save failed')).join('\n') + '\n');
   return {
@@ -233,10 +257,17 @@ async function simulate(seed: number): Promise<Day> {
   };
 }
 
-const FOUND = [16, 99, 102, 104];
+/**
+ * Days that found a bug stay in the list for good: 16 and 102 counted one cut line many times, 99 and 104
+ * lost a row glued to a cut line. On 1016 the server dies between a whole line and its line break: that visit
+ * was kept, and this test had it down as lost.
+ */
+const FOUND = [16, 99, 102, 104, 1016];
+const FROM = Number(process.env.FIRST_DAY ?? 1);
+const DAYS = Number(process.env.DAYS ?? 24);
 const SEEDS = [
-  ...Array.from({ length: Number(process.env.DAYS ?? 24) }, (_, i) => i + 1),
-  ...FOUND.filter((s) => s > Number(process.env.DAYS ?? 24)),
+  ...Array.from({ length: DAYS }, (_, i) => FROM + i),
+  ...FOUND.filter((s) => s < FROM || s >= FROM + DAYS),
 ];
 
 describe('a simulated day with faults', () => {
@@ -255,7 +286,11 @@ describe('a simulated day with faults', () => {
           `seed ${seed}: twice ${d.twice}, missing ${d.missing.length} (${d.missing.slice(0, 5).join(', ')}), ${d.problems.slice(0, 3).join('; ')}`,
         );
     }
+    console.log(
+      `bad days: ${SEEDS.length}, visits: ${visits}, days that went wrong: ${bad.length}, lost with the memory of a killed server: ${lost}`,
+    );
     expect(bad).toEqual([]);
+    // The days were real days: tens of thousands of visits each, and some really did die with the server.
     expect(visits).toBeGreaterThan(SEEDS.length * 20_000);
     expect(lost).toBeGreaterThan(0);
   }, 120_000);

@@ -6,17 +6,32 @@ import { everyday, fitter, neverFor, SURE_OF, type Product } from './fit';
 import type { Competitor } from './gaps';
 import { threeMoves } from './moves';
 
+/**
+ * You and your rivals, search by search: who stands where on Google. Three kinds of place are put on one
+ * track, and each says which it is, because they are not equally sure:
+ *
+ *  - `google`: your own, from Search Console. Google's average over 28 days, exact.
+ *  - `looked`: Google was opened for this search and the first ten were read. True on that day, yours and theirs.
+ *  - `seen`: the last time the supplier opened Google for this search, with its date.
+ *
+ * A rival is never given a place nobody saw. What is not known is null, and the screen says so.
+ */
+
 export type { Race, Side } from '@ranktape/shared/src/race';
 
+/** What one site was seen in, as kept for a site (traffic.ts, doc `theirs`). */
 export interface KeptTheirs {
   at: number;
+  /** "Google's Web tab, via DataForSEO", or the tool the owner's AI read it from */
   source: string;
   total: number;
   rows: TheirSearch[];
 }
 
+/** This many of your own page-one searches must be as hard before we say one is in reach. */
 const HELD_ENOUGH = 3;
 const MOST_RACE = 300;
+/** Deeper than page two nobody is found, so it isn't a search a rival "has". */
 const FOUND_BY = 20;
 
 const norm = (q: string) => q.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -47,6 +62,7 @@ const wordsOf = (s: string) =>
     .filter((w) => w.length > 1 && !SMALL.has(w))
     .map((w) => w.replace(/(ies|s)$/, (m) => (m === 'ies' ? 'y' : '')));
 
+/** A site's own name, as people type it: "contoso" from contoso.example. Too short to tell from a word: none. */
 export const nameWords = (host: string, name: string): string[] =>
   [...new Set([compactName(host.split('.')[0] ?? ''), compactName(name)])].filter((n) => n.length >= 4);
 
@@ -54,12 +70,21 @@ export interface RaceInput {
   domain: string;
   name: string;
   rivals: Competitor[];
+  /** Search Console, when it is connected or was sent */
   search: SearchData | null;
+  /** first tens that were read */
   serps: KeptSerp[];
+  /** by host, your own under your domain */
   theirs: Record<string, KeptTheirs>;
+  /** numbers kept for keywords, by keyword in small letters */
   metrics: Map<string, KeywordMetric>;
   pages: Array<{ page: string; title: string }>;
+  /**
+   * what the site offers, so a rival's other searches don't stand between yours (fit.ts). Without it nothing
+   * is folded away
+   */
   product?: Product | null;
+  /** how strong each site's links are, yours too, where the map of the web knows it */
   strength?: Map<string, number | null>;
 }
 
@@ -106,6 +131,7 @@ export function buildRace(input: RaceInput): Race {
       r.month = k.month;
     }
   };
+  /** The surest place wins; between two of a kind, the newest. */
   const SURE: Record<PlaceFrom, number> = { google: 2, looked: 1, seen: 1 };
   const better = (had: Seat | null | undefined, next: Seat) =>
     !had || SURE[next.from] > SURE[had.from] || (SURE[next.from] === SURE[had.from] && next.at > had.at);
@@ -115,6 +141,7 @@ export function buildRace(input: RaceInput): Race {
     else if (better(r.rivals[at], s)) r.rivals[at] = { ...s, host };
   };
 
+  /** What the rivals' pages behind a search call themselves. */
   const said = new Map<string, Array<{ title: string; url: string }>>();
   const says = (q: string, title: string, url: string) => {
     const key = norm(q);
@@ -141,6 +168,7 @@ export function buildRace(input: RaceInput): Race {
     }
   }
   for (const s of input.serps) {
+    // A search nobody asked about before is only worth a row when you or a rival is in it.
     const met = s.results.slice(0, 10).map((x, i) => ({
       host: hostOf(x.url).replace(/^www\./, ''),
       place: i + 1,
@@ -154,6 +182,7 @@ export function buildRace(input: RaceInput): Race {
       const r = row(s.query);
       const next: Seat = { place: m.place, page: mine ? pathOf(m.url) : m.url, from: 'looked', at: s.at };
       if (mine) {
+        // The results are read from the top, so the first of your pages met is your place.
         if (better(r.you, next)) r.you = next;
       } else {
         seat(r, rival!, next);
@@ -175,6 +204,7 @@ export function buildRace(input: RaceInput): Race {
           yours,
         };
     }
+    // Read and not there: an older sighting of that rival is no longer true.
     const known = rows.get(norm(s.query));
     if (known)
       known.rivals = known.rivals.filter(
@@ -206,7 +236,9 @@ export function buildRace(input: RaceInput): Race {
       shown: b.shown,
     };
 
+  // Someone's own name is theirs: "contoso login" is not a search to win, and your own name is not a race.
   const mine = nameWords(own, input.name);
+  // A rival called "Paste" owns the search "paste", not every search with that word in it.
   const plain = input.rivals.filter((r) => everyday(r.name)).flatMap((r) => nameWords(r.host, r.name));
   const theirNames = input.rivals.filter((r) => !everyday(r.name)).flatMap((r) => nameWords(r.host, r.name));
   const fit = input.product ? fitter(input.product) : null;
@@ -235,6 +267,7 @@ export function buildRace(input: RaceInput): Race {
     const lead = r.rivals[0];
     if (!r.you && (!lead || lead.place > FOUND_BY)) continue;
     if (fit) {
+      // Films without paying and adult sites: no page of anybody's should be written for those.
       if (!r.you && neverFor(r.q)) continue;
       r.why = fit({
         q: r.q,
@@ -258,6 +291,10 @@ export function buildRace(input: RaceInput): Race {
     out.push(r);
   }
 
+  /**
+   * Only an order, never shown: more people, more room above you, as hard as what you already hold, and how
+   * sure it is about your product.
+   */
   const worth = (r: RaceRow) => {
     const people = r.volume ?? r.you?.shown ?? 0;
     const room = !r.you ? 1 : Math.min(1, Math.max(0.05, (r.you.place - 1) / 10));
@@ -306,6 +343,7 @@ function decode(s: string): string {
   try {
     return decodeURIComponent(s);
   } catch {
+    // A page address with a broken % sign is read as it is written.
     return s;
   }
 }
@@ -316,6 +354,7 @@ function pathOf(url: string): string {
     const u = new URL(url);
     return `${u.pathname}${u.search}`;
   } catch {
+    // Not an address: nothing to link to.
     return '';
   }
 }

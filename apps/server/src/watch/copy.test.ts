@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-copy-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-copy-'));
 
 const { createSite } = await import('../db/app');
 const { pageUrl, rewritePage } = await import('./copy');
@@ -16,7 +16,7 @@ const PAGE = `<!doctype html><html><head>
 <script type="module" src="https://shop-sandbox.com/mod.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
 <script src="https://www.googletagmanager.com/gtag/js?id=G-1"></script>
-<script src="https://app.ranktape.com/js/omh.js" data-site="shop-sandbox.com"></script>
+<script src="https://app.ranktape.com/js/rt.js" data-site="shop-sandbox.com"></script>
 <script src="https://app.ranktape.com/tape.js" data-site="shop-sandbox.com"></script>
 <script src="http://shop-sandbox.com/plain.js"></script>
 <link rel="stylesheet" href="/a.css" crossorigin>
@@ -44,7 +44,7 @@ describe('showing a page that forbids frames: running in the sandbox', () => {
   test('analytics, our own tag and unencrypted scripts stay out, so looking at a page is never a visit', async () => {
     const { html } = await live();
     expect(html).not.toContain('googletagmanager');
-    expect(html).not.toContain('omh.js');
+    expect(html).not.toContain('rt.js');
     expect(html).not.toContain('tape.js');
     expect(html).not.toContain('plain.js');
   });
@@ -106,6 +106,8 @@ describe('the sealed copy', () => {
 
 describe('the page we fetch', () => {
   test('is always on the site itself, however the path is written', () => {
+    // Browsers read "\" as "/" and drop tabs and line breaks, so each of these would otherwise name another
+    // website.
     for (const path of [
       '//evil.example',
       '/\\evil.example',

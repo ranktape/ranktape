@@ -7,6 +7,7 @@ const longDay = (iso: string) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 const plain = (name: string) => name.replace(/^(\w+) \d{4} /, '$1 ');
 
+/** One thing worth knowing before work starts, and where it comes from. */
 export function today(g: GoogleToday | null): { says: string; more: string; url: string } | null {
   if (g?.state === 'moving' && g.update)
     return {
@@ -31,6 +32,11 @@ export function today(g: GoogleToday | null): { says: string; more: string; url:
     : null;
 }
 
+/**
+ * The mountain under the form (mountain.ts). It comes after the form, so the form never waits for it. `back`:
+ * somebody who was here before is told what Google does today; `mine`: somebody new has a needle of their own
+ * from the start.
+ */
 export function Dawn({ kind }: { kind: 'back' | 'new' }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -39,6 +45,7 @@ export function Dawn({ kind }: { kind: 'back' | 'new' }) {
   const [google, setGoogle] = useState<GoogleToday | null>(null);
   const [name, setName] = useState('');
   const [on, setOn] = useState(false);
+  /** This browser can't draw it: a picture of it stands in. */
   const [flat, setFlat] = useState(false);
 
   useEffect(() => {
@@ -62,6 +69,7 @@ export function Dawn({ kind }: { kind: 'back' | 'new' }) {
         console.warn('[sign in] the picture could not start:', e.message);
         setFlat(true);
       });
+    // After the form is up and the browser has a moment.
     const idle = 'requestIdleCallback' in window;
     const later = idle ? requestIdleCallback(() => void run(), { timeout: 600 }) : setTimeout(() => void run(), 120);
     return () => {
@@ -74,6 +82,7 @@ export function Dawn({ kind }: { kind: 'back' | 'new' }) {
     };
   }, []);
 
+  // What the form tells: the website behind the address, and that they are in.
   useEffect(() => {
     if (!on) return;
     let won = false;

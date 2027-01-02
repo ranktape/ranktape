@@ -16,23 +16,49 @@ import { join } from 'node:path';
 import { KEEP, LINKS_TOGETHER, packCount, packShare, Scale, TOGETHER, type Meta } from './book';
 import { fileOf, lines, unpacked, type Options } from './read';
 
+/**
+ * Makes the book (book.ts) from Common Crawl's three files, on a small server: the memory it takes doesn't
+ * grow with the map, and the 8 GB of room it sorts in are given back at the end.
+ *
+ *   1. names   the list of websites, packed as it streams by
+ *   2. places  the ranks come in their own order, so they are dealt into about 250 heaps by name, and each heap is put in
+ *              the map's order alone
+ *   3. links   they come sorted by the website that gives them. Dealt by the one that gets them, then each heap is sorted
+ *
+ * Every finished step and every sorted heap is noted, so a program that was stopped goes on from there.
+ * Nothing is used until the last file is whole.
+ */
+
 const TAB = 9;
 const LINE = 10;
+/**
+ * Websites in one heap: 2^19, about half a million. With the 12 bits of what a link adds, a link fits in 4
+ * bytes.
+ */
 const BITS = 19;
 
 export interface BuildOptions extends Options {
+  /** the folder the books are kept in */
   home: string;
   keep?: number;
+  /** links put in order together (tests make it small) */
   sorted?: number;
+  /** websites in a heap, as a power of two, 8 to 19 (tests make it small, to have several) */
   bits?: number;
   say?: (what: string) => void;
 }
 
+/**
+ * Bytes gathered up and written in big pieces. `need` makes room; then the caller writes at `at` and moves it
+ * on. No object is made for a write: a billion small ones took 1.8 GB of memory before the rubbish was
+ * fetched.
+ */
 class Out {
   buf: Uint8Array;
   at = 0;
   private before = 0;
   private fd: number;
+  /** `after`: go on from there in a file that was begun before, and forget what came later. */
   constructor(path: string, size = 1 << 20, after = 0) {
     this.fd = openSync(path, after ? 'r+' : 'w');
     if (after) ftruncateSync(this.fd, after);
@@ -76,6 +102,7 @@ class Grown {
   }
 }
 
+/** Four bytes, smallest first. Written out: a DataView for each of a billion links is a minute of rubbish. */
 function put4(b: Uint8Array, at: number, n: number): void {
   b[at] = n & 255;
   b[at + 1] = (n >>> 8) & 255;
@@ -87,6 +114,7 @@ const get4 = (b: Uint8Array, at: number): number =>
 
 const bytes = (a: Uint32Array | Float64Array | Uint16Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
 
+/** Two hashes of a name, in one walk. Together 64 bits: two names of one heap never meet in practice. */
 const hash = new Uint32Array(2);
 function hashOf(b: Uint8Array, from: number, to: number): void {
   let h = 0x811c9dc5;
@@ -100,6 +128,7 @@ function hashOf(b: Uint8Array, from: number, to: number): void {
   hash[1] = g ^ (g >>> 15);
 }
 
+/** How many websites, and the name each heap starts with. */
 interface Shape {
   sites: number;
   heaps: string[];
@@ -121,6 +150,7 @@ async function writeNames(dir: string, map: string, o: BuildOptions): Promise<Sh
   let id = 0;
   const pack = () => {
     offsets.push(out.written);
+    // No line end after the last name of a block.
     out.put(Bun.deflateSync(block.subarray(0, fill - 1), { level: 6, library: 'libdeflate' }));
     fill = 0;
     held = 0;
@@ -135,6 +165,7 @@ async function writeNames(dir: string, map: string, o: BuildOptions): Promise<Sh
       while (b[i] !== LINE) i++;
       if (n !== id) throw new Error(`the websites are not numbered in order: ${n} came after ${id - 1}`);
       if (to - from > 255 || to === from) throw new Error(`website ${id} has a name of ${to - from} letters`);
+      // Found again by halving, so every name must come after the one before.
       let k = 0;
       const long = to - from;
       while (k < long && k < lastLong && b[from + k] === last[k]) k++;
@@ -173,6 +204,10 @@ async function writeNames(dir: string, map: string, o: BuildOptions): Promise<Sh
   return { sites: id, heaps };
 }
 
+/**
+ * The places worth writing down with their score: all of the first thousand, then one every thousandth part
+ * further.
+ */
 function markPlaces(sites: number): Set<number> {
   const marks = new Set<number>([sites]);
   for (let p = 1; p <= sites; p = Math.max(p + 1, Math.floor(p * 1.001))) marks.add(p);
@@ -215,6 +250,7 @@ async function writePlaces(dir: string, map: string, shape: Shape, o: BuildOptio
         );
       rows++;
       if (isMark[place >> 3]! & (1 << (place & 7))) worth.push([place, Number(dec.decode(b.subarray(val, from - 1)))]);
+      // Which heap: the last door that isn't after this name.
       let lo = 0;
       let hi = doors.length - 1;
       while (lo < hi) {
@@ -284,6 +320,7 @@ async function writePlaces(dir: string, map: string, shape: Shape, o: BuildOptio
   return worth.sort((a, b) => a[0] - b[0]);
 }
 
+/** Deal every link to the heap of the website that gets it. */
 async function dealLinks(dir: string, map: string, shape: Shape, scale: Scale, o: BuildOptions): Promise<number> {
   const bits = o.bits ?? BITS;
   const HEAP = 1 << bits;
@@ -319,6 +356,7 @@ async function dealLinks(dir: string, map: string, shape: Shape, scale: Scale, o
     gives.buf[gives.at++] = p >> 8;
     next++;
   };
+  /** One website's links have all come. */
   const settle = () => {
     if (!many) return;
     countGiven(from, many);
@@ -384,9 +422,14 @@ async function dealLinks(dir: string, map: string, shape: Shape, scale: Scale, o
   return links;
 }
 
+/** Links read back together, and links put in order together: 64 MB of numbers, whatever a heap holds. */
 const PIECE = 1 << 16;
 const SORTED = 1 << 23;
 
+/**
+ * A heap read back a piece at a time. The biggest holds 59 million links (Google's), more than the server has
+ * memory for.
+ */
 class Heap {
   readonly from = new Uint32Array(PIECE);
   readonly val = new Uint32Array(PIECE);
@@ -399,6 +442,7 @@ class Heap {
     this.left = 0;
     this.last = 0;
   }
+  /** How many more are in `from` and `val`. None: the heap is read, and closed. */
   next(): number {
     const b = this.buf;
     let end = this.left;
@@ -423,6 +467,8 @@ class Heap {
       i += 4;
     }
     if (i > end) throw new Error('a heap ends in the middle of a link');
+    // A link takes nine bytes at most, so a full buffer always gives a whole piece and what is over waits for
+    // the next.
     b.copyWithin(0, i, end);
     this.left = end - i;
     if (!n) closeSync(this.fd);
@@ -430,12 +476,14 @@ class Heap {
   }
 }
 
+/** How many heaps are sorted, and how long links.bin and links.idx were after the last of them. */
 interface Sorted {
   heaps: number;
   bytes: number;
   marks: number;
 }
 
+/** Sort each heap: for every website, who links to it, those that add most first. */
 function sortLinks(
   dir: string,
   shape: Shape,
@@ -462,6 +510,7 @@ function sortLinks(
     count.fill(0);
     heap.start(path);
     for (let n; (n = heap.next()); ) for (let i = 0; i < n; i++) count[val[i]! >>> 12]!++;
+    // Only giants have more than we keep. For them, the least a link must add to stay.
     giant.fill(-1);
     let giants = 0;
     for (let t = 0; t < here; t++) if (count[t]! > keep) giant[t] = giants++;
@@ -484,6 +533,7 @@ function sortLinks(
         atLeast[g] = room;
       }
     }
+    // As many websites at a time as there is room for their links. Most heaps are done in one go.
     for (let lo = 0, hi = 0; lo < here; lo = hi) {
       let total = 0;
       for (; hi < here; hi++) {
@@ -509,6 +559,8 @@ function sortLinks(
               atLeast[g]!--;
             }
           }
+          // One number for each link: what it adds, then the smaller website number first. 40 bits, exact in
+          // a double.
           list[filled[t - lo]!++] = code * TOP + (TOP - 1 - from[i]!);
         }
       for (let t = lo; t < hi; t++) {
@@ -551,11 +603,14 @@ function sortLinks(
     }
     out.flush();
     idx.flush();
+    // Noted first, then the heap goes: a program stopped here (a new version of the app starts) loses one
+    // heap's work.
     note({ heaps: h + 1, bytes: out.written, marks: idx.written });
     rmSync(path, { force: true });
     if (h % 16 === 0) o.say?.(`heap ${h} of ${shape.heaps.length}`);
   }
   mark[0] = out.written;
+  // Twice, so the last mark always has one after it.
   idx.put(bytes(mark));
   idx.put(bytes(mark));
   out.close();
@@ -569,6 +624,7 @@ export async function buildBook(map: string, o: BuildOptions): Promise<Meta> {
   const dir = `${done}.making`;
   mkdirSync(dir, { recursive: true });
   const started = Date.now();
+  // What is finished. A step that broke off starts again from its beginning, over what it left.
   const notes = join(dir, 'notes.json');
   type Notes = { shape?: Shape; marks?: Array<[number, number]>; links?: number; sorted?: Sorted; spent?: number };
   const had: Notes = existsSync(notes) ? (JSON.parse(readFileSync(notes, 'utf8')) as Notes) : {};
@@ -606,6 +662,7 @@ export async function buildBook(map: string, o: BuildOptions): Promise<Meta> {
     base,
     marks: had.marks!,
   };
+  // Whole files, or no book: each is as long as the number of websites says.
   const long = (f: string) => statSync(join(dir, f)).size;
   if (long('place.bin') !== meta.sites * 4 || long('gives.bin') !== meta.sites * 2)
     throw new Error(`the book of ${map} came out short`);

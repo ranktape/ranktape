@@ -21,6 +21,14 @@ import { LiveDot } from './ui';
 
 const EarthShare = lazy(() => import('./EarthShare'));
 
+/**
+ * The dashboard's Earth: the same planet in the same deep space as Live. Everyone on the site right now is a
+ * face; where people came from in the chosen dates shows as small faces with how many. The top countries
+ * float beside it. Point at a country and the planet turns to it. Press a country to see the people from
+ * there, or a face to see that person's visit so far, at the side (people.tsx). A share link can't see
+ * people: there a press narrows the page.
+ */
+
 interface Person {
   id: string;
   lat: number | null;
@@ -32,6 +40,7 @@ interface Person {
   state: 'active' | 'idle';
 }
 
+/** Degrees within which two faces would touch on the dashboard's planet. */
 const GAP = 8;
 
 function canDraw(): boolean {
@@ -43,6 +52,10 @@ function canDraw(): boolean {
   }
 }
 
+/**
+ * Where the planet sits in the card: centred in the room the country list leaves, beside it on a computer and
+ * under it on a phone.
+ */
 function layout(
   w: number,
   bare: boolean,
@@ -53,12 +66,18 @@ function layout(
   return { pad: { top: 12, right: bare ? 130 : Math.min(360, w * 0.4) + 12, bottom: 12, left: 12 }, fit: 0.45 };
 }
 
+/**
+ * `bare`: the countries as flags and numbers, without their names (Simple). The names still show when
+ * somebody points at one. `fill`: on a phone the sky is the whole card, as tall as the cards beside it, and
+ * the flags stand at its foot.
+ */
 export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill?: boolean }) {
   const { base, route, site, isShare } = useApp();
   const places = useData<{ places: Place[] }>(`${base}/places?${statsQuery(route)}`);
   const byCountry = useData<Row[]>(
     `${base}/breakdown?${statsQuery(route, { dim: 'country', limit: '250', compare: '1' })}`,
   );
+  // Faces of people here now: the team always; outside it, only if the owner shares the live Earth.
   const live = useData<{ visitors: Person[] }>(isShare && !site.shared?.live ? null : `${base}/live?feed=0`, 15_000);
   const theme = useTheme();
   const box = useRef<HTMLDivElement>(null);
@@ -69,8 +88,10 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
   const [sharing, setSharing] = useState(false);
   const nodes = useRef(new Map<string, HTMLDivElement>());
   const [, setVersion] = useState(0);
+  // A face is made once and keeps its press; this way the press always uses what's on screen now.
   const pickRef = useRef<(code: string) => void>(() => undefined);
 
+  // Shares of visitors: a place with money and no visits (a payment not tied to one) would only read "0%".
   const rows = (byCountry.data ?? []).filter((r) => r.visitors > 0);
   const total = rows.reduce((s, r) => s + r.visitors, 0);
   const top = rows.slice(0, 6);
@@ -78,6 +99,8 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
     () => (live.data?.visitors ?? []).filter((v) => v.lat !== null && v.lon !== null).slice(0, 40),
     [live.data],
   );
+  // One face per area, so they never pile up: the busiest places of the chosen dates (with how many), a green
+  // dot on any of them where someone is right now, and a face of their own for people here now anywhere else.
   const spots = useMemo(() => gatherPlaces(places.data?.places ?? [], 12, GAP), [places.data]);
   const people = useMemo(
     () => here.filter((v) => !spots.some((s) => apart(s, { lat: v.lat!, lon: v.lon! }) < GAP)),
@@ -92,12 +115,14 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
       ),
     [here, spots],
   );
+  // The busiest spot of each country, for turning the planet to it.
   const spotOf = useMemo(() => {
     const m = new Map<string, Place>();
     for (const p of places.data?.places ?? []) if (!m.has(p.country) || m.get(p.country)!.n < p.n) m.set(p.country, p);
     return m;
   }, [places.data]);
 
+  // the planet, once
   useEffect(() => {
     if (!ok || !box.current || !layer.current) return;
     const b = box.current;
@@ -141,10 +166,12 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
       e.dispose();
       earth.current = null;
     };
+    // Created once; data and theme are applied below. eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ok]);
 
   useEffect(() => earth.current?.setTheme(theme), [theme]);
 
+  // Once we know where people came from, the planet turns (slowly) to face the busiest place.
   const facedRef = useRef(false);
   useEffect(() => {
     const top = spots[0];
@@ -153,6 +180,7 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
     earth.current?.flyTo(Math.max(-25, Math.min(38, top.lat * 0.7)), top.lon, 1);
   }, [ready, spots]);
 
+  // Who came since the last look lands, and who went leaves. The first look finds everybody already there.
   const met = useRef<Map<string, Person> | null>(null);
   const falling = useRef(new Set<string>());
   useEffect(() => {
@@ -177,6 +205,8 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
     }
   }, [live.data, ready]);
 
+  // Faces: the busiest places of the chosen dates first, then everyone here now. Near the planet's edge,
+  // where places crowd together, a face steps aside rather than cover a busier one.
   useEffect(() => {
     const e = earth.current;
     const host = layer.current;
@@ -187,7 +217,7 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
       let el = nodes.current.get(id);
       if (!el) {
         el = document.createElement('div');
-        el.className = falling.current.has(id) ? 'omh-marker falls' : 'omh-marker';
+        el.className = falling.current.has(id) ? 'rt-marker falls' : 'rt-marker';
         el.style.visibility = 'hidden';
         el.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -227,6 +257,8 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
     }
     e.setPins(pins);
     if (changed) setVersion((n) => n + 1);
+    // route.filters only matters for what a press does, and that's read when it happens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [people, spots, ready]);
 
   const turnTo = (code: string) => {
@@ -260,7 +292,7 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
         <EarthLoading ready={ready} />
         <div
           ref={box}
-          className={`omh-globe absolute inset-0 isolate z-[1] transition-opacity duration-1000 ${ready ? 'opacity-100' : 'opacity-0'}`}
+          className={`rt-globe absolute inset-0 isolate z-[1] transition-opacity duration-1000 ${ready ? 'opacity-100' : 'opacity-0'}`}
         >
           <div ref={layer} className="pointer-events-none absolute inset-0 overflow-hidden" />
         </div>
@@ -269,7 +301,7 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
           if (v)
             return createPortal(
               <div
-                className={`omh-pin face small ${v.state === 'idle' ? 'idle' : 'live'}`}
+                className={`rt-pin face small ${v.state === 'idle' ? 'idle' : 'live'}`}
                 title={v.path ? `${titleCase(v.name)} · ${v.path}` : titleCase(v.name)}
               >
                 <Face seed={v.id} size={36} />
@@ -282,7 +314,7 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
           const where = s.city || countryName(s.country);
           return createPortal(
             <div
-              className={`omh-pin sticker ${liveSpots.has(id) ? 'live' : ''}`}
+              className={`rt-pin sticker ${liveSpots.has(id) ? 'live' : ''}`}
               aria-label={`${where}: ${s.n} visitors`}
             >
               <Face seed={id} size={28} />
@@ -365,6 +397,7 @@ export function HomeEarth({ bare = false, fill = false }: { bare?: boolean; fill
   );
 }
 
+/** `known`: the list has arrived. Before that nobody can say there were no visits. */
 function Countries({
   bare,
   foot = false,

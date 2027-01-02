@@ -65,6 +65,7 @@ interface LinkStats {
   conversion_rate: number;
   revenue_per_click: number;
   live_clicks_30m: number;
+  /** visits in the days these are held against; null when nobody was counting for all of them */
   before?: number | null;
   first_click: string | null;
   last_click: string | null;
@@ -125,6 +126,7 @@ interface LinkDetail {
   previews: Array<{ name: string; count: number }>;
 }
 
+/** Press a place and its sentence is written: change the words, or keep them. */
 const PLACES: Array<[name: string, text: string]> = [
   ['Reddit', 'reddit r/SaaS comment, link to pricing'],
   ['X', 'my post on X about the launch'],
@@ -148,6 +150,8 @@ export default function Links() {
   );
 }
 
+// the link maker
+
 function LinkMaker() {
   const { base, canEdit, isDemo } = useApp();
   const phone = usePhone();
@@ -165,6 +169,7 @@ function LinkMaker() {
     return () => clearInterval(t);
   }, []);
 
+  // Suggest as you type (nothing is saved until "Create link").
   useEffect(() => {
     setMade(null);
     if (text.trim().length < 2) {
@@ -197,7 +202,7 @@ function LinkMaker() {
       });
       setMade(r);
       void navigator.clipboard?.writeText(r.share);
-      window.dispatchEvent(new Event('omh:links-changed'));
+      window.dispatchEvent(new Event('rt:links-changed'));
     }, 'Link created and copied');
     setBusy(false);
     return ok;
@@ -220,7 +225,7 @@ function LinkMaker() {
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && s && canEdit && void create()}
           placeholder={PLACES[placeholder]![1]}
-          className="omh-field h-12 w-full !rounded-2xl pl-11 pr-4 text-[17px]"
+          className="rt-field h-12 w-full !rounded-2xl pl-11 pr-4 text-[17px]"
           aria-label="Describe where you will share the link"
           autoFocus={!phone}
         />
@@ -354,6 +359,8 @@ function LinkMaker() {
   );
 }
 
+// list
+
 function LinkList() {
   const { base, route, site } = useApp();
   const phone = usePhone();
@@ -363,8 +370,8 @@ function LinkList() {
   const [sort, setSort] = useState<'recent' | 'clicks' | 'revenue'>('recent');
   useEffect(() => {
     const on = () => setV((x) => x + 1);
-    window.addEventListener('omh:links-changed', on);
-    return () => window.removeEventListener('omh:links-changed', on);
+    window.addEventListener('rt:links-changed', on);
+    return () => window.removeEventListener('rt:links-changed', on);
   }, []);
   const list = useData<Link[]>(
     `${base}/links?${statsQuery({ ...route, filters: {} }, { archived: archived ? '1' : '0', compare: '1', v: String(v) })}`,
@@ -529,6 +536,7 @@ function LinkList() {
   );
 }
 
+/** The logo of the place a link was made for. */
 function LinkLogo({ l }: { l: Pick<Link, 'label' | 'platform' | 'utm_medium'> }) {
   return (
     <SourceLogo
@@ -540,6 +548,8 @@ function LinkLogo({ l }: { l: Pick<Link, 'label' | 'platform' | 'utm_medium'> })
     />
   );
 }
+
+// detail
 
 function LinkDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const { base, route, site, canEdit, isAdmin, me } = useApp();
@@ -556,7 +566,7 @@ function LinkDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const st = data?.stats;
   const changed = () => {
     setV((x) => x + 1);
-    window.dispatchEvent(new Event('omh:links-changed'));
+    window.dispatchEvent(new Event('rt:links-changed'));
   };
 
   return (
@@ -763,7 +773,7 @@ function LinkDrawer({ id, onClose }: { id: string; onClose: () => void }) {
         title="Delete this link?"
         onConfirm={async () => {
           if (l && (await attempt(() => send('DELETE', `${base}/links/${l.id}`), 'Link deleted'))) {
-            window.dispatchEvent(new Event('omh:links-changed'));
+            window.dispatchEvent(new Event('rt:links-changed'));
             onClose();
           }
         }}
@@ -775,6 +785,10 @@ function LinkDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   );
 }
 
+/**
+ * Visits but no click: the link was posted as its full address, which goes straight to the owner's site and
+ * never passes us. The clicks happened and we couldn't count them, so they show as "–", never as 0.
+ */
 const unseen = (st?: LinkStats | null) => Boolean(st && !st.clicks && st.sessions);
 const UNSEEN_CLICKS =
   'Posted as the full address: it goes straight to your site, so we count the visits, not the clicks.';
@@ -923,6 +937,8 @@ function QrModal({ link, onClose }: { link: Link; onClose: () => void }) {
   );
 }
 
+// create / edit (advanced)
+
 const DEVICES = ['ios', 'android', 'mobile', 'desktop', 'tablet'];
 
 function LinkEditor({
@@ -1002,7 +1018,7 @@ function LinkEditor({
           const r = await send<{ link: Link }>('POST', `${base}/links`, body);
           setParam('link', r.link.id);
         }
-        window.dispatchEvent(new Event('omh:links-changed'));
+        window.dispatchEvent(new Event('rt:links-changed'));
       },
       link ? 'Link saved' : 'Link created',
     );
@@ -1035,10 +1051,10 @@ function LinkEditor({
           <Input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            list="omh-pages"
+            list="rt-pages"
             placeholder="https://example.com/pricing"
           />
-          <datalist id="omh-pages">
+          <datalist id="rt-pages">
             {(pages.data?.pages ?? []).map((p) => (
               <option key={p} value={`${pages.data!.base}${p}`} />
             ))}

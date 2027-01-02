@@ -8,7 +8,7 @@ import { Spool } from './spool';
 describe('rows wait on disk', () => {
   const dirs: string[] = [];
   const tempDir = () => {
-    const d = mkdtempSync(join(tmpdir(), 'omh-spool-'));
+    const d = mkdtempSync(join(tmpdir(), 'rt-spool-'));
     dirs.push(d);
     return d;
   };
@@ -202,7 +202,7 @@ describe('when the database cannot be reached', () => {
   });
 
   test('a full disk never drops a visit without a number', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'omh-full-'));
+    const dir = mkdtempSync(join(tmpdir(), 'rt-full-'));
     try {
       const disk = new Spool(dir, 20_000, 1);
       await disk.add('t', [{ site_id: 'before' }]);
@@ -243,6 +243,8 @@ describe('when the database cannot be reached', () => {
       await b.flush();
       await b.flush();
     });
+    // Memory has a ceiling, so some must go; none may go without being counted (the health check shows the
+    // count).
     expect(b.size + b.lost).toBe(pushed);
     expect(b.size).toBeLessThanOrEqual(50_000);
     expect(b.lost).toBeGreaterThan(0);
@@ -263,6 +265,7 @@ describe('when the database cannot be reached', () => {
       b.push({ site_id: 'a', n: 30_000 });
       await b.flush();
     });
+    // Every try starts with the same first row and the same token as the first one did.
     expect(calls.length).toBeGreaterThanOrEqual(2);
     for (const c of calls) expect(c).toEqual(calls[0]!);
   });

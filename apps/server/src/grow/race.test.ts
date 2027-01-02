@@ -200,7 +200,9 @@ describe('only what fits the product', () => {
       ['late fee letter', false],
     ]);
     expect([r.sides.theirs, r.unsure, r.start]).toEqual([1, 2, 'invoice maker']);
+    // Who gets found: of the searches that count, not of films.
     expect(r.racers.find((x) => x.host === 'contoso.example')).toMatchObject({ pageOne: 1, people: 50 });
+    // Before: the film search led the list, with the most people.
     expect(race({ theirs }).start).toBe('movie database');
   });
 
@@ -244,6 +246,7 @@ describe('what to work on', () => {
     expect(of(r, 'easy one')).toMatchObject({ held: 3, reach: true });
     expect(of(r, 'hard one')).toMatchObject({ held: 0, reach: false });
     expect(of(r, 'unknown one')).toMatchObject({ held: null, reach: false });
+    // The one in reach comes first, not the biggest number.
     expect(r.start).toBe('easy one');
   });
 

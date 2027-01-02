@@ -51,12 +51,22 @@ import {
 } from './looks';
 import type { TheWeek } from './news';
 
+/**
+ * One website's own numbers for the eight questions of the week (looks.ts has the rules). Each question is
+ * read apart from the others: one that fails is logged and its answer is "couldn't be read", which is never
+ * shown as good.
+ *
+ * All of it is about the last four whole weeks, ending yesterday in the website's own time zone, or on
+ * Google's last finished day for Google's numbers.
+ */
+
 const DAYS = 28;
 const DAY = 86_400_000;
 
 const dayAgo = (site: Pick<Site, 'timezone'>, now: number) =>
   addDays(localDateKey(new Date(now), site.timezone || 'UTC'), -1);
 
+/** The four whole weeks up to yesterday. */
 function fourWeeksTo(site: Pick<Site, 'timezone'>, now: number): Period {
   const to = dayAgo(site, now);
   return resolvePeriod('custom', site.timezone || 'UTC', new Date(now), { from: addDays(to, 1 - DAYS), to });
@@ -78,6 +88,8 @@ export function pathOf(url: string): string {
 const part = <T>(site: Site, what: string, read: () => Promise<T>): Promise<T | undefined> =>
   read().catch(orElse(undefined, `[week] ${what}`, site.domain));
 
+// Google
+
 const LONG = 7 * 16;
 const TOTALS_SQL = `
 SELECT toString(date) AS w_day, sum(clicks) AS w_clicks FROM ${GSC} FINAL
@@ -96,11 +108,13 @@ async function googleNumbers(site: Site, p: Period) {
   return { connected, why, days: days.map((d) => ({ date: d.w_day, clicks: Number(d.w_clicks) })), last: w.to };
 }
 
+/** Where a lift takes a search: the middle of the next part of the road, not its top. */
 const TARGET = { one: 8, three: 3, first: 1, two: 15 } as const;
 
 async function placeNumbers(site: Site, p: Period) {
   const c = await climb(site, p);
   const wins = new Map<string, Win>();
+  // One small question each: at most two searches from each part of the road.
   await Promise.all(
     lifts(c).map(async (d) => {
       if (d.into === 'back') return;
@@ -121,8 +135,15 @@ async function placeNumbers(site: Site, p: Period) {
   return { climb: c, wins };
 }
 
+// after the click
+
+/** Visits from Google and from AI apps: the two doors the week is about. */
 const FOUND = "channel IN ('organic_search', 'ai_search')";
 const IN_DATES = "site_id = {site:String} AND ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')}";
+/**
+ * One visit a row. "Left right away" is the same rule as everywhere: one page, under ten seconds, nothing
+ * done.
+ */
 const VISITS_SQL = `
   SELECT session_id AS w_visit, any(entry_path) AS w_entry, any(channel) = 'ai_search' AS w_ai, any(visitor_id) AS w_who,
     countIf(${OPENED_PAGE}) AS w_pages, sumIf(engaged_ms, type = 'engagement') AS w_ms,
@@ -140,6 +161,7 @@ SELECT selector AS w_sel, any(label) AS w_label, topK(1)(path)[1] AS w_path, uni
 WHERE ${IN_DATES} AND kind = 'dead' AND session_id IN (SELECT session_id FROM ${EVENTS} WHERE ${IN_DATES} AND ${FOUND} AND ${OPENED_PAGE})
 GROUP BY w_sel ORDER BY w_visits DESC, w_sel LIMIT 20`;
 
+/** What this site has at all, whoever came: visits, a page where people buy, sales. */
 const HAS_SQL = `
 SELECT countIf(${OPENED_PAGE}) AS visits, countIf(${OPENED_PAGE} AND match(path, {keyRe:String})) AS keys, countIf(${SALE}) AS sales
 FROM ${EVENTS} WHERE ${IN_DATES}`;
@@ -159,6 +181,7 @@ async function afterNumbers(
     db.get<{ one: number }>('SELECT 1 AS one FROM payments WHERE site_id = ? LIMIT 1', site.id),
   ]);
   let anyVisits = Number(has?.visits ?? 0) > 0;
+  // Quiet for four weeks is not the same as never set up.
   if (!anyVisits)
     anyVisits =
       (
@@ -180,6 +203,9 @@ async function afterNumbers(
   return { facts, anyVisits, people: Number(all?.ai ?? 0) };
 }
 
+// the AI apps
+
+/** Every answer we have since `from`: the ones read for the site, and the ones the owner's own AI logged. */
 async function answersSince(site: Site, from: number, now: number): Promise<AiAnswer[]> {
   const [logged, watched] = await Promise.all([
     library.read<AiAnswer[]>(site.id, 'ai', []),
@@ -188,6 +214,7 @@ async function answersSince(site: Site, from: number, now: number): Promise<AiAn
   return [...logged.filter((a) => a.at > from && a.at <= now), ...watched];
 }
 
+/** Pages AI apps read in answers that named others and left the site out, the most read first. */
 export function readWithoutYou(answers: AiAnswer[], own: string, rivals: string[]): ReadByAi[] {
   const taken = (host: string) => [own, ...rivals].some((h) => host === h || host.endsWith(`.${h}`));
   const by = new Map<string, ReadByAi>();
@@ -195,6 +222,8 @@ export function readWithoutYou(answers: AiAnswer[], own: string, rivals: string[
     if (a.named || !a.others.length) continue;
     for (const url of new Set(a.sources)) {
       const host = hostOf(url).replace(/^www\./, '');
+      // A rival's own page won't name you, and nobody can be added to a search engine or a video site by
+      // writing to it.
       if (!host || taken(host) || NOT_A_TARGET.test(host)) continue;
       const key = url.replace(/[?#].*$/, '');
       const p = by.get(key) ?? { url: key, host, answers: 0, question: a.question };
@@ -205,6 +234,7 @@ export function readWithoutYou(answers: AiAnswer[], own: string, rivals: string[
   return [...by.values()].sort((a, b) => b.answers - a.answers || a.url.localeCompare(b.url));
 }
 
+/** The readers of AI search the site's last test found shut out, by its robots.txt or by its server. */
 export async function shutOut(site: Site): Promise<{ at: number; shut: ShutOut[] } | null> {
   const test = await latestTest(site.id);
   if (!test || test.report.local) return null;
@@ -233,6 +263,7 @@ async function namedNumbers(site: Site, now: number) {
   ]);
   const others = new Map<string, { name: string; n: number }>();
   for (const a of answers) {
+    // One answer names a product once, however it writes it.
     for (const [key, name] of new Map(
       a.others.filter((o) => o && !isBrandSearch(o, who.names)).map((o) => [squashName(o), o]),
     )) {
@@ -259,18 +290,26 @@ async function namedNumbers(site: Site, now: number) {
   };
 }
 
+// its links
+
+/** What the Domain screen shows, and where this domain stood before the links of these four weeks. */
 async function linkNumbers(site: Site, now: number): Promise<LinkFacts> {
   const view = await domainView(site, now);
   return { view, without: view.domain ? placeWithout(view.domain, now - DAYS * DAY) : null };
 }
 
+// the pages themselves
+
+/** The last reading of the site's own pages: its test, or its deeper check, whichever is newer and saw more. */
 export interface Check {
   at: number;
   made: MadeReport | null;
   aged: AgedReport | null;
+  /** the pages it opened, to tell "that page is fine now" from "that page wasn't read this time" */
   opened: () => Promise<Set<string>>;
 }
 
+/** The deeper check reads more pages, so it is believed over a newer small test for this long. */
 const DEEPER_FOR = 14 * DAY;
 
 async function lastCheck(site: Site): Promise<Check | null> {
@@ -300,6 +339,7 @@ async function lastCheck(site: Site): Promise<Check | null> {
       });
     }
   }
+  // A test of a site on somebody's own computer says nothing about the pages people see.
   if (test && !test.report.local && (test.report.made || test.report.aged)) {
     const { made, aged, pages } = test.report;
     found.push({
@@ -336,6 +376,8 @@ async function pageNumbers(site: Site, p: Period, check: Check | null, first: st
       pages: aged.map(normalizePage),
     });
     const by = new Map(rows.map((r) => [r.w_page, r]));
+    // Google's days before these four weeks, as many as we hold: under four weeks of them say nothing about
+    // "before".
     const held = Math.min(3 * DAYS, daysFrom(first > far ? first : far, from));
     return new Map(
       aged.map((u) => {
@@ -361,9 +403,12 @@ async function pageNumbers(site: Site, p: Period, check: Check | null, first: st
   return { clicks: clicks ?? null, visits: visits ?? null };
 }
 
+// all eight
+
 export interface Numbers {
   answers: Record<LookId, Answered>;
   check: Check | null;
+  /** things a job may ask for that the site has now, as those jobs are called: "build:calculator:fee late" */
   built: Set<string>;
 }
 
@@ -406,6 +451,9 @@ export async function readNumbers(site: Site, now: number, shared: TheWeek): Pro
   };
 }
 
+// after a job was done
+
+/** The local midnight a day starts at, for reading the visits after a job was done. */
 const startOf = (site: Pick<Site, 'timezone'>, day: string) => {
   const [y, m, d] = day.split('-').map(Number) as [number, number, number];
   return localMidnight(y, m, d, site.timezone || 'UTC');
@@ -419,6 +467,10 @@ async function lastFinalDay(site: Site): Promise<string | null> {
   return last?.d && last.d !== '1970-01-01' ? last.d : null;
 }
 
+/**
+ * The number a job is judged by, over the days after it was done (`done`, YYYY-MM-DD in the site's own time
+ * zone). null: there is nothing to read yet. It throws when it couldn't be read.
+ */
 export async function readSince(
   site: Site,
   job: Pick<WeekJob, 'measure'>,
@@ -512,6 +564,10 @@ export async function readSince(
   return { days, now: since.of ? Math.round((since.left / since.of) * 100) : 0, of: since.of, before };
 }
 
+/**
+ * Google's own update that ran between two days: said beside a place or clicks that moved. A core one before
+ * a spam one, it moves more; then the newest.
+ */
 export async function updateBetween(from: string, to: string): Promise<string | null> {
   const ran = updatesBetween(await googleUpdates(), from, to);
   return (ran.find((u) => /\bcore\b/i.test(u.name)) ?? ran[0])?.name ?? null;

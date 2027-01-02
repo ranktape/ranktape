@@ -6,24 +6,35 @@ import type { AppEnv } from '../auth/middleware';
 import { rulebookView, type RuleView } from '../brain/rulebook';
 import { addTools, toolArgs } from '../mcp/server';
 
+/**
+ * The Shield: each launch place's own written rules, and the steps refused everywhere, each with what our
+ * weekly reading of its page found. The rules are the same for every site; they are asked for per site so
+ * they sit behind the sign-in like everything else.
+ */
+
 export interface ShieldRule {
   id: string;
   says: string;
   quote: string;
   source: RuleView['source'];
+  /** what our weekly reading of the page found: found, changed (the words are gone), unreachable, not yet */
   state: RuleView['state'];
   lastRead: number | null;
+  /** read by a person, YYYY-MM-DD */
   checked: string;
 }
 
 export interface ShieldView {
+  /** by launch place id: that place's own rules */
   places: Record<string, ShieldRule[]>;
   never: Array<{ id: string; name: string; rules: ShieldRule[] }>;
 }
 
 export interface ShieldAnswer {
   step: string;
+  /** what in the step is refused, with the rules behind it. Empty: none of the banned steps is named. */
   refused: ShieldView['never'];
+  /** the place's own rules, when a place was named */
   place: ShieldRule[];
 }
 
@@ -48,6 +59,7 @@ async function shieldView(now = Date.now()): Promise<ShieldView> {
   };
 }
 
+/** A planned step, read for what gets sites banned, with the named place's own rules. */
 async function shieldAnswer(step: string, place?: string, now = Date.now()): Promise<ShieldAnswer> {
   const view = await shieldView(now);
   const refused = new Set(shieldCheck(step).map((r) => r.id));
@@ -65,6 +77,7 @@ shieldRoutes.get('/:site/shield', async (c) => {
   return c.json(await shieldView());
 });
 
+/** A read: anyone who can see the site may check a step, the demo included. */
 shieldRoutes.get('/:site/shield/check', async (c) => {
   await ctx(c);
   const step = (c.req.query('step') ?? '').trim();

@@ -9,6 +9,12 @@ import { BrandIcon, hasBrand } from '../../components/logos';
 import { LiveDot } from '../../components/ui';
 import { useNow } from './shared';
 
+/**
+ * What the owner's AI did, live: every call it made through the command line or MCP, in plain words, the
+ * moment it happens. Written down by the server itself, so an AI that tested the site yesterday shows
+ * yesterday, whether or not it chose to report its work.
+ */
+
 export type ActKind = 'read' | 'test' | 'map' | 'send' | 'run' | 'ship' | 'step' | 'setup';
 
 export interface AiAct {
@@ -23,8 +29,10 @@ export interface AiAct {
   ok: boolean;
 }
 
+/** Working now: the AI called within this long. */
 export const NOW_MS = 2 * 60_000;
 const SAME_MS = 3 * 60_000;
+/** Reads close together are one line: an AI reads several things before it acts. */
 const READS_TOGETHER_MS = 10 * 60_000;
 
 const BRAND: Array<[RegExp, string]> = [
@@ -53,6 +61,7 @@ const KIND_ICON: Record<ActKind, string> = {
   setup: 'settings',
 };
 
+/** The same thing again soon after counts up the newest line, exactly as the server keeps it. */
 function foldAct(rows: AiAct[], a: AiAct): AiAct[] {
   const last = rows[rows.length - 1];
   if (
@@ -97,6 +106,7 @@ function readList(whats: string[]): string {
   return `Read ${shown.slice(0, -1).join(', ')}${more ? `, ${shown[shown.length - 1]} and ${more} more` : ` and ${shown[shown.length - 1]}`}`;
 }
 
+/** Newest first, with reads close together folded into one line. */
 function feedLines(rows: AiAct[]): FeedLine[] {
   const out: FeedLine[] = [];
   let reads: AiAct[] = [];
@@ -139,6 +149,7 @@ function feedLines(rows: AiAct[]): FeedLine[] {
 
 const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+/** The time today, "Yesterday", or the day. */
 function whenOf(ms: number, now: number): string {
   const today = new Date(now);
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
@@ -146,6 +157,7 @@ function whenOf(ms: number, now: number): string {
   return shortDate(ms).replace(/ \d{4}$/, '');
 }
 
+/** The AI's calls for this site, kept up to date live. Null until the first answer. */
 export function useAiActivity(): { rows: AiAct[] | null; reload: () => void } {
   const { base, canEdit, isDemo, isShare } = useApp();
   const can = canEdit && !isDemo && !isShare;
@@ -155,10 +167,12 @@ export function useAiActivity(): { rows: AiAct[] | null; reload: () => void } {
     if (q.data) setRows(q.data.rows);
   }, [q.data]);
   useLiveEvent<AiAct>(can ? base : null, 'ai', (a) => setRows((r) => foldAct(r ?? [], a)));
+  // A dropped line can miss a call: catch up when it comes back.
   useLiveEvent<null>(can ? base : null, 'open', () => q.reload());
   return { rows: can ? rows : [], reload: q.reload };
 }
 
+/** One line under the AI's name: working now, or when it was last here, and how much it did today. */
 export function aiStatus(rows: AiAct[], now: number): { working: boolean; last: AiAct | null; today: number } {
   const last = rows[rows.length - 1] ?? null;
   const start = new Date(new Date(now).getFullYear(), new Date(now).getMonth(), new Date(now).getDate()).getTime();
@@ -175,6 +189,7 @@ export function AiFeed({ rows }: { rows: AiAct[] }) {
   const { working, last, today } = aiStatus(rows, now);
   const [open, setOpen] = useState<string | null>(null);
   if (!last) return null;
+  // Two AIs at work (Claude Code in a terminal, Claude in its app): a line done by the other one says so.
   const more = (l: FeedLine) => [l.who !== last.who ? l.who : '', l.detail ?? ''].filter(Boolean).join(' · ');
   const vias = [...new Set(rows.slice(-30).map((r) => (r.via === 'cli' ? 'the command line' : 'MCP')))].join(' and ');
   return (

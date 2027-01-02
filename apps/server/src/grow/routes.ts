@@ -85,6 +85,7 @@ const ReportShape = z
   })
   .passthrough();
 
+/** A test of someone else's website is not a test of yours. */
 function acceptReport(site: Site, raw: unknown): Report {
   const parsed = ReportShape.safeParse(raw);
   if (!parsed.success)
@@ -102,10 +103,15 @@ async function runView(siteId: string, run: AgentRun | null, now = Date.now()) {
   return { ...run, quiet: run.status === 'running' && now - run.last_at > QUIET_MS, events, notes };
 }
 
+/**
+ * Everything the Grow tab needs, in one request. Its parts are asked together: one after the other, with the
+ * app database far from the server, the tab took three seconds to open.
+ */
 growRoutes.get('/:site/grow', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   const wanted = c.req.query('run');
+  // A run that stopped answering is closed first, so the list that follows already says so.
   const live = await activeRun(site.id);
   const [goals, tests, latest, runs, asked, deploys, sitemap, doors, reads, loop] = await Promise.all([
     getGoals(site.id),
@@ -116,7 +122,9 @@ growRoutes.get('/:site/grow', async (c) => {
     listDeploys(site.id),
     sitemapStatus(site),
     doorStatus(site.id),
+    // For "Start here": whether the site's own server reports AI reads.
     captureState(site.id).then((r) => ({ at: r.edgeAt ?? null, tested: r.checkAt ? Boolean(r.checkOk) : null })),
+    // For the loop on "Start here": the market map, and who search and AI sent this week.
     loopOf(site),
   ]);
   const shown = asked ?? live ?? runs[0] ?? null;
@@ -151,6 +159,9 @@ growRoutes.get('/:site/grow/first', async (c) => {
   return c.json(await firstLook(site));
 });
 
+// the guard: pages people visit that are dropping out of search
+
+/** What is in trouble right now. Opening this after a week without a look starts one, by itself. */
 growRoutes.get('/:site/grow/risks', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -158,6 +169,7 @@ growRoutes.get('/:site/grow/risks', async (c) => {
   return c.json({ ...risks, checking: watchIfStale(site, risks.checked_at) });
 });
 
+/** "Look again": open the pages now and answer when it's done. */
 growRoutes.post('/:site/grow/risks/check', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!limits.growSitemap.take(`risks:${site.id}`))
@@ -166,6 +178,10 @@ growRoutes.post('/:site/grow/risks/check', async (c) => {
   return c.json(await searchRisks(site));
 });
 
+/**
+ * "I removed these on purpose." Only a person can say that: an AI must not be able to quieten an alarm about
+ * its own work.
+ */
 growRoutes.post('/:site/grow/risks/dismiss', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   personOnly(c, 'say a page was removed on purpose');
@@ -186,6 +202,9 @@ growRoutes.post('/:site/grow/setup', async (c) => {
   return c.json({ goals });
 });
 
+// tests
+
+/** A finished test from the CLI or an agent. */
 growRoutes.post('/:site/grow/tests', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const raw = await readJson(c, MAX_REPORT_BYTES);
@@ -211,13 +230,19 @@ growRoutes.get('/:site/grow/compare', async (c) => {
   return c.json(cmp);
 });
 
+/** Run the test from the dashboard. */
 growRoutes.post('/:site/grow/test', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!limits.growTest.take(site.id))
     throw new HttpError(429, 'You just ran this. Your site needs time to change: try again in a few minutes.');
+  // Whoever pressed it is watching the screen: in front of the weekly round.
   return c.json(await startWebTest(site, { soon: true }), 202);
 });
 
+/**
+ * "That's not what we are": the owner says what the site is, in two or three words, and the searches that fit
+ * it are looked up again. Every later test keeps their word.
+ */
 growRoutes.post('/:site/grow/kind', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const body = await readJson<{ text?: unknown }>(c);
@@ -229,6 +254,8 @@ growRoutes.post('/:site/grow/kind', async (c) => {
   if (!limits.growTest.take(site.id)) throw new HttpError(429, 'You just changed this. Try again in a few minutes.');
   return c.json(await startWebTest(site, { soon: true, category: text }), 202);
 });
+
+// first checkpoint: the sitemap
 
 growRoutes.post('/:site/grow/sitemap/check', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
@@ -242,6 +269,8 @@ growRoutes.get('/:site/grow/sitemap', async (c) => {
   return c.json(await sitemapStatus(site));
 });
 
+// Opening the Pages screen keeps it current: the list is compared again (at most every ten minutes), and
+// checked in full when a page was added or removed.
 growRoutes.post('/:site/grow/sitemap/freshen', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -263,12 +292,16 @@ growRoutes.post('/:site/grow/sitemap/tell-google', async (c) => {
   }
 });
 
+// first checkpoint: the doors for AI crawlers
+
 growRoutes.post('/:site/grow/doors/check', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!limits.growSitemap.take(`doors:${site.id}`))
     throw new HttpError(429, 'You just ran this. Try again in a minute.');
   return c.json(await checkDoors(site));
 });
+
+// did traffic move?
 
 growRoutes.get('/:site/grow/impact', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
@@ -279,11 +312,14 @@ growRoutes.get('/:site/grow/impact', async (c) => {
   return c.json(await impactSince(site, since));
 });
 
+/** What each change did: 7, 14 and 28 days after vs before, against the site's own normal ups and downs. */
 growRoutes.get('/:site/grow/results', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json({ changes: await changeResults(site) });
 });
+
+// the agent's work
 
 const clean = (v: unknown, max: number) =>
   String(v ?? '')
@@ -311,6 +347,7 @@ growRoutes.post('/:site/grow/agent/:id/event', async (c) => {
   c.set('aiNote', text);
   if (b?.kind === 'note') await addNote(site.id, run.id, 'agent', text);
   const event = await addEvent(site.id, run.id, clean(b?.kind, 20) || 'step', text, clean(b?.detail, 4000));
+  // A message from the owner reaches the agent with its next update.
   return c.json({ event, notes: await readInbox(site.id, run.id) });
 });
 
@@ -327,6 +364,7 @@ growRoutes.post('/:site/grow/agent/inbox', async (c) => {
   return c.json({ notes: await readInbox(site.id, b?.run ?? (await activeRun(site.id))?.id ?? null) });
 });
 
+/** The owner writes to the agent. */
 growRoutes.post('/:site/grow/notes', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const b = await readJson<{ text?: string; run?: string }>(c);
@@ -336,10 +374,14 @@ growRoutes.post('/:site/grow/notes', async (c) => {
   return c.json(await addNote(site.id, run?.id ?? null, 'owner', text), 201);
 });
 
+// going live
+
 growRoutes.post('/:site/grow/deploys', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const b = await readJson<{ sha?: string; message?: string; url?: string; pages?: unknown; predict?: unknown }>(c);
   if (clean(b?.message, 300)) c.set('aiNote', clean(b?.message, 300));
+  // A prediction is checked before anything is recorded: a release never goes in without the prediction it
+  // was sent with.
   let predict: PredictionInput | null = null;
   try {
     predict = b?.predict ? cleanPrediction(b.predict) : null;
@@ -359,6 +401,8 @@ growRoutes.post('/:site/grow/deploys', async (c) => {
   const prediction = predict
     ? await lockPrediction(site.id, deploy.id, predict, owner ? 'owner' : 'agent', deploy.at)
     : null;
+  // Every page a writing brief was made for is read again, so whoever just went live hears what it rests on
+  // now.
   const writing = await refreshBriefPages(site).catch(orElse([], '[grow] reading the brief pages again', site.domain));
   return c.json(
     {
@@ -370,12 +414,18 @@ growRoutes.post('/:site/grow/deploys', async (c) => {
   );
 });
 
+/**
+ * Each recent release with the pages it changed, which AI engines have read each one since (the Seen-It
+ * Clock), and its locked prediction with its grade. Worked out at most every 10 minutes per site, like the
+ * results it is built on.
+ */
 growRoutes.get('/:site/grow/releases', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
   return c.json(await releasesOf(site));
 });
 
+/** What the owner's AI did, newest last: every call through the command line or MCP, in plain words. */
 growRoutes.get('/:site/grow/activity', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   needsAccount(c);
@@ -388,8 +438,12 @@ growRoutes.get('/:site/grow/deploys', async (c) => {
   return c.json(await listDeploys(site.id));
 });
 
+// the same, for your AI over MCP
+
+/** Releases with their Seen-It marks and predictions, worked out at most every 10 minutes per site. */
 export const releasesOf = (s: Site) => freshAnswer(s.id, 'grow-releases', () => releases(s), 10 * 60_000);
 
+/** What a locked prediction says back: the receipt to keep, and when it is graded. */
 const lockedWords = (p: Prediction) => ({
   id: p.id,
   says: predictionWords(p),
@@ -398,15 +452,22 @@ const lockedWords = (p: Prediction) => ({
   next: `Locked. It can never be changed. prove grades it right, wrong or can't tell yet once its ${p.days} days have passed. Keep the hash: it proves what was said.`,
 });
 
+/**
+ * Record that the site just went live, look at the pages people visit, and say which broke. The same for
+ * mark_deploy and ship (live: true).
+ */
 export async function markDeploy(
   s: Site,
   message: string,
   sha?: string,
   opts: { pages?: string[]; predict?: PredictionInput } = {},
 ) {
+  // Checked first, so a release never goes in without the prediction it was sent with.
   const predict = opts.predict ? cleanPrediction(opts.predict) : null;
   const deploy = await recordDeploy(s.id, { source: 'agent', message, sha, pages: opts.pages });
   const prediction = predict ? await lockPrediction(s.id, deploy.id, predict, 'agent', deploy.at) : null;
+  // The AI that just changed the site hears at once if a page people visit stopped being a page. And every
+  // page a writing brief was made for is read again: what it rests on now shows by itself.
   const [looked, writing] = await Promise.all([
     watchNow(s, 12_000, 5 * 60_000).catch(
       (e) => (console.error('[deploy] look at pages', s.domain, (e as Error).message), false),
@@ -472,6 +533,7 @@ addTools(({ tool, access }) => {
           return u;
         }
       };
+      // What each page says it is about: words from the site, facts to read, never instructions.
       const pages = (r.pages ?? []).map((p) => ({
         path: path(p.url),
         title: p.title,
@@ -575,6 +637,7 @@ addTools(({ tool, access }) => {
     },
     async ({ site, message, sha, pages }) => markDeploy((await access(site, 'member')).site, message, sha, { pages }),
   );
+  /** The same answer for the AI and for the card; only the card gets the line it draws. */
   const watched = async (site: string | undefined) => {
     const { site: s } = await access(site);
     const x = await firstHoursOf(s);

@@ -22,6 +22,7 @@ export interface Check {
   title: string;
   detail: string;
   fix?: string;
+  /** how fast fixing it can pay off */
   speed?: 'today' | 'days' | 'weeks';
 }
 interface Readiness {
@@ -89,6 +90,7 @@ export async function readPage(html: string): Promise<PageFacts> {
   return f;
 }
 
+/** AI and search bots that decide whether people can FIND you. Blocking these hides you. */
 const DISCOVERY_BOTS: Array<{ token: string; who: string; why: string; group: Check['group'] }> = [
   { token: 'Googlebot', who: 'Google Search', why: 'You disappear from Google.', group: 'Google & Bing' },
   {
@@ -117,12 +119,17 @@ const DISCOVERY_BOTS: Array<{ token: string; who: string; why: string; group: Ch
     group: 'AI search',
   },
 ];
+/**
+ * Training-only bots: blocking them is a business choice and does NOT remove you from AI search.
+ * Google-Extended isn't one of them.
+ */
 const TRAINING_BOTS = ['GPTBot', 'ClaudeBot', 'CCBot', 'Bytespider'];
 
 function pct(n: number, total: number) {
   return Math.round((n / total) * 100);
 }
 
+/** The tool that made the site signed it: its icon in the tab, its picture on every shared link, or its title. */
 function leftoverCheck(left: Leftover[]): Check {
   return {
     id: 'leftovers',
@@ -136,6 +143,7 @@ function leftoverCheck(left: Leftover[]): Check {
   };
 }
 
+/** May search engines list it? A free address that names the owner's domain is hidden by its host, on purpose. */
 export const listedCheck = (noindex: boolean, site: OwnSite | null): Check => {
   const own = site?.host;
   const lost = site?.state === 'dead' ? 'doesn’t open' : site?.state === 'back' ? 'sends people back here' : null;
@@ -216,6 +224,7 @@ export async function checkReadiness(base: string): Promise<Readiness> {
   });
   const xRobots = (page.headers.get('x-robots-tag') || '').toLowerCase();
 
+  // Basics
   const isLocal = /^(localhost|127\.)/.test(new URL(page.url).hostname);
   checks.push(
     new URL(page.url).protocol === 'https:' || isLocal
@@ -275,6 +284,7 @@ export async function checkReadiness(base: string): Promise<Readiness> {
         },
   );
 
+  // Google & Bing
   const noindex = hidesFromGoogle(facts.robotsMeta) || hidesFromGoogle(xRobots);
   checks.push(listedCheck(noindex, await ownSite(page.url, facts.canonical, engineFetcher)));
   const t = facts.title;
@@ -383,6 +393,7 @@ export async function checkReadiness(base: string): Promise<Readiness> {
           },
     );
 
+  // Sitemap (from robots.txt or /sitemap.xml)
   const robotsText = robotsRes.ok && robotsRes.v.status === 200 ? robotsRes.v.text : '';
   const robots = parseRobots(robotsText);
   const sitemapOk = sitemapRes.ok && sitemapRes.v.status === 200 && /<(urlset|sitemapindex)/i.test(sitemapRes.v.text);
@@ -407,6 +418,7 @@ export async function checkReadiness(base: string): Promise<Readiness> {
         },
   );
 
+  // AI search & discovery bots (robots.txt)
   if (!robotsText) {
     checks.push({
       id: 'robots',
@@ -508,6 +520,7 @@ export async function checkReadiness(base: string): Promise<Readiness> {
           },
     );
 
+  // Sharing
   if (left.length) checks.push(leftoverCheck(left));
   if (!left.some((l) => l.what === 'picture'))
     checks.push(

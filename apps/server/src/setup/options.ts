@@ -2,15 +2,35 @@ import { z } from 'zod';
 import { kvGet, kvSet } from '../db/app';
 import { providerById } from '../revenue/providers';
 
+/**
+ * What the owner lets their AI do while it sets a site up. Chosen once, on the screen where they approve
+ * their computer, and changeable in Settings → Install. The AI can always do less than this, never more: only
+ * a person, logged in to the dashboard, can allow more.
+ */
 export interface SetupOptions {
+  /** put the tag into the site's code */
   tag: boolean;
+  /** let RankTape through the site's security header */
   csp: boolean;
+  /** connect the payment companies found in the code */
   payments: boolean;
+  /** …except these */
   skipPay: string[];
+  /** optional, only if asked for: one line in the checkout code. Sales already match their visits without it */
   sale: boolean;
+  /** deploy the site once setup is done */
   deploy: boolean;
+  /**
+   * add one small file on the site's own server, where the host allows it, so reads by ChatGPT, Claude and
+   * other AI apps show
+   */
   reads: boolean;
+  /**
+   * the exact command the owner saw and allowed for deploying. The CLI only runs its own, and only if it's
+   * this one
+   */
   deployCommand?: string;
+  /** who chose these, and when */
   by?: string;
   at?: number;
 }
@@ -27,6 +47,10 @@ export const DEFAULT_OPTIONS: SetupOptions = {
 
 const key = (siteId: string) => `setup-options:${siteId}`;
 
+/**
+ * Everything setup keeps for a site: its to-do list, its log, these choices and its last test visit. Removed
+ * with the site.
+ */
 export const setupKeys = (siteId: string) => ({
   todo: `setup-todo:${siteId}`,
   steps: `setup-steps:${siteId}`,
@@ -45,6 +69,7 @@ export async function saveOptions(siteId: string, change: Partial<SetupOptions>,
   return next;
 }
 
+/** Text a computer sent us, made safe to show: one line, no control characters, not too long. */
 const line = (max: number) =>
   z.string().transform((s) =>
     s
@@ -55,19 +80,28 @@ const line = (max: number) =>
 
 const COMMAND = /^[^\x00-\x1f\x7f]{2,160}$/;
 
+/** What the CLI found in the project before signing in, so the owner sees what will happen before saying yes. */
 const PlanBody = z
   .object({
     framework: line(40),
+    /** pages the tag goes into */
     pages: z.number().int().min(0).max(100_000),
+    /** pages that already have it */
     already: z.number().int().min(0).max(100_000),
+    /** pages left alone on purpose: their security header lets nothing load from the internet */
     sealed: z.number().int().min(0).max(100_000),
+    /** files with a security header that needs to let RankTape through */
     csp: z.array(line(160)).max(10),
     payments: z
       .array(z.object({ id: z.string().max(30), key: z.boolean().optional(), checkout: line(160).optional() }))
       .max(10),
+    /** how this project deploys, when it says so somewhere */
     deploy: line(160),
+    /** part of it has to be done by hand */
     manual: z.boolean(),
+    /** the file that would show AI reads ("middleware.js"), or "already" when it's there */
     reads: line(160),
+    /** what the AI asked for. It can suggest; the owner decides */
     ask: z
       .object({
         tag: z.boolean(),
@@ -95,6 +129,10 @@ export function cleanPlan(raw: unknown): Plan | null {
   };
 }
 
+/**
+ * What the approval screen starts with: our defaults, then whatever the AI asked for. Deploying stays off
+ * unless asked.
+ */
 export function startingOptions(plan: Plan | null): SetupOptions {
   const ask = plan?.ask ?? {};
   return {
@@ -108,6 +146,10 @@ export function startingOptions(plan: Plan | null): SetupOptions {
   };
 }
 
+/**
+ * The choices a person makes on a screen. The deploy command is never taken from here: only what the computer
+ * showed.
+ */
 export const OptionsBody = z
   .object({
     tag: z.boolean(),

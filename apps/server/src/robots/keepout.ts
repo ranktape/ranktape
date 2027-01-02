@@ -7,19 +7,43 @@ import { anonName, type AnonName } from '../lib/names';
 import { forgetVisitors, onlineSessions, visitedSince } from '../live/live';
 import { makeKey, PURE, swarmsIn, type Look, type Swarm } from './swarm';
 
+/**
+ * Takes a robot with many names out of every number at once, and puts it back when we were wrong.
+ *
+ * The door (ingest/posing.ts) judges one hit at a time and lets in whatever could be a person. A few minutes
+ * later this looks at a website's visits together (swarm.ts). A robot's visits are lifted out of the tables,
+ * row by row and whole, into `set_aside`: every report reads the same tables, so all of them are right in the
+ * same moment and none needs to know about robots. Nothing is thrown away:
+ *  - the owner says "these are people": the rows go back as they were, and that crowd is never taken again;
+ *  - one of them shows life after all (a tab woken up): all of them go back by themselves, and are judged anew.
+ *
+ * Never half done: the copies are saved and counted before anything is deleted, and a move cut short by a
+ * restart is finished, or taken back, by the next round (`finish`).
+ */
+
 const MIN = 60_000;
 const DAY = 86_400_000;
 const ROUND_MS = MIN;
+/** A move not finished after this long was cut short. */
 const STUCK_MS = 10 * MIN;
+/**
+ * A visit is judged once its page said goodbye and it left the live view; without a goodbye, after this long
+ * in silence.
+ */
 const OVER_MS = 6 * MIN;
 const GOODBYE_MS = MIN / 2;
+/** One website is looked at this often at most. */
 const LOOK_GAP_MS = 2 * MIN;
+/** People and robots are told apart by the last four weeks here; the first look goes back further. */
 const DAYS = 28;
 const FIRST_DAYS = 92;
+/** A busier website is judged on its newest visits. */
 const MOST_VISITS = 30_000;
 const SITES_A_ROUND = 300;
+/** A tab can wake up this long after it was set aside; its visit has ended by then (30 minutes). */
 const WAKES_MS = 2 * 60 * MIN;
 
+/** Quiet is under this much time on the page. */
 export const QUIET_MS = 4000;
 
 const LOOK = `
@@ -64,6 +88,7 @@ const lookOf = (r: LookRow): Look => ({
   os: r.sys,
   w: Number(r.wide),
   entry: r.door,
+  // A tab left open and picked up again came with no trail either, but a hand picked it up.
   bare: r.way === 'direct' && !r.tagged && !r.sender && r.how !== 'reopen',
   quiet: Number(r.seen) === 1 && Number(r.did) === 0 && Number(r.life) === 0 && Number(r.stayed) < QUIET_MS,
 });
@@ -71,6 +96,7 @@ const lookOf = (r: LookRow): Look => ({
 const isOver = (r: Pick<LookRow, 'ended' | 'byes'>, now: number) =>
   Number(r.ended) < now - (Number(r.byes) > 0 ? GOODBYE_MS : OVER_MS);
 
+/** A website's visits, newest first, as the judge wants them. */
 async function looksOf(siteId: string, from: number, now: number): Promise<Look[]> {
   const rows = await query<LookRow>(
     `SELECT site_id AS site, session_id AS sid, ${LOOK} FROM ${EVENTS}
@@ -81,11 +107,13 @@ async function looksOf(siteId: string, from: number, now: number): Promise<Look[
     { site: siteId, from: chTime(from), to: chTime(now + MIN) },
   );
   const online = onlineSessions(siteId);
+  // Quiet can only be said of a visit that is over. One that showed life counts as a person from that moment.
   return rows
     .map((r) => (isOver(r, now) && !online.has(r.sid) ? lookOf(r) : { ...lookOf(r), open: true as const }))
     .filter((v) => !v.quiet || !v.open);
 }
 
+/** Which of these visits pressed something, or left another sign of life in the tables beside the visits. */
 async function alive(siteId: string, looks: Look[]): Promise<Set<string>> {
   const out = new Set<string>();
   for (let i = 0; i < looks.length; i += 2000) {
@@ -97,6 +125,7 @@ async function alive(siteId: string, looks: Look[]): Promise<Set<string>> {
       to: chTime(Math.max(...part.map((v) => v.at)) + DAY),
     };
     const where = `site_id = {site:String} AND ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')} AND session_id IN {sids:Array(String)}`;
+    // A script error, or an email already in the address, is the page's doing, not a hand's.
     const rows = await query<{ sid: string }>(
       `SELECT DISTINCT session_id AS sid FROM ${CLICKS} WHERE ${where} UNION ALL SELECT DISTINCT session_id AS sid FROM ${SIGNALS} WHERE ${where} AND kind NOT IN ('error', 'typed')`,
       params,
@@ -110,6 +139,7 @@ interface RobotRow {
   id: string;
   site_id: string;
   shape: Swarm['shape'];
+  /** moving: on its way out; aside: out of the numbers; people: the owner said so, and they are back */
   state: 'moving' | 'aside' | 'people';
   make: string;
   visits: number;
@@ -138,6 +168,7 @@ const numbers = (r: RobotRow): RobotRow => ({
 });
 const list = (json: string): string[] => JSON.parse(json) as string[];
 
+/** Pure: the robots among these visits, minding what was found and decided here before. */
 export function judge(
   looks: Look[],
   known: Pick<RobotRow, 'state' | 'shape' | 'make' | 'visits' | 'sids'>[],
@@ -147,6 +178,8 @@ export function judge(
   const theirVisits = new Set(people.flatMap((k) => list(k.sids)));
   const theirMakes = new Set(people.filter((k) => k.shape === 'walk').map((k) => k.make));
   const open = looks.filter((v) => !theirVisits.has(v.sid) && !theirMakes.has(makeKey(v)));
+  // A robot we know, back for another page: known at once, as long as no crowd of people has joined its make
+  // since.
   const out: Swarm[] = [];
   const gone = new Set<string>();
   const before = new Map<string, number>();
@@ -176,6 +209,7 @@ export function judge(
   ];
 }
 
+/** Visits that gave themselves away after they were let in, by website: taken out at its next look. */
 const alone = new Map<string, Map<string, number>>();
 export function foundAlone(siteId: string, sessionId: string, now = Date.now()): void {
   if (alone.size > 10_000) return;
@@ -183,6 +217,7 @@ export function foundAlone(siteId: string, sessionId: string, now = Date.now()):
   due.add(siteId);
 }
 
+/** Looks at one website's visits together and sets the robots' aside. Gives how many visits went. */
 export async function lookAt(
   site: Pick<Site, 'id' | 'team_id' | 'domain'>,
   now = Date.now(),
@@ -191,6 +226,7 @@ export async function lookAt(
   let looks = await looksOf(site.id, now - days * DAY, now);
   const caught = alone.get(site.id);
   if (caught) {
+    // Once the visit is over: it is taken out whole.
     const them = looks.filter((v) => caught.has(v.sid) && !v.open);
     looks = looks.filter((v) => !caught.has(v.sid));
     for (const [sid, at] of caught) if (now - at > WAKES_MS || them.some((v) => v.sid === sid)) caught.delete(sid);
@@ -241,6 +277,7 @@ async function lookTogether(
   return n;
 }
 
+/** Where a visit's rows are. Clicks are not among them: a visit with a click is never set aside. */
 const FROM = { events: EVENTS, signals: SIGNALS, arrivals: ARRIVALS } as const;
 type From = keyof typeof FROM;
 const HOURS_AROUND = 2 * 60 * MIN;
@@ -315,6 +352,10 @@ async function setAside(site: Pick<Site, 'id' | 'team_id'>, s: Swarm, now: numbe
   return row.visits;
 }
 
+/**
+ * The second half of a move: every visit has its copy, so the originals go. Without all copies, the move
+ * never was.
+ */
 async function finish(r: RobotRow): Promise<boolean> {
   const [copied] = await query<{ n: number | string }>(
     `SELECT uniqExact(session_id) AS n FROM ${SET_ASIDE} WHERE site_id = {site:String} AND robot = {robot:String} AND from_table = 'events'`,
@@ -333,12 +374,14 @@ async function finish(r: RobotRow): Promise<boolean> {
   return true;
 }
 
+/** The rows go back as they stood. Saved with a token, so a second try after a failure adds nothing twice. */
 async function giveBack(r: RobotRow, now: number, here: ReadonlySet<string> = new Set()): Promise<void> {
   for (const t of Object.keys(FROM) as From[]) {
     const rows = await query<{ was: string }>(
       `SELECT was FROM ${SET_ASIDE} WHERE site_id = {site:String} AND robot = {robot:String} AND from_table = {t:String} ORDER BY ts, session_id, was`,
       { site: r.site_id, robot: r.id, t },
     );
+    // Always under this website: what was kept may have come along from another server.
     const back = rows
       .map(
         (x) => ({ ...(JSON.parse(x.was) as Record<string, unknown>), site_id: r.site_id }) as Record<string, unknown>,
@@ -352,6 +395,7 @@ async function giveBack(r: RobotRow, now: number, here: ReadonlySet<string> = ne
   });
 }
 
+/** "These are people": back into the numbers, and never taken again. Gives how many visits came back. */
 export async function theseArePeople(siteId: string, ids: string[], who: string, now = Date.now()): Promise<number> {
   let n = 0;
   for (const r of await rowsOf(siteId)) {
@@ -364,6 +408,10 @@ export async function theseArePeople(siteId: string, ids: string[], who: string,
   return n;
 }
 
+/**
+ * The website comes home from another server, where its owner said "these are people": so they are here too.
+ * A visit that came along isn't put back a second time.
+ */
 export async function peopleThere(siteId: string, ids: string[], now = Date.now()): Promise<void> {
   for (const r of ids.length ? await rowsOf(siteId) : []) {
     if (!ids.includes(r.id) || r.state !== 'aside') continue;
@@ -376,6 +424,10 @@ export async function peopleThere(siteId: string, ids: string[], now = Date.now(
   }
 }
 
+/**
+ * One of them did something after it was set aside: a person's tab, woken up. All go back, and are judged
+ * anew.
+ */
 async function wake(now: number): Promise<void> {
   const recent = (
     await db.all<RobotRow>(
@@ -402,10 +454,18 @@ async function wake(now: number): Promise<void> {
   }
 }
 
+// the rounds
+
+/** Websites with visits since their last look. */
 const due = new Set<string>();
+/** When each was last looked at, read once. */
 let looked: Map<string, number> | null = null;
 let running = false;
 
+/**
+ * The websites among these where a quiet visit with no trail ended lately: the only ones where there is
+ * something to find.
+ */
 async function withQuiet(siteIds: string[], now: number): Promise<string[]> {
   const rows = await query<{ site: string }>(
     `SELECT DISTINCT site FROM (
@@ -419,6 +479,7 @@ async function withQuiet(siteIds: string[], now: number): Promise<string[]> {
 }
 
 export async function round(now = Date.now()): Promise<number> {
+  // What a restart cut short comes first.
   for (const r of (
     await db.all<RobotRow>("SELECT * FROM robots WHERE state = 'moving' AND found_at < ?", now - STUCK_MS)
   ).map(numbers)) {
@@ -446,6 +507,7 @@ export async function round(now = Date.now()): Promise<number> {
     due.delete(id);
     const site = getSite(id);
     const last = looked.get(id);
+    // Once a day in any case: a crowd that was too small to judge yesterday may be clear today.
     if (!site || (last !== undefined && !quiet.has(id) && !alone.has(id) && now - last < DAY)) continue;
     try {
       n += await lookAt(site, now, last === undefined ? FIRST_DAYS : DAYS);
@@ -459,6 +521,7 @@ export async function round(now = Date.now()): Promise<number> {
       tell('[robots] looking at the visits together', site.domain, e);
     }
   }
+  // Visits still open just now are over by the next round.
   for (const id of batch) if (quiet.has(id) || alone.has(id) || onlineSessions(id).size) due.add(id);
   return n;
 }
@@ -485,7 +548,11 @@ export function startRobots(): () => void {
   };
 }
 
+// what people see
+
+/** One disguise: who we thought it was. */
 export interface Disguise extends AnonName {
+  /** the visitor it was on the live map, so its face is the one people saw */
   id: string;
   at: number;
   country: string;
@@ -495,6 +562,7 @@ export interface Disguise extends AnonName {
   page: string;
 }
 export interface Robot {
+  /** every find of the same robot */
   ids: string[];
   shape: Swarm['shape'];
   visits: number;
@@ -505,10 +573,13 @@ export interface Robot {
   os: string;
   first: number;
   last: number;
+  /** its newest faces, at most 24 */
   faces: Disguise[];
 }
 export interface Robots {
+  /** visits set aside in these dates */
   visits: number;
+  /** and the robots behind them, the biggest first */
   robots: Robot[];
 }
 
@@ -529,11 +600,13 @@ export async function robotsOf(siteId: string, from: number, to: number): Promis
   for (const r of rows) {
     const c = counted.get(r.id);
     if (!c) continue;
+    // One visit, one name: counted, and nothing to unmask.
     if (r.shape === 'alone') {
       single += Number(c.n);
       continue;
     }
     const look = JSON.parse(r.look) as Pick<Robot, 'device' | 'browser' | 'os'>;
+    // The same walker found again on another day is one robot.
     const key = r.shape === 'walk' ? r.make : r.id;
     let one = by.get(key);
     if (!one)
@@ -587,6 +660,7 @@ export async function robotsOf(siteId: string, from: number, to: number): Promis
   return { visits: single + robots.reduce((s, r) => s + r.visits, 0), robots };
 }
 
+/** Hits of set-aside visits, for the receipt: they were let in at the door and taken out later. */
 export async function hitsAside(siteId: string, from: number, to: number): Promise<number> {
   const [r] = await query<{ n: number | string }>(
     `SELECT count() AS n FROM ${SET_ASIDE} WHERE site_id = {site:String} AND from_table = 'events' AND ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')}`,

@@ -3,12 +3,20 @@ import { useTheme } from '../theme';
 import { COUNTRY_CENTERS } from './countryCenters';
 import { WorldMap } from './WorldMap';
 
+/**
+ * A small real globe, as a dotted planet that turns slowly: a dot for each country that sent visitors, sized
+ * by how many, and green dots for people on the site right now. Drag to spin it. The library (cobe) is 16 KB
+ * and draws with the graphics card. It only draws while it's on screen, and falls back to the flat map where
+ * WebGL isn't available.
+ */
+
 type GlobeApi = import('cobe').Globe;
 type Marker = import('cobe').Marker;
 
 const LIVE_GREEN: [number, number, number] = [0.13, 0.77, 0.37];
 const TURN_PER_FRAME = 0.0026;
 
+/** cobe's angles that put a place in the middle of the disc. */
 const facing = (lat: number, lon: number): [number, number] => [
   Math.PI - ((lon * Math.PI) / 180 - Math.PI / 2),
   (lat * Math.PI) / 180,
@@ -51,6 +59,7 @@ function markersFor(
   const most = rows[0]?.[1] ?? 1;
   const places: Marker[] = rows.map(([code, n]) => ({
     location: COUNTRY_CENTERS[code]!,
+    // Log steps: one big country shouldn't make every other dot invisible.
     size: 0.012 + 0.03 * (Math.log1p(n) / Math.log1p(most)),
     color: ink,
   }));
@@ -67,9 +76,13 @@ export function MiniGlobe({
   onPick,
   className = '',
 }: {
+  /** visitors per country (alpha-2) */
   values: Map<string, number>;
+  /** people on the site now, as [longitude, latitude] */
   dots: Array<[number, number]>;
+  /** a country to turn towards */
   focus?: string | null;
+  /** used by the flat map when there's no WebGL */
   onPick?: (code: string) => void;
   className?: string;
 }) {
@@ -92,6 +105,7 @@ export function MiniGlobe({
   const latest = useRef({ values, dots, dark });
   latest.current = { values, dots, dark };
 
+  // Start looking at the country that sent the most visitors, once that's known.
   const biggest = [...values.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const startedAt = useRef<string | null>(null);
   useEffect(() => {
@@ -174,8 +188,10 @@ export function MiniGlobe({
       globe.current?.destroy();
       globe.current = null;
     };
+    // Only once: everything that changes later goes through update().
   }, []);
 
+  // New numbers or a new theme: same globe, new look.
   useEffect(() => {
     const look = palette(dark);
     globe.current?.update({

@@ -25,9 +25,14 @@ import { pathOn } from '../grow/writing';
 
 const THIN = 60;
 const MOST_OTHERS = 7;
+/** In one conversation: enough to see a pattern, short enough to answer in one go. */
 export const CHAT_ROUNDS = 5;
 const OPEN_FOR = 24 * 3_600_000;
 const KEEP = 60;
+/**
+ * A second test of the same question is run against the same pages' words, or before and after can't be
+ * compared.
+ */
 const SAME_TABLE = 7 * 86_400_000;
 
 export class BlindError extends Error {}
@@ -79,6 +84,7 @@ async function openPage(url: string): Promise<BlindPage | { url: string; why: st
   return wordsIn(markdown) < THIN ? { url, why: 'no words on it before its scripts run' } : { url, markdown };
 }
 
+/** The pages real AI answers to this question pointed at, when the site watches it. */
 async function citedFor(site: Site, question: string): Promise<string[]> {
   const rows = await db.all<{ sources: string }>(
     `SELECT a.sources FROM ai_watch w JOIN ai_questions q ON q.id = w.question_id JOIN ai_answers a ON a.question_id = q.id
@@ -100,9 +106,11 @@ interface BlindOpen {
   rounds: Array<{ round: number; prompt: string }>;
   compared_with: number;
   not_read: string[];
+  /** in the new words, but nowhere on the page */
   not_on_your_page?: string[];
 }
 
+/** Starts a test for a connected AI: opens the pages, takes the names off, deals the rounds. */
 export async function openBlind(
   site: Site,
   ask: { page: string; question: string; against?: string[]; words?: string },
@@ -132,6 +140,7 @@ export async function openBlind(
   let missed: string[] = [];
   const own: BlindPage = { url: mine.url, markdown: words ?? mine.markdown, yours: true, names: who.names };
   if (before?.glasses && !ask.against?.length) {
+    // The same words of the same pages as last time, with yours changed.
     pages = before.pages.map((p) => ({ url: p.url, yours: p.yours }));
     const at = pages.findIndex((p) => p.yours);
     glasses = before.glasses.map((g) => (g.page === at ? { page: at, text: pour(question, [own])[0]!.text } : g));
@@ -186,6 +195,7 @@ export async function openBlind(
   };
 }
 
+/** The answers are in: now the letters get their names back. */
 export async function closeBlind(site: Site, id: string, answers: string[], now = Date.now()): Promise<BlindView> {
   const row = await db.get<Row>(
     'SELECT * FROM blind_tests WHERE id = ? AND site_id = ? AND state = ? AND created_at > ?',
@@ -239,6 +249,10 @@ async function finish(
   );
 }
 
+/**
+ * What `ranktape blind` counted on the owner's computer. Checked by us, never trusted: it is drawn on a
+ * screen.
+ */
 export async function keepBlind(site: Site, raw: unknown, now = Date.now()): Promise<BlindView> {
   const b = (raw ?? {}) as { page?: unknown; question?: unknown; before?: unknown; after?: unknown; words?: unknown };
   const question = clean(String(b.question ?? ''), 300);
@@ -248,6 +262,7 @@ export async function keepBlind(site: Site, raw: unknown, now = Date.now()): Pro
     const pages = (x as { pages?: unknown } | null)?.pages;
     if (!Array.isArray(pages) || pages.length < 2 || pages.length > 12) return null;
     const rounds = Array.isArray((pages[0] as Count | undefined)?.parts) ? (pages[0] as Count).parts.length : 0;
+    // A map deals three rounds a question and keeps going when one is lost.
     if (rounds < 2 || rounds > 50) return null;
     const rows = pages.map((p: Partial<Count>, page) => {
       const parts = Array.isArray(p.parts) ? p.parts.map(Number) : [];
@@ -316,6 +331,8 @@ async function lastOf(site: Site, question: string, since: number): Promise<Done
   return row ? (JSON.parse(row.data) as DoneTest) : null;
 }
 
+// for the screen
+
 interface BlindRow {
   url: string;
   yours: boolean;
@@ -335,10 +352,12 @@ export interface BlindView {
   page: string;
   how: 'chat' | 'cli';
   now: BlindRun;
+  /** the first test of this question done the same way, when there is more than one */
   first: BlindRun | null;
   why: Array<{ says: string; fix: string }>;
 }
 
+/** Every question tested, the newest first: how it stands, and how it began. */
 export async function blindTests(site: Site): Promise<BlindView[]> {
   const rows = await db.all<Row>(
     'SELECT * FROM blind_tests WHERE site_id = ? AND state = ? ORDER BY done_at DESC LIMIT ?',
@@ -380,6 +399,10 @@ export async function blindTests(site: Site): Promise<BlindView[]> {
   return [...byQuestion.values()];
 }
 
+/**
+ * What a connected AI is told next, once it has a count. "Win" is what a person would call it: used in as
+ * many rounds as any.
+ */
 export function nextAfter(t: BlindView): string {
   const you = t.now.rows.find((r) => r.yours)!;
   const most = Math.max(...t.now.rows.filter((r) => !r.yours).map((r) => r.picked));

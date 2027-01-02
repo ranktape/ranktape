@@ -1,9 +1,16 @@
 import { OUTSIDE_WORDS } from './rules';
 import { likely, type ToolIdea } from './tools';
 
+/**
+ * The whole request for the owner's AI: one small tool, or one template, from the searches it answers to the
+ * five cases it must get right. Written once here, so the dashboard, the command line and an AI app hand over
+ * the same words.
+ */
+
 const DAY_NAME = (at: number) =>
   new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 const n0 = (n: number) => Math.round(n).toLocaleString('en-US');
+/** Somebody else's words on one line, in curly quotes. */
 const quoted = (s: string, most = 90) => {
   const line = s
     .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\ufeff]/g, ' ')
@@ -13,6 +20,7 @@ const quoted = (s: string, most = 90) => {
   return `“${line.length > most ? `${line.slice(0, most - 1).trimEnd()}…` : line}”`;
 };
 
+/** "late fee calculator" → "/late-fee-calculator" */
 export const pathFor = (name: string): string =>
   `/${name
     .normalize('NFKD')

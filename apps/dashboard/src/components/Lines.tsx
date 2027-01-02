@@ -2,9 +2,17 @@ import type { CSSProperties, ReactNode } from 'react';
 import { RowBar } from './kit';
 import { Short } from './ui';
 
+/**
+ * A list of things and their numbers, one line each: what it is over its bar, and its numbers standing in
+ * columns at the right. It is a table that fits: on a phone only the columns that matter most stay, and
+ * nothing wraps, folds or is cut off. The names of the columns stand over them once, on a screen with room
+ * for them.
+ */
 interface LineCol<T> {
   key: string;
+  /** over the column, on a wide screen */
   head?: string;
+  /** how wide it is, in pixels, and on a phone when that differs. 0: not on a phone */
   w: number;
   phone?: number;
   get: (r: T) => ReactNode;
@@ -36,20 +44,27 @@ export function Lines<T>({
   rows: T[];
   id: (r: T) => string;
   name: (r: T) => ReactNode;
+  /** one more thing about it, beside the name; not on a phone */
   note?: (r: T) => ReactNode;
   icon?: (r: T) => ReactNode;
+  /** how long its bar is, of 100; and how long it was before */
   bar?: (r: T) => number;
   was?: (r: T) => number | undefined;
   hue?: string | ((r: T) => string);
   cols: Array<LineCol<T>>;
   onOpen?: (r: T) => void;
   isOpen?: (r: T) => boolean;
+  /** what opens under the line that is open */
   body?: (r: T) => ReactNode;
+  /** a button of its own beside the line: copy, edit */
   side?: (r: T) => ReactNode;
   title?: (r: T) => string | undefined;
+  /** this many, and the rest behind "See all" */
   first?: number;
+  /** what the names are, over them */
   head?: string;
   mono?: boolean;
+  /** the name is a question or a title: on a phone it may take two lines */
   wrap?: boolean;
   empty?: ReactNode;
 }) {

@@ -7,6 +7,7 @@ test('a key gets its burst at once, then waits for the refill', () => {
   expect([r.take('a', 1, t), r.take('a', 1, t), r.take('a', 1, t)]).toEqual([true, true, true]);
   expect(r.take('a', 1, t)).toBe(false);
   expect(r.retryAfter('a')).toBe(1);
+  // One token a second comes back, never more than the burst.
   expect(r.take('a', 1, t + 1000)).toBe(true);
   expect(r.take('a', 1, t + 1000)).toBe(false);
   expect([
@@ -46,11 +47,15 @@ test('has() says whether a call would get through, without using it up', () => {
 });
 
 test('a clock that steps back never locks a key out', () => {
+  // A server's clock can be set back (time sync), and a test's fake clock can run an hour ahead and come
+  // back. The time between two calls is then below zero, and must count as none, not as a debt of tokens that
+  // takes as long to repay.
   const r = new RateLimiter(600, 20);
   const t = 1_000_000_000;
   expect(r.take('ip', 1, t + 3_600_000)).toBe(true);
   expect(r.has('ip', t)).toBe(true);
   expect(r.take('ip', 1, t)).toBe(true);
+  // From the stepped-back time on, the refill runs as it should.
   for (let i = 0; i < 598; i++) r.take('ip', 1, t);
   expect(r.take('ip', 1, t)).toBe(false);
   expect(r.take('ip', 1, t + 1000)).toBe(true);

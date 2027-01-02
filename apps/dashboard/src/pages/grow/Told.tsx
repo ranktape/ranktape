@@ -7,6 +7,10 @@ import { useApp } from '../../context';
 import { timeAgo } from '../../format';
 import { useLiveEvent } from '../../live';
 
+/**
+ * What the owner told their AI in an interview (grow/interview.ts), in their own words, with a way to take
+ * each back. Nothing stands here until there is an answer: the AI asks, the owner only reads.
+ */
 interface Told {
   id: string;
   ask: string;

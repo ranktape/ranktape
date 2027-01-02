@@ -110,7 +110,7 @@ describe('short-link routing', () => {
     expect(params(decorate('https://acme.com/in/pricing', link, 'lnk1.abc', own))).toEqual({
       utm_source: 'reddit',
       utm_medium: 'social',
-      omh_c: 'lnk1.abc',
+      rt_c: 'lnk1.abc',
     });
     expect(decorate('https://apps.apple.com/app/acme/id1', link, 'lnk1.abc', own)).toBe(
       'https://apps.apple.com/app/acme/id1',
@@ -150,7 +150,7 @@ describe('short links end to end', () => {
     expect(res.status).toBe(302);
     const to = new URL(res.headers.get('location')!);
     expect(to.pathname).toBe('/pricing');
-    expect(to.searchParams.get('omh_c')).toMatch(/\.[a-z0-9]+$/i);
+    expect(to.searchParams.get('rt_c')).toMatch(/\.[a-z0-9]+$/i);
     expect(linkClickBuffer.size).toBe(before + 1);
   });
 
@@ -160,7 +160,7 @@ describe('short links end to end', () => {
       await open(`/l/${code}`, UA, 'HEAD'),
     ]) {
       expect(r.status).toBe(302);
-      expect(new URL(r.headers.get('location')!).searchParams.has('omh_c')).toBe(false);
+      expect(new URL(r.headers.get('location')!).searchParams.has('rt_c')).toBe(false);
     }
   });
 

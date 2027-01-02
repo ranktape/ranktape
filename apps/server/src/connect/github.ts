@@ -7,11 +7,21 @@ import { serverKey, setServerKey } from '../ops/keys';
 import { integrationFor, saveIntegration, setIntegrationStatus } from '../revenue/integrations';
 import { giveBackGrant, hostOf, signinNet, type App, type Grant } from './signin';
 
+/**
+ * GitHub in one press: every release that goes live, with its commit, from any host that tells GitHub about
+ * it (Vercel, Cloudflare Pages, Render, Railway, GitHub's own Actions). So "what changed that day?" has an
+ * answer without a line of code on the site.
+ *
+ * Our app there may see one thing: deployments. It can't open a file, an issue or a commit's contents, and it
+ * can't write anything. After the owner picks the repository we hand their sign-in straight back and keep no
+ * key at all: GitHub tells us about releases by itself, each message signed (X-Hub-Signature-256).
+ */
 export const GITHUB_APP: App = {
   id: 'github',
   name: 'GitHub',
   authorize: 'https://github.com/login/oauth/authorize',
   token: 'https://github.com/login/oauth/access_token',
+  // Fixed on the app itself.
   scopes: [],
   says: 'form',
   client: () => {
@@ -35,6 +45,10 @@ export const GITHUB_APP: App = {
 
 const say = (siteId: string) => publish(siteId, 'grow', { type: 'connect', id: 'github' });
 
+/**
+ * GitHub's page where the owner says which repositories our app may hear from. It sends them back with our
+ * state.
+ */
 export const installPage = (state: string): string =>
   `https://github.com/apps/${encodeURIComponent(serverKey('github_slug') ?? '')}/installations/new?state=${encodeURIComponent(state)}`;
 
@@ -53,6 +67,7 @@ async function ask<T>(access: string, path: string): Promise<T> {
 }
 
 interface Repo {
+  /** `installation:repository`, GitHub's own two numbers: what a signed message names */
   id: string;
   name: string;
   host: string;
@@ -60,6 +75,7 @@ interface Repo {
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
+/** Every repository this person let our app hear from. Null: they haven't put the app anywhere yet. */
 async function reposOf(access: string): Promise<Repo[] | null> {
   const { installations = [] } = await ask<{ installations?: Array<{ id?: unknown }> }>(
     access,
@@ -86,6 +102,7 @@ async function reposOf(access: string): Promise<Repo[] | null> {
       );
     }),
   );
+  // The one worked on last first: it is most likely the one they came for.
   return lists
     .flat()
     .sort((a, b) => b.at.localeCompare(a.at))
@@ -103,6 +120,10 @@ async function link(siteId: string, repo: string, now = Date.now()): Promise<voi
   );
 }
 
+/**
+ * Back from GitHub signed in. False: our app isn't on any of their repositories yet, so they pick that on
+ * GitHub next.
+ */
 export async function saveGithubSignIn(site: Site, grant: Grant, by: string): Promise<boolean> {
   try {
     const repos = await reposOf(grant.access);
@@ -129,6 +150,7 @@ export async function saveGithubSignIn(site: Site, grant: Grant, by: string): Pr
     say(site.id);
     return true;
   } finally {
+    // Everything we needed to ask has been asked.
     await giveBackGrant(GITHUB_APP, grant);
   }
 }
@@ -177,9 +199,11 @@ interface Hook {
 
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
 
+/** Whether a release is what visitors see: GitHub's own mark, or the name every host gives its live place. */
 const isLive = (d: NonNullable<Hook['deployment']>): boolean =>
   d.production_environment === true || /^(production|prod|live|main|github-pages)\b/i.test(text(d.environment, 100));
 
+/** One signed message from GitHub. */
 export async function takeGithub(
   raw: string,
   event: string | undefined | null,
@@ -259,16 +283,26 @@ export async function takeGithub(
   return { status: 200, saved, note: `release for ${links.length} site(s)` };
 }
 
+/** An account's name on GitHub: letters and numbers with single dashes between them, 39 at most. */
 const ACCOUNT = /^(?=.{1,39}$)[a-z\d]+(?:-[a-z\d]+)*$/i;
 
+/**
+ * GitHub's page that makes our app inside the company's own account there. GitHub shows an app's maker to
+ * everyone who connects it, so there is no way here to make it under a person's name. Null: that can't be an
+ * account's name.
+ */
 export const makePage = (company: string, state: string): string | null =>
   ACCOUNT.test(company)
     ? `https://github.com/organizations/${company}/settings/apps/new?state=${encodeURIComponent(state)}`
     : null;
 
+/**
+ * What our app is, as GitHub reads it. The owner of this server sees every line of it on GitHub before saying
+ * yes.
+ */
 export const githubManifest = () => ({
   name: 'RankTape',
-  url: 'https://ranktape.com',
+  url: config.appUrl,
   description: 'Puts every release on your traffic chart. Sees deployments only: never your code.',
   hook_attributes: { url: `${config.appUrl}/api/github/webhook`, active: true },
   redirect_url: `${config.appUrl}/api/auth/apps/github/made`,
@@ -279,6 +313,10 @@ export const githubManifest = () => ({
   default_events: ['deployment_status'],
 });
 
+/**
+ * GitHub made the app: keep what signing in and checking its messages need. Its private key is not kept:
+ * nothing uses it.
+ */
 export async function keepGithubApp(code: string): Promise<void> {
   if (!/^[A-Za-z0-9_-]{8,200}$/.test(code)) throw new Error('GitHub sent back no code.');
   const res = await signinNet.fetch(`https://api.github.com/app-manifests/${code}/conversions`, {

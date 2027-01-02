@@ -8,6 +8,8 @@ const { askedSift, bitsOf, spanOf } = await import('./sift');
 const { buildServer } = await import('../mcp/server');
 const { LENSES, lensHolds, usualOf } = await import('@ranktape/shared/src/sift');
 
+/** What the sieve is asked, and by whom. */
+
 const stamp = Date.now().toString(36);
 const user = await createUser({
   email: `sift-${stamp}@example.com`,
@@ -38,6 +40,7 @@ describe('what is asked', () => {
     ).toEqual({ lenses: ['buy', 'long'], has: ['invoice', 'gst'], formula: '^how', days: 28 });
     expect(askedSift({})).toEqual({ lenses: [] });
     expect(askedSift({ sift: 'nonsense', say: '   ' })).toEqual({ lenses: [] });
+    // Days asked for beside the words win over nothing said, and words win over nothing asked.
     expect(askedSift({ say: 'questions', days: 480 }).days).toBe(480);
   });
 
@@ -82,6 +85,8 @@ describe('who may ask', () => {
     await buildServer({ kind: 'user', user, token: '' }).connect(a);
     const client = new Client({ name: 'sift-test', version: '1' });
     await client.connect(b);
+    // How many of the six it is shown come before this one: with "search console" in the words, the
+    // connection's own tools do.
     for (const [words, before] of [
       ['search console regex', 5],
       ['long questions people ask', 0],

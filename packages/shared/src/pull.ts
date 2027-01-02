@@ -1,14 +1,35 @@
+/**
+ * Pull the tape to say yes.
+ *
+ * Some answers matter more than others: letting an AI into your account, keeping your place in a line. A
+ * button says yes to a stray click. This takes a hand that means it, and gives something back: the tape comes
+ * out of the left edge with the answer printed on it, and lies there.
+ *
+ * One piece for three places (the dashboard, the approval page the server writes itself, the website), so it
+ * feels the same everywhere. `pullTape` uses nothing from outside itself, because the server prints its
+ * source into a page that loads no files. Nobody has to drag: Enter and Space pull it, a screen reader's
+ * press does, and after a tap that didn't pull, a plain button to press appears under it. Where the answer is
+ * a light one (joining a list), `tap` lets a press anywhere on it do the pulling.
+ */
+
+/**
+ * What the piece is made of. `say` is what to do ("Pull to allow"), `word` is what the tape says once it is
+ * out.
+ */
 export function pullHtml(o: { say: string; word: string; press?: string; id?: string }): string {
   const e = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   return `<div class="pull"${o.id ? ` id="${e(o.id)}"` : ''}><div class="pull-track"><span class="pull-say" aria-hidden="true">${e(o.say)}</span><div class="pull-tape"><span class="pull-word" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>${e(o.word)}</span><button type="button" class="pull-hand" aria-label="${e(o.say.replace(/^pull to /i, '').replace(/^./, (c) => c.toUpperCase()))}"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button></div></div><button type="button" class="pull-press" hidden>${e(o.press ?? 'Or just press here')}</button></div>`;
 }
 
 export interface Pull {
+  /** pull it from outside: someone pressed Enter in the field above it */
   go: () => void;
+  /** the answer didn't go through: the tape goes back in, ready to be pulled again */
   back: () => void;
   stop: () => void;
 }
 
+/** Bring one to life. `pulled` runs once, when the tape is all the way out. */
 export function pullTape(root: HTMLElement, pulled: () => void, o: { tap?: boolean } = {}): Pull {
   const track = root.querySelector<HTMLElement>('.pull-track')!;
   const hand = root.querySelector<HTMLElement>('.pull-hand')!;
@@ -28,6 +49,7 @@ export function pullTape(root: HTMLElement, pulled: () => void, o: { tap?: boole
   const measure = () => {
     far = Math.max(1, track.clientWidth - hand.offsetWidth);
   };
+  /** To `to` on a spring that never overshoots, starting at the speed the hand let go with. */
   const glide = (to: number, then?: () => void) => {
     cancelAnimationFrame(frame);
     if (calm) {
@@ -88,6 +110,7 @@ export function pullTape(root: HTMLElement, pulled: () => void, o: { tap?: boole
     x = Math.min(far, Math.max(0, e.clientX - from));
     if (x > 6) moved = true;
     paint();
+    // All the way out: it catches there, no need to let go.
     if (x >= far - 1) {
       from = null;
       delete root.dataset.pulling;
@@ -102,6 +125,7 @@ export function pullTape(root: HTMLElement, pulled: () => void, o: { tap?: boole
     letGo = e.timeStamp;
     delete root.dataset.pulling;
     if (done) return;
+    // Where the hand was heading, not only where it let go: a quick flick is a yes too.
     if (e.type === 'pointerup' && x + speed * 140 > far * 0.72) {
       all();
       return;
@@ -111,16 +135,19 @@ export function pullTape(root: HTMLElement, pulled: () => void, o: { tap?: boole
       return;
     }
     if (!moved) {
+      // A tap: show which way it goes, and offer a button to anyone who can't pull.
       if (press) press.hidden = false;
       speed = 0.9;
       root.dataset.hint = '';
     }
     glide(0);
   };
+  // Enter, Space and a screen reader's press arrive as a click no pointer made.
   const click = (e: MouseEvent) => {
     if (e.detail === 0) all();
   };
 
+  /** A press on the slot beside the tape. Not the click a browser adds when a pull is let go over the slot. */
   const beside = (e: MouseEvent) => {
     if (!hand.contains(e.target as Node) && e.timeStamp - letGo > 80) all();
   };
@@ -154,6 +181,10 @@ export function pullTape(root: HTMLElement, pulled: () => void, o: { tap?: boole
   };
 }
 
+/**
+ * How it looks: satin black tape with a folded corner that shows its green back. Whoever uses it can set
+ * --pull-track (the slot it lies in), --pull-tape, --pull-on and --pull-fold.
+ */
 export const PULL_CSS = `
 .pull-track{--pull-hand:60px;position:relative;height:60px;overflow:hidden;border-radius:16px;background:var(--pull-track,#f3f3f1);-webkit-user-select:none;user-select:none}
 .pull-say{position:absolute;inset:0 16px 0 var(--pull-hand);display:grid;place-items:center;font-size:17px;font-weight:500;color:var(--pull-say,#565b58)}

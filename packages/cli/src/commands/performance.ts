@@ -10,6 +10,7 @@ const WIDE = 60;
 const n = (x: number) => x.toLocaleString('en-US');
 const signed = (p: number) => (p > 0 ? green(`+${p.toFixed(1)}`) : p < 0 ? red(`−${Math.abs(p).toFixed(1)}`) : '');
 
+/** 10, 100, 1k … under the bar, each where that many people would end. */
 function marks(): string {
   let line = '';
   for (const [dp, word] of [
@@ -28,6 +29,7 @@ function marks(): string {
 }
 
 export function performanceLines(p: Performance, o: { site?: string; byWay?: boolean; note?: string } = {}): string[] {
+  // What chance alone makes with so few people is no move: then no point of it is shown.
   const g = p.grown?.sure ? p.grown : null;
   const moved = g && g.points !== 0 ? `${g.points > 0 ? green('▲') : red('▼')} ${signed(g.points)}   ` : '';
   const out = [
@@ -70,6 +72,7 @@ const number = (a: Args, name: string): number | null => {
   return Math.round(x);
 };
 
+/** From two numbers you already have, from any tool: the people of the last 28 days, and of the 28 before. */
 function fromNumbers(people: number, before: number | null): Performance {
   const only = (x: number) => ({ search: 0, ai: 0, links: 0, name: x });
   return {
@@ -91,6 +94,7 @@ async function fromLogs(files: string[], own: string): Promise<{ p: Performance;
     if (!existsSync(path)) throw new CliError(`There is no file ${path}.`);
     const raw = createReadStream(path);
     const zip = path.endsWith('.gz') ? raw.pipe(createGunzip()) : null;
+    // A pipe doesn't hand its reader the error of the file behind it.
     await new Promise<void>((done, fail) => {
       raw.on('error', fail);
       zip?.on('error', fail);
@@ -109,6 +113,11 @@ async function fromLogs(files: string[], own: string): Promise<{ p: Performance;
   return { p: count.result(), count };
 }
 
+/**
+ * ranktape dp [site] [--log access.log,access.log.1.gz] [--people 1200 --before 800] [--json] Domain
+ * Performance: how many people a domain brings by itself. From the dashboard this folder is connected to,
+ * from a server's log (read here, sent nowhere), or from numbers you have.
+ */
 export async function performanceCommand(a: Args): Promise<void> {
   const site = a._[0] ? bareDomain(a._[0]) : bareDomain(readProject().url ?? '');
   const people = number(a, 'people');

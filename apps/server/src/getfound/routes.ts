@@ -30,8 +30,14 @@ import { noteAsked } from './asks';
 import { mapView, turn } from './map';
 import { analyticsToo } from '../connect/connect';
 
+/** Grow → Connect's four steps, for the screen and for the owner's AI. */
 export const foundRoutes = new Hono<AppEnv>();
 
+/**
+ * GET /api/google-file?site=example.com&file=google1234.html: is this the file Google gave for this website?
+ * The owner's WordPress plugin asks, so it can answer Google itself. It says yes only to somebody who has the
+ * name already, and the name is made to be put on the site for anybody to read.
+ */
 export const proofRoutes = new Hono<AppEnv>();
 proofRoutes.get('/', async (c) => {
   if (!limits.proof.take(clientIp(c) || 'unknown'))
@@ -45,12 +51,15 @@ proofRoutes.get('/', async (c) => {
 
 const connectTab = (domain: string, result?: string) =>
   `${config.appUrl}/?site=${encodeURIComponent(domain)}&view=grow&tab=connect${result ? `&connect=${encodeURIComponent(result)}` : ''}`;
+/** The link the owner's AI sends: it opens the Connect screen, which goes straight to Google's sign-in. */
 export const signInLink = (domain: string) => `${connectTab(domain)}&found=google`;
 
+/** Looking at the live site (a file, the home page, DNS) and maybe asking Google: a few a minute per site. */
 function takeCheck(site: Site): boolean {
   return limits.found.take(`found:${site.id}`);
 }
 
+/** A sitemap built from scratch opens pages nothing has opened yet; one built in the last ten minutes is free. */
 async function sitemapFor(site: Site) {
   const hit = cachedSitemap(site.id);
   if (hit) return hit;
@@ -59,6 +68,7 @@ async function sitemapFor(site: Site) {
   return buildSitemap(site);
 }
 
+/** Back from Google's sign-in that asked to add and prove the site. */
 googleModes.set('gsc-found', async (c, tokens, data) => {
   const site = getSite(String(data.siteId ?? ''));
   const p = c.get('principal');
@@ -89,12 +99,14 @@ foundRoutes.get('/:site/found', async (c) => {
   return c.json(await foundStatus(site, { admin: ROLE_RANK[role] >= ROLE_RANK.admin }));
 });
 
+/** The map we keep for this site, and where each of its pages is in Google. */
 foundRoutes.get('/:site/found/map', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   if (!c.get('principal')) throw new HttpError(403, 'This is not part of shared dashboards.');
   return c.json(await mapView(site));
 });
 
+/** "Look again": a round now, for someone who just changed something. */
 foundRoutes.post('/:site/found/map', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   if (!limits.foundSitemap.take(`found-map:${site.id}`))
@@ -103,21 +115,28 @@ foundRoutes.post('/:site/found/map', async (c) => {
   return c.json(await mapView(site));
 });
 
+/** The owner opened Google on one of their pages, to press Request indexing there. */
 foundRoutes.post('/:site/found/asked', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   const { path } = z.object({ path: z.string().min(1).max(2000) }).parse(await readJson(c));
+  // Only a page of theirs that is on the list now, so nothing else is ever written down.
   if (!(await mapView(site))?.ask?.now.some((p) => p.path === path))
     throw new HttpError(404, 'That page isn’t on the list any more.', 'not_found');
   await noteAsked(site, path);
   return c.json(await mapView(site));
 });
 
+/**
+ * Google's consent screen, asking to add and prove this site. Only asked for when someone presses Add to
+ * Google.
+ */
 foundRoutes.get('/:site/found/google', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   if (!googleEnabled()) throw new HttpError(404, 'Google is not set up on this server (GOOGLE_CLIENT_ID).');
   const p = c.get('principal');
   if (p?.kind !== 'user') throw new HttpError(403, 'Add the site to Google from the dashboard.');
   const i = await integrationFor(site.id, 'gsc');
+  // Connected before Google was asked for everything at once: `again` asks for the rest.
   if (i?.has_secret && i.config.property && c.req.query('again') !== '1')
     return c.redirect(connectTab(site.domain, 'gsc'));
   const { verifier, challenge } = pkcePair();
@@ -127,6 +146,7 @@ foundRoutes.get('/:site/found/google', async (c) => {
   return c.redirect(googleAuthUrl({ state, challenge, scopes: ONE_YES, offline: true, loginHint: p.user.email }));
 });
 
+/** The owner (or their AI) added the proof: look for it on the live site, then let Google see it. */
 foundRoutes.post('/:site/found/check', async (c) => {
   const { site, role } = await siteAccess(c, c.req.param('site'), 'admin');
   if (!takeCheck(site)) throw new HttpError(429, 'Checked a moment ago. Try again in a few seconds.');
@@ -143,6 +163,7 @@ foundRoutes.post('/:site/found/check', async (c) => {
   }
 });
 
+/** "I deployed the sitemap": see it live, read it, and send it to Google and IndexNow. */
 foundRoutes.post('/:site/found/sitemap/check', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   if (!takeCheck(site)) throw new HttpError(429, 'Checked a moment ago. Try again in a few seconds.');
@@ -160,6 +181,7 @@ foundRoutes.get('/:site/found/sitemap.xml', async (c) => {
   });
 });
 
+/** Google's file, ready to drop in the site's top folder. */
 foundRoutes.get('/:site/found/proof-file', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   const file = proofOf(await integrationFor(site.id, 'gsc'))?.file;
@@ -171,6 +193,7 @@ foundRoutes.get('/:site/found/proof-file', async (c) => {
   });
 });
 
+/** The owner imported the site into Bing Webmaster Tools. */
 foundRoutes.post('/:site/found/bing', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   try {

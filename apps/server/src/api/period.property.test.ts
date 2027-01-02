@@ -2,6 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import * as fc from 'fast-check';
 import { bucketKeys, dayCount, localDateKey, localMidnight, resolvePeriod, startOfLocalDay } from './period';
 
+/**
+ * A visit belongs to the day it happened on in the site's own time zone, whatever the zone and on the days
+ * the clocks change. Zones picked for their traps: half and quarter hours (India, Nepal, Chatham,
+ * Newfoundland), half-hour daylight saving (Lord Howe), clocks that change at midnight (Santiago, Havana,
+ * Asunción, Beirut), a whole day skipped (Apia, 2011), and the far edges of the date line (Kiritimati +14,
+ * Pago Pago -11).
+ */
 const ZONES = [
   'UTC',
   'America/New_York',
@@ -24,10 +31,16 @@ const ZONES = [
   'Asia/Tehran',
 ];
 const DAY = 86_400_000;
+/**
+ * Samoa went from 29 to 31 December 2011: the 30th never was. Random dates land in that week about once in 25
+ * runs, so the moments around it are tried every time: the first of the 31st, later that day, the last day
+ * the lost one is still among the 7 dates, and the day after.
+ */
 const LOST = '2011-12-30';
 const APIA = ['2011-12-30T10:00:00Z', '2011-12-30T20:00:00Z', '2012-01-05T00:00:00Z', '2012-01-06T00:00:00Z'].map((t) =>
   Date.parse(t),
 );
+/** The day and hour of a moment, read straight from the zone database (not through period.ts), and quick. */
 const formats = new Map<string, Intl.DateTimeFormat>();
 const fmt = (tz: string) => {
   let f = formats.get(tz);
@@ -82,6 +95,7 @@ describe("days in the site's time zone (fast-check)", () => {
   test('Santiago, 5 Sep 2027: the clocks jump from midnight to 1 am, so the day starts at 1 am', () => {
     const start = localMidnight(2027, 9, 5, 'America/Santiago');
     expect(start.toISOString()).toBe('2027-09-05T04:00:00.000Z');
+    // 23:30 on the 4th is the 4th's, not the 5th's
     expect(startOfLocalDay(new Date('2027-09-05T03:30:00Z'), 'America/Santiago').toISOString()).toBe(
       '2027-09-04T04:00:00.000Z',
     );
@@ -95,7 +109,10 @@ describe("days in the site's time zone (fast-check)", () => {
         const start = startOfLocalDay(at, tz);
         expect(start.getTime()).toBeLessThanOrEqual(t);
         expect(localDateKey(start, tz)).toBe(localDateKey(at, tz));
+        // the moment before belongs to the day before
         expect(localDateKey(new Date(start.getTime() - 1), tz)).not.toBe(localDateKey(at, tz));
+        // a day is 23 to 25 hours long, or 0 when a zone skipped it (Apia, 30 December 2011): never anything
+        // else
         const [y, m, d] = localDateKey(at, tz).split('-').map(Number) as [number, number, number];
         const next = localMidnight(y, m, d + 1, tz).getTime();
         expect(next).toBeGreaterThan(t);
@@ -117,23 +134,30 @@ describe("days in the site's time zone (fast-check)", () => {
           fc.pre(oneDayAtATime(t, tz));
           const p = resolvePeriod(key, tz, new Date(t));
           const keys = bucketKeys(p);
+          // "this month" at the very first moment of the 1st has no moment in it yet
           if (p.to.getTime() <= p.from.getTime()) return void expect(keys).toEqual([]);
           expect([...keys].sort()).toEqual(keys);
           expect(new Set(keys).size).toBe(keys.length);
+          // a short period is drawn by the hour: every local hour in it, counted a quarter-hour at a time
+          // (Nepal is +5:45)
           if (p.interval === 'hour') {
             const hours = new Set<string>();
             for (let x = p.from.getTime(); x < p.to.getTime(); x += 900_000) hours.add(hourOf(x, tz));
             hours.add(hourOf(p.to.getTime() - 1, tz));
             return void expect(keys).toEqual([...hours].sort());
           }
+          // any moment in the period falls on one of its days, so the days add up to the whole
           for (const s of spots) {
             const at = new Date(p.from.getTime() + Math.floor(s * (p.to.getTime() - p.from.getTime() - 1)));
             expect(keys).toContain(localDateKey(at, tz));
           }
+          // and nothing else: counted another way, an hour at a time (every day is at least 23 hours long)
           const days = new Set<string>();
           for (let x = p.from.getTime(); x < p.to.getTime(); x += 3_600_000) days.add(dayOf(x, tz));
           days.add(dayOf(p.to.getTime() - 1, tz));
           expect(keys).toEqual([...days].sort());
+          // "7 days" is today's date and the 6 before it. One less at exactly midnight, when today has no
+          // moment yet, and one less when the date Samoa skipped is among them.
           if (key === '7d') {
             const today = dayOf(t, tz);
             const first = new Date(Date.parse(today) - 6 * DAY).toISOString().slice(0, 10);
@@ -156,6 +180,8 @@ describe("days in the site's time zone (fast-check)", () => {
         const p = resolvePeriod('yesterday', tz, new Date(t));
         expect(p.to.getTime()).toBe(startOfLocalDay(new Date(t), tz).getTime());
         const hours = (p.to.getTime() - p.from.getTime()) / 3_600_000;
+        // on 31 December 2011 in Samoa, yesterday is the day that never was: nothing in it, not the 29th's
+        // visits
         if (tz === 'Pacific/Apia' && dayOf(t, tz) === '2011-12-31') return void expect(hours).toBe(0);
         expect(hours >= 23 && hours <= 25).toBe(true);
         expect(localDateKey(new Date(p.to.getTime() - 1), tz)).toBe(localDateKey(p.from, tz));

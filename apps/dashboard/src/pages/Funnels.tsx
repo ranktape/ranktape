@@ -13,6 +13,7 @@ import { Lines } from '../components/Lines';
 import { Button, Card, Confirm, Drawer, IconButton, Input, Seg, Select, Spinner, Status } from '../components/ui';
 
 interface Step {
+  /** a moment is one RankTape knows by itself: nobody has to say what the site calls it */
   kind: 'page' | 'event' | 'goal' | 'moment';
   match: string;
   label?: string;
@@ -56,6 +57,7 @@ const MOMENTS: Array<[string, string]> = [
   ['checkout', 'Opened the checkout'],
   ['paid', 'Paid'],
 ];
+/** The address of the path that finds itself, beside the ids of the kept ones. */
 const TO_MONEY = 'money';
 const NEW = 'new';
 const BREAKDOWNS: Array<[string, string]> = [
@@ -75,6 +77,7 @@ export default function Funnels() {
   const pages = useData<{ base: string; pages: string[] }>(`${base}/links/pages`);
   const events = useData<Row[]>(`${base}/breakdown?dim=event&limit=50&period=90d`);
   const goals = useData<{ goals: Array<{ id: string; name: string }> }>(`${base}/goals?period=30d`);
+  // The way from a visit to the money, drawn from what happens on the site (server: analytics/found.ts).
   const found = useData<{ steps: Step[] | null; window: Win }>(`${base}/funnels/found`);
   const money = found.data?.steps ?? null;
   const asked = route.params.funnel;
@@ -90,6 +93,7 @@ export default function Funnels() {
   const [del, setDel] = useState<Saved | null>(null);
   const [editing, setEditing] = useState(false);
 
+  // Starting point: an opened funnel, else a smart template from this site's pages and events.
   const template = useMemo<Step[]>(() => {
     const ps = pages.data?.pages ?? [];
     const evs = (events.data ?? []).map((e) => e.name);
@@ -106,6 +110,7 @@ export default function Funnels() {
     return out;
   }, [pages.data, events.data]);
 
+  // "Turn this path into a funnel" from Journeys arrives as ?steps=["/a","/b"].
   const fromPath = route.params.steps;
   useEffect(() => {
     if (!fromPath) return;
@@ -132,8 +137,12 @@ export default function Funnels() {
     } else if (!steps.length && pages.data && events.data && (found.data || found.error)) {
       setSteps(template);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, saved.data, template, found.data, found.error]);
 
+  // The first steps come from what the site really has: until they stand here, nothing is asked of anyone.
+  // There are always two or more once they are, so none at all means "on the way", also in the moment between
+  // the answers and the steps.
   const waiting = !steps.length;
   const valid =
     steps.length >= 2 && steps.every((s) => s.match.trim() && (s.kind !== 'page' || s.match.startsWith('/')));
@@ -404,7 +413,7 @@ export default function Funnels() {
                   <Input
                     value={s.match}
                     onChange={(e) => update(i, { match: e.target.value, label: undefined })}
-                    list={s.kind === 'page' ? 'omh-funnel-pages' : 'omh-funnel-events'}
+                    list={s.kind === 'page' ? 'rt-funnel-pages' : 'rt-funnel-events'}
                     placeholder={s.kind === 'page' ? '/pricing or /blog/*' : 'Signup'}
                     aria-label={`Step ${i + 1} ${s.kind}`}
                     className="w-full font-mono text-xs"
@@ -414,12 +423,12 @@ export default function Funnels() {
             </li>
           ))}
         </ol>
-        <datalist id="omh-funnel-pages">
+        <datalist id="rt-funnel-pages">
           {(pages.data?.pages ?? []).map((p) => (
             <option key={p} value={p} />
           ))}
         </datalist>
-        <datalist id="omh-funnel-events">
+        <datalist id="rt-funnel-events">
           {(events.data ?? []).map((e) => (
             <option key={e.name} value={e.name} />
           ))}

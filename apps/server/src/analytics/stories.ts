@@ -8,6 +8,7 @@ import { OPENED_PAGE } from './counted';
 
 type IntentKind = 'price' | 'compare' | 'start' | 'help' | 'learn' | 'brand';
 
+/** English words only, for now. Checked in this order: "clipfen pricing" is about the price, not the name. */
 const INTENT_WORDS: Array<[IntentKind, RegExp]> = [
   [
     'price',
@@ -31,6 +32,10 @@ const INTENT_WORDS: Array<[IntentKind, RegExp]> = [
   ],
 ];
 
+/**
+ * The words that mean this product by name: its name, squashed ("Clip Fen" → "clipfen"), and its domain's
+ * first part.
+ */
 export function brandWords(site: Pick<Site, 'name' | 'domain'>): string[] {
   const out = new Set<string>();
   const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -41,6 +46,7 @@ export function brandWords(site: Pick<Site, 'name' | 'domain'>): string[] {
   return [...out];
 }
 
+/** What one search, or one button's words, is about. null when it says nothing we can read. */
 export function intentOf(text: string, brand: string[] = []): IntentKind | null {
   const t = ` ${text.toLowerCase().replace(/\s+/g, ' ').trim()} `;
   for (const [kind, words] of INTENT_WORDS) if (words.test(t)) return kind;
@@ -50,21 +56,32 @@ export function intentOf(text: string, brand: string[] = []): IntentKind | null 
 }
 
 export interface IntentEvidence {
+  /** a search people typed, or the words on a button they pressed */
   text: string;
   from: 'search' | 'click';
+  /** clicks from Google for a search, people for a button */
   n: number;
 }
 
 export interface Intent {
   kind: IntentKind;
+  /** of everything we could read, the share that points here */
   share: number;
+  /** 'clear' when most of it points one way and enough people stand behind it */
   sure: 'clear' | 'mixed';
+  /** the two or three strongest pieces of evidence for it */
   why: IntentEvidence[];
+  /** how many people (clicks and presses) the reading rests on */
   people: number;
 }
 
+/** Fewer people than this behind a reading and it's shown as "mixed", whatever the share. */
 const SURE_PEOPLE = 20;
 
+/**
+ * Weighs searches and first presses into one answer. A search counts by its clicks; a button by the people
+ * who pressed it.
+ */
 export function weighIntent(evidence: IntentEvidence[], brand: string[] = []): Intent | null {
   const by = new Map<IntentKind, { n: number; why: IntentEvidence[] }>();
   let total = 0;
@@ -90,27 +107,41 @@ export function weighIntent(evidence: IntentEvidence[], brand: string[] = []): I
   };
 }
 
+// the moment
+
 interface MomentRow {
+  /** 'page:/download' or 'event:Copied item' */
   act: string;
+  /** new people who did it on their first day */
   did: number;
+  /** of those, how many came back on a later day within two weeks */
   didBack: number;
 }
 
 export interface Moment {
   kind: 'page' | 'event';
+  /** the page's address or the event's name */
   name: string;
   did: number;
   didBack: number;
   rest: number;
   restBack: number;
+  /** how many times as often they came back as everyone else */
   times: number;
   sentence: string;
 }
 
+/** Each side needs this many people before a difference is believed. */
 const MOMENT_PEOPLE = 30;
+/**
+ * How sure a difference must be. Up to 200 actions are tried at once, so a plain 95% bar would crown a lucky
+ * one most days; z ≥ 3.5 is the Bonferroni bar for 200 tries at 5% (two-sided), so a winner by luck is rare.
+ */
 const MOMENT_Z = 3.5;
+/** And it must matter: half as often again at least. */
 const MOMENT_TIMES = 1.5;
 
+/** Two-proportion z-score: how many standard errors apart the two rates of coming back are. */
 export function zScore(a: number, an: number, b: number, bn: number): number {
   if (!an || !bn) return 0;
   const p = (a + b) / (an + bn);
@@ -120,6 +151,7 @@ export function zScore(a: number, an: number, b: number, bn: number): number {
 
 const times1 = (x: number) => (x >= 10 ? String(Math.round(x)) : x.toFixed(1).replace(/\.0$/, ''));
 
+/** The first-day actions that people who come back did far more often, strongest first, at most three. */
 export function pickMoments(rows: MomentRow[], newPeople: number, newBack: number, ignore: string[] = []): Moment[] {
   const out: Moment[] = [];
   for (const r of rows) {
@@ -132,6 +164,7 @@ export function pickMoments(rows: MomentRow[], newPeople: number, newBack: numbe
     if (!name || ignore.includes(r.act)) continue;
     const rateDid = r.didBack / r.did;
     const rateRest = restBack / rest;
+    // Nobody else came back: "infinitely more" is no sentence. Compared with a floor of one person.
     const times = rateDid / Math.max(rateRest, 1 / rest);
     if (times < MOMENT_TIMES || zScore(r.didBack, r.did, restBack, rest) < MOMENT_Z) continue;
     const what = kind === 'page' ? `open ${name}` : `do “${name}”`;
@@ -148,6 +181,8 @@ export function pickMoments(rows: MomentRow[], newPeople: number, newBack: numbe
   }
   return out.sort((a, b) => b.times - a.times || b.did - a.did).slice(0, 3);
 }
+
+// the paragraph
 
 const INTENT_WORDS_SAID: Record<IntentKind, string> = {
   price: 'to check the price',
@@ -169,14 +204,17 @@ const INTENT_NOUN: Record<IntentKind, string> = {
 
 export interface PageStory {
   path: string;
+  /** people who opened the page in the dates */
   people: number;
   intent: Intent | null;
   struggle: { title: string; stat: string; statLabel: string; mind: string; fix: string; people: number } | null;
+  /** one paragraph, plain words */
   story: string;
 }
 
 const quote = (e: IntentEvidence) => (e.from === 'search' ? `searches like “${e.text}”` : `presses on “${e.text}”`);
 
+/** One paragraph a person would write after looking: who came, for what, what got in the way. */
 export function writeStory(
   path: string,
   people: number,
@@ -206,14 +244,18 @@ export function writeStory(
   return parts.join(' ');
 }
 
+// reading it
+
 export interface Stories {
   pages: PageStory[];
   moments: Moment[];
+  /** new people in the two-week-old window the moment is read from, and how many came back */
   newPeople: number;
   newBack: number;
   note: string;
 }
 
+/** How many top pages get a story. Each costs one "why people leave" reading. */
 const STORY_PAGES = 3;
 const DAY = 86_400_000;
 
@@ -246,6 +288,7 @@ async function evidenceFor(site: Site, p: Period, paths: string[]): Promise<Map<
        GROUP BY page, query HAVING sum(clicks) > 0 ORDER BY sum(clicks) DESC LIMIT 300`,
       params,
     ),
+    // The words on what people pressed: links and buttons only, as people saw them.
     query<{ path: string; label: string; n: number }>(
       `SELECT path, label, uniq(visitor_id) AS n FROM ${CLICKS}
        WHERE site_id = {site:String} AND ts >= {from:DateTime64(3, 'UTC')} AND ts < {to:DateTime64(3, 'UTC')} AND path IN {paths:Array(String)}
@@ -260,6 +303,10 @@ async function evidenceFor(site: Site, p: Period, paths: string[]): Promise<Map<
   return out;
 }
 
+/**
+ * New people whose first day was 14 to 44 days ago (so each had two weeks to come back), what they did that
+ * day, and who came back. People seen in the 30 days before are not new.
+ */
 async function momentRows(site: Site, now: number): Promise<{ rows: MomentRow[]; newPeople: number; newBack: number }> {
   const params = {
     site: site.id,
@@ -322,6 +369,7 @@ export async function stories(site: Site, p: Period, now = Date.now()): Promise<
       };
     }),
   );
+  // The home page is where nearly everybody starts: "people who open / come back more" says nothing.
   const moments = pickMoments(moment.rows, moment.newPeople, moment.newBack, ['page:/']);
   return {
     pages,

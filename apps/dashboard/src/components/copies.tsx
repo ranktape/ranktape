@@ -58,6 +58,10 @@ const Group = ({ title, note, children }: { title: string; note?: string; childr
   </section>
 );
 
+/**
+ * The site's other addresses: its new domain, the free address its host gave it, and copies somebody made.
+ * Most sites never see this card.
+ */
 export function CopiesCard() {
   const { base, site, canEdit } = useApp();
   const { data: d, error, reload } = useAddresses();
@@ -69,6 +73,8 @@ export function CopiesCard() {
     reload();
   };
   const admin = site.role === 'owner' || site.role === 'admin';
+  // Nobody but an admin can move the site, and a domain that only forwards to a free address is not a new
+  // home.
   const homes = d.moved.filter((m) => m.main && admin);
   const counted = d.moved.filter((m) => !homes.includes(m));
   return (

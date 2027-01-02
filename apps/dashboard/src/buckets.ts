@@ -1,3 +1,4 @@
+/** The hours and days a chart is made of, and what they are called. */
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function bucketLabel(b: string, interval: 'hour' | 'day', long = false): string {
   if (!b) return '';
@@ -8,6 +9,7 @@ export function bucketLabel(b: string, interval: 'hour' | 'day', long = false): 
   return day;
 }
 
+/** The chart bucket an instant falls in, in the site's time zone. */
 export function bucketKeyFor(ts: number, interval: 'hour' | 'day', tz: string): string {
   const p = new Intl.DateTimeFormat('en-CA', {
     timeZone: tz,

@@ -1,3 +1,16 @@
+/**
+ * Diagnose: which part of the site explains a change? (Step 3.) One ClickHouse query per noticed number
+ * splits the day and the 28 days before it by every dimension at once (an ARRAY JOIN over the dimensions, the
+ * shape MacroBase DIFF reduces to: UNION + GROUP BY). Then plain arithmetic, the way Mixpanel's root cause
+ * step is documented:
+ *
+ *   expected(segment) = its share of the 28 days × the day's expected total
+ *   contribution      = (segment's actual − expected) / (total's actual − expected)
+ *
+ * plus Adtributor's "surprise" (how much the segment's share itself moved) to break ties. The top segment is
+ * then tested as a counterfactual by the caller: take its extra (or missing) visits away, and is the day
+ * normal?
+ */
 import { CHANNEL_LABELS, type Channel } from '@ranktape/shared';
 import { EVENTS, GSC } from '../db/clickhouse';
 import { FINAL_READ } from '../gsc/fresh';
@@ -7,6 +20,10 @@ import type { Metric } from './detect';
 
 type Dim = 'channel' | 'source' | 'page' | 'country' | 'device' | 'browser' | 'engine' | 'release';
 
+/**
+ * One row of the split: the segment's count on the day and summed over the baseline days. dim 'all' is the
+ * total. (The query names them n_now and n_base; data.ts maps them.)
+ */
 export interface SegRow {
   dim: string;
   value: string;
@@ -17,21 +34,30 @@ export interface SegRow {
 export interface Segment {
   dim: Dim;
   value: string;
+  /** how people read it: "Google", "/pricing", "France" */
   label: string;
   now: number;
   expected: number;
+  /** now − expected */
   delta: number;
+  /** delta as a share of the whole change (1 = all of it; can pass 1 when other parts moved the other way) */
   share: number;
+  /** how far the segment's own share of the site moved (Jensen–Shannon term, Adtributor) */
   surprise: number;
 }
 
 export interface Diagnosis {
+  /** the segment that explains most of the change, when one explains at least half */
   top: Segment | null;
+  /** the best three per dimension, same direction as the change */
   byDim: Partial<Record<Dim, Segment[]>>;
+  /** release: the share of the change on the pages the recent releases touched (null without such releases) */
   release: Segment | null;
+  /** every label the split saw: a sentence may name only these */
   labels: string[];
 }
 
+/** When two segments explain about as much, the more specific one says more. */
 const SPECIFIC: Dim[] = ['page', 'source', 'engine', 'country', 'device', 'browser', 'channel'];
 
 let regionNames: Intl.DisplayNames | null = null;
@@ -59,6 +85,10 @@ const js = (p: number, q: number) => {
   return 0.5 * (t(p) + t(q));
 };
 
+/**
+ * Score every segment against the day's total change. `expected` is the detector's expected total for the
+ * day.
+ */
 export function contributions(rows: SegRow[], total: { now: number; expected: number }): Diagnosis {
   const all = rows.find((r) => r.dim === 'all');
   const baseAll = all?.base ?? 0;
@@ -97,6 +127,8 @@ export function contributions(rows: SegRow[], total: { now: number; expected: nu
   }
   for (const d of Object.keys(byDim) as Dim[])
     byDim[d] = byDim[d]!.sort((a, b) => b.share - a.share || b.surprise - a.surprise).slice(0, 3);
+  // The top: the biggest share of the change, at least half of it; among those within 10 points of the
+  // biggest, the most specific dimension.
   const firsts = (Object.values(byDim).map((xs) => xs![0]!) as Segment[]).filter((s) => s.share >= 0.5);
   let top: Segment | null = null;
   if (firsts.length) {
@@ -108,11 +140,19 @@ export function contributions(rows: SegRow[], total: { now: number; expected: nu
   return { top, byDim, release, labels: [...labels] };
 }
 
+// the query
+
 export interface SplitQuery {
   sql: string;
   params: Record<string, unknown>;
 }
 
+/**
+ * The split for one number on one day: the day and the 28 local days before it, every dimension in one pass.
+ * `changed` are the pages recent releases touched ('release' splits on them). Every count follows the
+ * dashboard's rules: a visit is a session with a page opened that day (OPENED_PAGE), a sale is money.ts's
+ * SALE.
+ */
 export function splitQuery(
   metric: Metric,
   w: { site: string; tz: string; day: string; from: string; to: string; fromDay: string },
@@ -120,6 +160,9 @@ export function splitQuery(
 ): SplitQuery {
   const params = { site: w.site, tz: w.tz, day: w.day, from: w.from, to: w.to, fromDay: w.fromDay, changed };
   if (metric === 'google') {
+    // Google's clicks by page, from its query rows (Google leaves out rare queries, so these add up to a
+    // little less than the day's total; shares are taken within them). Final days only, each from its newest
+    // read.
     const sql = `SELECT d.1 AS dim, d.2 AS value, sumIf(clicks, date = {day:Date}) AS n_now, sumIf(clicks, date != {day:Date}) AS n_base
       FROM ${GSC} FINAL
       ARRAY JOIN [('all', ''), ('page', page), ('release', if(has({changed:Array(String)}, page), 'changed', 'other'))] AS d
@@ -137,6 +180,7 @@ export function splitQuery(
         : `('all', ''), ('channel', s_channel), ('source', s_source), ('page', s_page), ('country', s_country), ('device', s_device), ('browser', s_browser)`;
   const release =
     metric === 'sales' ? '' : `, ('release', if(has({changed:Array(String)}, s_page), 'changed', 'other'))`;
+  // Visits: one row per session and local day, as the dashboard counts them. Sales: one row per sale.
   const inner =
     metric === 'sales'
       ? `SELECT toDate(ts, {tz:String}) AS s_day, channel AS s_channel, source AS s_source, entry_path AS s_page, country AS s_country, device AS s_device

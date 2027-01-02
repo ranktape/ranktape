@@ -57,6 +57,12 @@ const Along = lazy(() => import('../components/Along'));
 
 type Tab = SettingsTab;
 
+// the parts every settings page is made of
+
+/**
+ * One setting: its name on the left, its control on the right. A row you can press opens something. What
+ * needs a few words says them behind the (i).
+ */
 function Row({
   title,
   hint,
@@ -96,6 +102,7 @@ function Row({
   );
 }
 
+/** Words you press at the bottom of a page, like Log out and Delete. */
 function TextAction({
   icon,
   children,
@@ -169,6 +176,8 @@ function supported(kind: 'timeZone' | 'currency', current: string): string[] {
   return all.includes(current) ? all : [current, ...all];
 }
 
+// website
+
 function SiteTab() {
   const { site, base, isAdmin, isOwner, reloadSites } = useApp();
   const [along, setAlong] = useState(false);
@@ -187,6 +196,7 @@ function SiteTab() {
   const [del, setDel] = useState(false);
   const [rules, setRules] = useState(false);
 
+  // A choice saves itself. Only typed text waits for you to press Save.
   const save = async (what: string, body: unknown, ok = 'Saved') => {
     setBusy(what);
     const done = await attempt(() => send('PATCH', base, body), ok);
@@ -366,6 +376,8 @@ function SiteTab() {
   );
 }
 
+// install
+
 function InstallTab() {
   const { site, base, me, isAdmin } = useApp();
   const setup = useSetup(base);
@@ -415,6 +427,8 @@ function InstallTab() {
   );
 }
 
+// payments
+
 function PaymentsTab() {
   const { base, site, me, isAdmin } = useApp();
   const s = useData<SetupStatus>(`${base}/setup`);
@@ -428,6 +442,8 @@ function PaymentsTab() {
     />
   );
 }
+
+// live widget
 
 interface WidgetSettings {
   enabled: boolean;
@@ -472,6 +488,7 @@ interface SeenNow {
   now: number;
 }
 
+/** "On clipfen.com, 12 s ago": a page of the site really showed it. */
 function SeenLine({ on, now }: { on: Seen; now: number }) {
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -493,6 +510,7 @@ interface WidgetData {
 function WidgetPreview({ s, online }: { s: WidgetSettings; online: number }) {
   const dark = s.theme === 'dark';
   const hidden = online < s.minOnline;
+  // Same wording rules as the real widget: {n} is the number, {people}/{are} follow it.
   const text = (s.scope === 'site' ? s.textSite : s.textPage)
     .replace(/\{n\}/g, online.toLocaleString('en-US'))
     .replace(/\{people\}/g, online === 1 ? 'person' : 'people')
@@ -516,6 +534,7 @@ function WidgetPreview({ s, online }: { s: WidgetSettings; online: number }) {
   );
 }
 
+/** The real thing, with this site's real numbers: exactly what visitors will see. */
 function EarthPreview({
   style,
   theme,
@@ -546,6 +565,10 @@ function EarthPreview({
   );
 }
 
+/**
+ * RankTape Earth on the customer's own website. The switch is real: the tracker already on their site loads
+ * the Earth by itself, and this shows when a page of theirs last did. Each choice applies at once.
+ */
 function EarthOnSite({
   w,
   base,
@@ -659,6 +682,7 @@ function WidgetTab() {
   const save = async () => {
     setBusy(true);
     await attempt(async () => {
+      // The Earth saves itself as you choose, so this never sends an old copy of it.
       const { earth: _earth, ...rest } = s;
       const r = await send<{ settings: WidgetSettings }>('PUT', `${base}/widget`, { ...rest, hidePaths: list(hide) });
       setS(r.settings);
@@ -683,6 +707,8 @@ function WidgetTab() {
           checked={s.enabled}
           disabled={!isAdmin}
           onChange={(v) => {
+            // On and off apply at once, like the Earth: the tracker on the site shows or drops the bubble by
+            // itself.
             set({ enabled: v });
             void attempt(
               () => send('PUT', `${base}/widget`, { enabled: v }),
@@ -778,7 +804,7 @@ function WidgetTab() {
                       <div key={i} className="flex gap-2">
                         <Input
                           value={ev}
-                          list="omh-widget-events"
+                          list="rt-widget-events"
                           placeholder="Event, like Signup"
                           onChange={(e) =>
                             set({
@@ -807,7 +833,7 @@ function WidgetTab() {
                         />
                       </div>
                     ))}
-                    <datalist id="omh-widget-events">
+                    <datalist id="rt-widget-events">
                       {(events.data ?? []).map((e) => (
                         <option key={e.name} value={e.name} />
                       ))}
@@ -911,6 +937,8 @@ function WidgetTab() {
   );
 }
 
+// team
+
 interface Member {
   id: string;
   email: string;
@@ -943,6 +971,7 @@ function TeamTab() {
   const [name, setName] = useState(team?.name ?? '');
   const [remove, setRemove] = useState<Member | null>(null);
   const [delTeam, setDelTeam] = useState(false);
+  // When the server can't email the invite, its link is handed over here instead.
   const [link, setLink] = useState<{ to: string; url: string } | null>(null);
   const myId = me?.user?.id;
   const roles: Role[] = isOwner ? ['viewer', 'member', 'admin', 'owner'] : ['viewer', 'member', 'admin'];
@@ -1160,11 +1189,13 @@ function TeamTab() {
           return done;
         }}
       >
-        Every website, visit, payment and report in this workspace is deleted, and the plan is cancelled.
+        Every website, visit, payment and report in this workspace is deleted.
       </Confirm>
     </Stack>
   );
 }
+
+// connect AI
 
 interface ApiKey {
   id: string;
@@ -1174,6 +1205,7 @@ interface ApiKey {
   site_id: string | null;
   created_at: number;
   last_used_at: number | null;
+  /** the AI the CLI ran inside when it made this key; null for keys made by hand */
   ai?: Client | null;
 }
 interface Grant {
@@ -1181,9 +1213,11 @@ interface Grant {
   name: string;
   scope: string;
   created_at: number;
+  /** when the app last came back for a fresh token */
   used_at?: number;
   ai?: Client;
 }
+/** One AI connection, whether it signed in or uses a key the CLI made. */
 interface Link {
   id: string;
   kind: 'app' | 'key';
@@ -1221,6 +1255,7 @@ function AiTab() {
   const { site, isAdmin, me } = useApp();
   const url = `${me?.features?.appUrl ?? window.location.origin}/mcp`;
   const teamId = site.team_id ?? '';
+  // Checked every 10 s, so an AI connected in another tab shows up here by itself.
   const k = useData<{ keys: ApiKey[]; apps: Grant[] }>(isAdmin && teamId ? `/api/teams/${teamId}/keys` : null, 10_000);
   const links = useMemo<Link[]>(
     () =>
@@ -1257,6 +1292,7 @@ function AiTab() {
     [k.data],
   );
   const linked = (id: Client) => links.filter((l) => l.ai === id);
+  // Opens on the first AI that is already connected, so the first thing seen is that it works.
   const [chosen, setClient] = useState<Client | null>(null);
   const client = chosen ?? ALL_APPS.find(([id]) => linked(id).length)?.[0] ?? 'claude';
   const mine = linked(client);
@@ -1454,6 +1490,8 @@ function AiTab() {
   );
 }
 
+// account
+
 const THEMES: Array<[ThemeChoice, string]> = [
   ['light', 'Light'],
   ['dark', 'Dark'],
@@ -1551,12 +1589,16 @@ function AccountTab() {
   );
 }
 
+// page
+
 export default function Settings() {
   const { route, site, me } = useApp();
   const tabs = settingsTabs(me, site);
   const tab: Tab =
     route.view === 'alerts' ? 'alerts' : ((tabs.find(([t]) => t === route.params.tab)?.[0] ?? 'site') as Tab);
   return (
+    // Where you are is the row of places at the top; one steady column under it, the width a form reads best
+    // at.
     <div key={`${site.id}:${tab}`} className="fade-in mx-auto min-w-0 max-w-[860px] lg:pt-2">
       {tab === 'site' && <SiteTab />}
       {tab === 'install' && <InstallTab />}

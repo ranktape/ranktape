@@ -21,6 +21,11 @@ interface Picture {
 
 const share = (x: number) => (x < 1 ? 'Less than 1%' : `${Math.round(x)}%`);
 
+/**
+ * A release's home page before and after (server pictures/pictures.ts), both at the same size. Drag across it
+ * to wipe from one to the other; what changed is framed. On first sight the wipe glides once from "before" to
+ * the middle, so it shows it can be dragged without a word saying so.
+ */
 export function ReleasePictures({ ids }: { ids: string[] }) {
   const { base } = useApp();
   const q = useData<{ on: boolean; pictures: Picture[] }>(`${base}/pictures`);
@@ -29,6 +34,7 @@ export function ReleasePictures({ ids }: { ids: string[] }) {
   const all = q.data?.pictures ?? [];
   const p = all.filter((x) => ids.includes(x.release)).sort((a, b) => b.at - a.at)[0];
   if (!p) return null;
+  // The picture before may have been cleared away with the oldest releases.
   const before = p.before && all.some((x) => x.release === p.before) ? p.before : null;
   const src = (release: string) => `${base}/pictures/${encodeURIComponent(release)}/after.jpg`;
   const said =

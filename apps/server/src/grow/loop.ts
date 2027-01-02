@@ -9,6 +9,10 @@ import { orElse } from '../lib/fellback';
 
 const WEEK = 7 * 86_400_000;
 
+/**
+ * What Grow's loop (map, check, fix, ship, measure) shows that Grow's main answer doesn't already carry: the
+ * market map, and the people search engines and AI apps sent in the last 7 days against the 7 before.
+ */
 export async function loopOf(site: Site, now = Date.now()) {
   const p = resolvePeriod('7d', site.timezone, new Date(now));
   const [profile, week, before] = await Promise.all([
@@ -41,6 +45,11 @@ export async function loopOf(site: Site, now = Date.now()) {
 
 export type Station = 'map' | 'check' | 'fix' | 'measure';
 
+/**
+ * Where the site is in the loop, and the next move, for the owner's AI: the same rules as the loop on the
+ * dashboard. Map first (without a map, rivals and searches are guesses); a test over a week old, or a deploy
+ * after the last test, means check; fixes waiting means fix; otherwise measure.
+ */
 export async function loopState(
   site: Site,
   via: 'mcp' | 'cli' = 'mcp',
@@ -62,6 +71,7 @@ export async function loopState(
         : test.fixes
           ? 'fix'
           : 'measure';
+  // The same moves, named the way this AI calls RankTape: its tools, or the command line.
   const say =
     via === 'mcp'
       ? {

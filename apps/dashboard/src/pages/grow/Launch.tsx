@@ -191,6 +191,7 @@ function IndexNowCard() {
 }
 
 const GROUPS = ['All', 'Communities', 'Launch platforms', 'Directories', 'Local & India'] as const;
+/** As short as a tab wants them. */
 const GROUP: Record<(typeof GROUPS)[number], string> = {
   All: 'All',
   Communities: 'Talk',
@@ -199,6 +200,7 @@ const GROUP: Record<(typeof GROUPS)[number], string> = {
   'Local & India': 'Local',
 };
 
+/** What a place brings, as the line it draws: one tall day, a slow climb, people nearby, or a link that stays. */
 const SHAPES: Record<string, string> = {
   Spike: 'M1 15H9L13 2L17 15H33',
   Steady: 'M1 14C9 13 14 10 20 7S29 3 33 2',
@@ -242,6 +244,7 @@ function LaunchKitCard() {
   const [group, setGroup] = useState<(typeof GROUPS)[number]>('All');
   const [copied, copy] = useCopy();
   const [openPlace, setOpenPlace] = useState<string | null>(null);
+  // Each place's own written rules (the Shield), quoted with their page.
   const shield = useData<ShieldView>(`${base}/shield`);
   const places = LAUNCH_KIT.filter((p) => group === 'All' || p.group === group).sort(
     (a, b) => (byId.get(b.id)?.visitors ?? 0) - (byId.get(a.id)?.visitors ?? 0),
@@ -331,6 +334,10 @@ function LaunchKitCard() {
   );
 }
 
+/**
+ * The day you show it to people: who links to new websites first, where to post it, what never to do, and
+ * Bing.
+ */
 export function LaunchTab() {
   const phone = usePhone();
   const [links, post, check, bing] = [

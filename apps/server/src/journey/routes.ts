@@ -12,25 +12,37 @@ import { orElse } from '../lib/fellback';
 
 export const journeyRoutes = new Hono<AppEnv>();
 
+/** Where this site is on its way: the stage, every milestone with the day it happened, and one next step. */
 journeyRoutes.get('/:site/journey', async (c) => {
   const { site } = await ctx(c);
+  // First times change rarely: worked out again at most every half hour, however many dashboards are open.
   return c.json(await freshAnswer(site.id, asked(c), () => journey(site), 30 * 60_000));
 });
 
+/** Growth rings: one ring a month, its people, where its visits came from, its release days and sale days. */
 journeyRoutes.get('/:site/rings', async (c) => {
   const { site } = await ctx(c);
+  // Past months never change and this one changes slowly: at most every half hour, however many dashboards
+  // are open.
   return c.json(await freshAnswer(site.id, asked(c), () => growthRings(site), 30 * 60_000));
 });
 
+/** The idea check: six questions, what the numbers say beside each, and whether getting found is the problem. */
 journeyRoutes.get('/:site/idea', async (c) => {
   const { site } = await ctx(c);
   const gsc = await integrationFor(site.id, 'gsc');
+  // The numbers are worked out at most every 10 minutes; the owner's answers are read fresh, so a saved
+  // answer shows.
   const known = await freshAnswer(site.id, 'idea-facts', () => facts(site), 10 * 60_000).catch(
     orElse(null, '[idea] the numbers', site.domain),
   );
   return c.json(await ideaCheck(site, Boolean(gsc?.has_secret), known));
 });
 
+/**
+ * Keep the owner's answer to one question (an empty answer forgets it). The team's members may write; viewers
+ * can't.
+ */
 journeyRoutes.put('/:site/idea/:q', async (c) => {
   const { site } = await ctx(c, 'member');
   const q = c.req.param('q') as QuestionId;

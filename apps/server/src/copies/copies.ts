@@ -5,17 +5,45 @@ import { BOT_INFO_URL, safeFetch } from '../growth/safe-fetch';
 import { sha256Hex } from '../lib/crypto';
 import { wordsOf } from './words';
 
+/**
+ * A site's other addresses. Our script on a page says which site it belongs to (data-site). When it sends a
+ * hit from an address that is not that site, the hit is refused (ingest/collect.ts, reason 'host') and looked
+ * into here. Either someone copied the page, script and all, or the address is the owner's: an app made with
+ * AI starts at its host's free address (x.lovable.app), and moves when its owner buys a domain.
+ *
+ * What it is comes from what the site itself does (`kinOf`). Only its owner can make its first address send
+ * people to another one, so that is proof: visits there count from then on. Without proof we ask.
+ *
+ * Only what we can prove is shown: a browser sent it (its Origin says the same address), not a robot, not a
+ * translator or an archive; then we open that page ourselves and it really carries this site's script. No
+ * outside service, and nothing for the visitor to wait for: hits are counted in memory and written once a
+ * minute.
+ */
+
+/**
+ * moved: the site's own address leads there, so it is the owner's and its visits count. maybe: a domain
+ * nobody has spoken for, running the tag of a site that is still at a free address. spare: a host's free
+ * address, most likely the owner's own app. copy: anything else. mine and theirs are the owner's own word.
+ */
 type CopyStatus = 'new' | 'copy' | 'unverified' | 'mine' | 'moved' | 'maybe' | 'spare' | 'theirs';
+/**
+ * What a spare address says to Google: list my main address (points), don't list me (hidden), or nothing
+ * (open).
+ */
 export type Tells = '' | 'points' | 'hidden' | 'open';
 
 export interface SiteCopy {
   host: string;
+  /** the page the hit came from (no query) */
   page: string;
   first_seen: number;
   last_seen: number;
+  /** pages opened there */
   hits: number;
+  /** of those, by people who came from a search or an AI answer */
   found: number;
   tells: Tells;
+  /** different addresses that sent hits, roughly */
   people: number;
   status: CopyStatus;
   checked_at: number;
@@ -23,10 +51,13 @@ export interface SiteCopy {
 
 const MIN = 60_000;
 const DAY = 86_400_000;
+/** Addresses noted per site at most; more are dropped until the next minute. */
 const PER_SITE = 30;
+/** Entries held in memory for the whole server. */
 const MAX_HELD = 5_000;
 const UA = `RankTapeCopyCheck/1.0 (+${BOT_INFO_URL})`;
 
+/** Places that show a site's own page under their address: a translation, an archive, a cache, an AMP viewer. */
 const NOT_COPIES = [
   /(^|\.)translate\.goog$/,
   /(^|\.)googleusercontent\.com$/,
@@ -66,6 +97,7 @@ const held = new Map<string, Held>();
 const perSite = new Map<string, number>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 let due = 0;
+/** Addresses this server has met already: only the first page opened on a new one is looked into in a hurry. */
 const met = new Set<string>();
 const SOON = 2_000;
 
@@ -87,6 +119,10 @@ function flushIn(ms: number): void {
   (timer as { unref?: () => void }).unref?.();
 }
 
+/**
+ * A hit came from an address that isn't the site. Never waits and never throws: it only counts, and only
+ * pages opened (`type`), sent by a browser from that very page.
+ */
 export function noteCopy(
   site: Site,
   page: string,
@@ -101,6 +137,7 @@ export function noteCopy(
   } catch {
     return;
   }
+  // A browser says where the hit came from; a script on a server usually doesn't, or says something else.
   if (origin.hostname !== url.hostname) return;
   const host = bare(url.hostname);
   if (!maybeCopy(host) || detectBot(ctx.ua).isBot) return;
@@ -123,6 +160,8 @@ export function noteCopy(
   )
     h.found++;
   if (h.people.size < 50) h.people.add(sha256Hex(`${ctx.ip}|${ctx.ua}`).slice(0, 12));
+  // A site at a free address, and its tag on a new domain: its owner is most likely looking at their new home
+  // right now.
   const first = !met.has(key);
   if (met.size > MAX_HELD) met.clear();
   met.add(key);
@@ -134,6 +173,7 @@ const campaignOf = (url: URL) => {
   return { utm: c.utm, click: c.click, affiliate: c.affiliate };
 };
 
+/** Write what was counted, then check the addresses we haven't checked yet. */
 export async function flushCopies(now = Date.now(), open: Opener = openPage): Promise<void> {
   if (timer) clearTimeout(timer);
   timer = null;
@@ -164,6 +204,7 @@ export async function flushCopies(now = Date.now(), open: Opener = openPage): Pr
   await checkCopies(now, open);
 }
 
+/** `url` is where it ended up, `robots` its X-Robots-Tag. */
 type Opener = (url: string) => Promise<{ status: number; text: string; url?: string; robots?: string } | null>;
 
 const openPage: Opener = async (url) => {
@@ -187,6 +228,10 @@ export function whenProven(fn: typeof onProven): void {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Does this page carry this site's script? Its tag names the site in data-site, by address (today's or one it
+ * had) or by id.
+ */
 export function carriesScript(
   html: string,
   site: Pick<Site, 'id' | 'domain'> & { settings?: Site['settings'] },
@@ -199,6 +244,10 @@ export function carriesScript(
   );
 }
 
+/**
+ * Does the site's own address send people to this one, or name it as the main one? Only the site's owner can
+ * make it do that.
+ */
 function leadsTo(domain: string, host: string, front: Awaited<ReturnType<Opener>>): boolean {
   if (!front || front.status >= 400) return false;
   const end = front.url ? hostOf(front.url) : bare(domain);
@@ -206,6 +255,7 @@ function leadsTo(domain: string, host: string, front: Awaited<ReturnType<Opener>
   return end === bare(domain) && hostOf(wordsOf(front.text).canonical, `https://${domain}/`) === host;
 }
 
+/** What another address running this site's tag is to the site. */
 function kinOf(domain: string, host: string, leads: boolean): 'moved' | 'spare' | 'maybe' | 'copy' {
   if (leads) return 'moved';
   if (freeHostOf(host)) return 'spare';
@@ -218,6 +268,7 @@ function tellsOf(domain: string, page: { text: string; robots?: string }, at: st
   return hostOf(w.canonical, at) === bare(domain) ? 'points' : 'open';
 }
 
+/** Visits at this address count for the site from now on, or no longer. */
 async function countHere(siteId: string, host: string, on: boolean): Promise<void> {
   const site = getSite(siteId);
   if (!site || hostAllowed(site, host) === on) return;
@@ -225,6 +276,10 @@ async function countHere(siteId: string, host: string, on: boolean): Promise<voi
   await updateSite(siteId, { settings: { ...site.settings, allowedHosts: on ? [...others, host] : others } });
 }
 
+/**
+ * Open each address not checked yet (and each unproven one again after a day), a few per round for the whole
+ * server. Two servers never check the same one: the first to move its time takes it.
+ */
 async function checkCopies(now = Date.now(), open: Opener = openPage, max = 5): Promise<number> {
   const due = await db.all<{
     site_id: string;
@@ -241,6 +296,7 @@ async function checkCopies(now = Date.now(), open: Opener = openPage, max = 5): 
     max,
   );
   let done = 0;
+  /** Each site's own front page, opened once a round. */
   const fronts = new Map<string, ReturnType<Opener>>();
   const frontOf = (domain: string) => {
     const known = fronts.get(domain) ?? open(`https://${domain}/`);
@@ -263,8 +319,11 @@ async function checkCopies(now = Date.now(), open: Opener = openPage, max = 5): 
         carriesScript(page.text, getSite(d.site_id) ?? { id: d.site_id, domain: d.domain }),
     );
     const leads = leadsTo(d.domain, d.host, await frontOf(d.domain));
+    // Where the site's own address leads is proof by itself: the tag there may come from a tag manager, or
+    // the page may keep us out.
     const kin = leads || proven ? kinOf(d.domain, d.host, leads) : d.status === 'new' ? 'unverified' : d.status;
     const tells = kin === 'spare' && proven ? tellsOf(d.domain, page!, d.page || `https://${d.host}/`) : null;
+    // The owner may have answered while we were looking: their word stays.
     const said = await db.run(
       `UPDATE site_copies SET status = ?, tells = COALESCE(?, tells) WHERE site_id = ? AND host = ? AND status NOT IN ('mine', 'theirs')`,
       kin,
@@ -297,6 +356,11 @@ export async function copiesOf(siteId: string): Promise<SiteCopy[]> {
   ).map(rowOf);
 }
 
+/**
+ * The owner's word on an address: theirs, or not. A domain that is theirs has its visits counted from now on;
+ * a spare free address (a preview, a test) is only taken off the list, since counting it would mix their own
+ * visits in.
+ */
 export async function markMine(siteId: string, host: string, mine: boolean): Promise<boolean> {
   const row = await db.get<{ status: CopyStatus }>(
     'SELECT status FROM site_copies WHERE site_id = ? AND host = ?',
@@ -325,6 +389,7 @@ export async function copyNews(siteId: string, now = Date.now()): Promise<SiteCo
   return rows.map(rowOf);
 }
 
+/** Tests. */
 export function heldCopies(): number {
   return held.size;
 }

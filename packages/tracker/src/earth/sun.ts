@@ -1,5 +1,10 @@
 const DEG = Math.PI / 180;
 
+/**
+ * Where the sun is straight overhead at a moment (the "subsolar point"), from the Astronomical Almanac's
+ * low-precision formulas: within about 0.01° for the years around 2000-2050, far finer than a pixel on any
+ * globe.
+ */
 export function subsolar(t: number): { lat: number; lon: number } {
   const n = t / 86_400_000 + 2440587.5 - 2451545.0;
   const L = 280.46 + 0.9856474 * n;

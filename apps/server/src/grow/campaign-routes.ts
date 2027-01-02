@@ -21,8 +21,13 @@ import {
 
 export const campaignRoutes = new Hono<AppEnv>();
 
+/**
+ * One campaign's result, worked out at most every 10 minutes while it runs and every 6 hours once it is over
+ * (its days no longer change). The key holds everything that shapes the answer, so an edit is seen at once.
+ */
 function resultOf(site: Site, c: Campaign): Promise<CampaignResult | (Campaign & { failed: true })> {
   const key = `campaign|${c.id}|${c.starts}|${c.ends}|${c.measure}|${c.target}|${c.goal}|${JSON.stringify(c.bricks)}`;
+  // Over by a day in any time zone: only how long the answer is kept depends on it.
   const over = c.ends < new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
   return freshAnswer(site.id, key, () => campaignResult(site, c), over ? 6 * 3_600_000 : 10 * 60_000).catch((e) => {
     tell('[campaigns] a result', site.domain, e);
@@ -30,12 +35,14 @@ function resultOf(site: Site, c: Campaign): Promise<CampaignResult | (Campaign &
   });
 }
 
+/** Every campaign of the site, newest first, each with its result. */
 campaignRoutes.get('/:site/campaigns', async (c) => {
   const { site } = await ctx(c);
   const list = await listCampaigns(site.id);
   return c.json({ campaigns: await Promise.all(list.map((x) => resultOf(site, x))), max: { bricks: MAX_BRICKS } });
 });
 
+/** The doors people used in the last 30 days, to build a campaign from. */
 campaignRoutes.get('/:site/campaigns/bricks', async (c) => {
   const { site } = await ctx(c);
   return c.json({ bricks: await freshAnswer(site.id, 'campaign-bricks', () => brickChoices(site), 10 * 60_000) });

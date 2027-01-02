@@ -4,6 +4,10 @@ import { createSite } from '../db/app';
 import { HOUR, hourOf, Ledger, ledger } from './ledger';
 import { receiptFrom } from './receipt';
 
+/**
+ * The receipt under Home's numbers (receipt.ts): hits through the real door, read back the way the endpoint
+ * reads them (the saved rows plus what this server has not saved yet).
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -43,6 +47,7 @@ test('hits through the door make a receipt whose parts add up to what arrived', 
   const now = Date.now();
   const r = receiptFrom(ledger.unsaved(site, now - HOUR, now + HOUR, now), { from: 0, to: 0, ...none });
   expect([r.arrived, r.repeats, r.pings, r.counted, r.off]).toEqual([6, 1, 1, 2, 0]);
+  // A tie keeps the ledger's own order (REFUSALS).
   expect(r.keptOut.map((k) => [k.reason, k.n])).toEqual([
     ['host', 1],
     ['bot', 1],
@@ -60,6 +65,7 @@ test('kept-out reasons come biggest first, in words; a part that went missing sh
   ]);
   expect(r.off).toBe(0);
   expect(receiptFrom({ received: 10, taken: 7 }, { from: 0, to: 0, ...none }).off).toBe(3);
+  // Nothing at all: zeros, not a crash.
   expect(receiptFrom({}, { from: 0, to: 0, ...none })).toMatchObject({ arrived: 0, counted: 0, keptOut: [], off: 0 });
 });
 
@@ -72,6 +78,7 @@ test("what this server hasn't saved is read for the asked hours only, and a save
   l.hit('s2', 'repeat', now);
   expect(l.unsaved('s1', hourOf(now), now + HOUR, now)).toEqual({ received: 1, taken: 1 });
   expect(l.unsaved('s1', now - 3 * HOUR, now + HOUR, now)).toEqual({ received: 2, 'refused:bot': 1, taken: 1 });
+  // A day that ended before these hours sees none of them.
   expect(l.unsaved('s1', now - 30 * HOUR, now - 3 * HOUR, now)).toEqual({});
   l.drain();
   expect(l.unsaved('s1', now - 3 * HOUR, now + HOUR, now)).toEqual({});

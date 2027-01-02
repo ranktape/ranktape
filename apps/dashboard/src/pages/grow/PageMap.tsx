@@ -14,6 +14,12 @@ import { AskGoogle } from './AskGoogle';
 import { stopOf, tileOf, type AskData, type Stage } from './askSay';
 import { CopyPrompt } from './shared';
 
+/**
+ * Where every page of the site is, in Google (server: getfound/map.ts). Each page is a tile standing on a
+ * tape with four stops: found by us, known to Google, read by it, and in it. A page that moved on this week
+ * glides there from the stop it left when the card opens. One that something stops is a hollow tile, at the
+ * stop where it is held.
+ */
 interface MapPageView {
   path: string;
   stage: Stage | null;
@@ -60,6 +66,7 @@ const STOPS = ['Found', 'Known', 'Read', 'In Google'] as const;
 const GAP = 2;
 const TALL = 188;
 
+/** Tiles as large as they can be while the fullest stop still fits: a site of ten pages gets ten real tiles. */
 function sizeFor(wide: number, most: number): { size: number; across: number } {
   for (let size = wide < 120 ? 22 : 32; size > 4; size--) {
     const across = Math.max(1, Math.floor((wide + GAP) / (size + GAP)));
@@ -73,12 +80,15 @@ function Tape({ d, picked, onPick }: { d: MapData; picked: string | null; onPick
   const [wide, setWide] = useState(0);
   useLayoutEffect(() => {
     const el = box.current!;
-    const read = () => setWide(el.clientWidth);
+    // Out of sight on a phone (Panes) it has no width: it keeps the last one, or every tile would go and
+    // flash on the way back.
+    const read = () => el.clientWidth && setWide(el.clientWidth);
     read();
     const o = new ResizeObserver(read);
     o.observe(el);
     return () => o.disconnect();
   }, []);
+  // First where they were, then where they are: the glide is the news.
   const [there, setThere] = useState(false);
   useEffect(() => {
     if (!wide) return;
@@ -93,11 +103,13 @@ function Tape({ d, picked, onPick }: { d: MapData; picked: string | null; onPick
     const counts = [0, 0, 0, 0];
     for (const p of d.pages) counts[stopOf(p.stage)]!++;
     const { size, across } = sizeFor(inner, Math.max(1, ...counts));
+    // As tall as its tallest stop: no empty sky over a small site.
     const tall = Math.min(TALL, Math.max(2, Math.ceil(Math.max(1, ...counts) / across)) * (size + GAP));
     const place = (stop: number, i: number) => ({
       x: stop * cell + (i % across) * (size + GAP),
       y: tall - size - Math.floor(i / across) * (size + GAP),
     });
+    // Held pages stand on top of their stop, where they are seen first.
     const order = [...d.pages].sort((a, b) => Number(a.stage === 'stopped') - Number(b.stage === 'stopped'));
     const tiles = order.map((p) => {
       const stop = stopOf(p.stage);
@@ -174,6 +186,10 @@ const WEEK = 7 * 86_400_000;
 type Left = MapData['left'][number];
 type Held = MapData['held'][number];
 
+/**
+ * Where its pages are in Google, which to ask for today, and what holds the rest back: a card each. Nothing
+ * before we have looked.
+ */
 export function usePageMap(): { has: boolean | undefined; map: ReactNode; ask: ReactNode; fix: ReactNode } {
   const { me, base, isAdmin, canEdit, isDemo } = useApp();
   const q = useData<MapData | null>(`${base}/found/map`);
@@ -205,6 +221,7 @@ export function usePageMap(): { has: boolean | undefined; map: ReactNode; ask: R
   const yes = `${base}/found/google${g.state === 'no_google' ? '' : '?again=1'}`;
   const asks =
     isAdmin && !isDemo && g.can && (g.state === 'no_google' || (g.state !== 'sent' && /your yes/.test(g.says)));
+  // Something to do or to wait for is said out loud; that all is well is one press away.
   const fine = g.state === 'sent' || g.state === 'own_list';
   const out = d.left.filter((l) => Date.now() - l.at < WEEK).length;
 
@@ -293,6 +310,10 @@ export function usePageMap(): { has: boolean | undefined; map: ReactNode; ask: R
   };
 }
 
+/**
+ * The pages that left Google, and what keeps the others out: a line each, and the owner's AI takes one in a
+ * press.
+ */
 function ToFix({ d }: { d: MapData }) {
   const { site } = useApp();
   const [open, setOpen] = useState<string | null>(null);
@@ -375,6 +396,10 @@ function ToFix({ d }: { d: MapData }) {
   );
 }
 
+/**
+ * What the pages Google kept have that the others don't, on this site (server: getfound/gate.ts): two rows of
+ * the same tiles, the kept ones filled, so the difference is seen before it is read.
+ */
 function Gate({ g }: { g: NonNullable<MapData['gate']> }) {
   const [open, setOpen] = useState(false);
   const need = (p: (typeof g.pages)[number]) =>
@@ -404,6 +429,7 @@ function Gate({ g }: { g: NonNullable<MapData['gate']> }) {
       </div>
       <dl className="mt-3 space-y-3">
         {([g.with, g.without] as const).map((side, i) => {
+          // Up to 40 tiles a row; past that each stands for several, and the numbers say how many.
           const per = Math.max(1, Math.ceil(Math.max(g.with.of, g.without.of) / 40));
           const all = Math.max(1, Math.round(side.of / per));
           const kept = Math.round(side.kept / per);

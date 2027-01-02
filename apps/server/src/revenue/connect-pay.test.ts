@@ -12,6 +12,10 @@ import { getIntegration, saveIntegration } from './integrations';
 import { integrationView } from './routes';
 import { providerById } from './providers';
 
+/**
+ * Connecting a payment company the way a beginner does it: Razorpay first, the one a real owner got stuck on.
+ * Each payload is the shape of the company's own documented example. Nothing here calls a payment company.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 
@@ -23,7 +27,7 @@ async function owner(tag: string) {
   });
   const team = await createTeam('Pay test', user.id);
   const site = await createSite({ domain: `${tag}-${stamp}.example.com`, teamId: team.id });
-  const cookie = `omh_s=${await createSession(user.id)}`;
+  const cookie = `rt_s=${await createSession(user.id)}`;
   const { key } = await createApiKey(team.id, 'My AI', 'write', user.id);
   const asPerson = (method: string, path: string, body?: unknown) =>
     app.request(`/api/sites/${site.id}${path}`, {
@@ -106,7 +110,7 @@ const orderPaid = (id: string, amount = 50000) =>
           amount_due: 0,
           currency: 'INR',
           status: 'paid',
-          notes: { omh_ref: 'v_visitorA' },
+          notes: { rt_ref: 'v_visitorA' },
           created_at: 1567674581,
         },
       },
@@ -137,6 +141,8 @@ describe('connecting Razorpay', () => {
     expect(made.secret).not.toBe(made.testSecret);
     expect(made.integration).toMatchObject({ has_secret: true, has_test_secret: true, secret_we_made: true });
 
+    // Asking again (the page was closed, or the owner clicked twice) keeps them, so a webhook already saved
+    // keeps working.
     const again = (await (
       await o.asPerson('POST', '/integrations', { provider: 'razorpay', generate: true })
     ).json()) as { secret: string; testSecret: string };
@@ -157,6 +163,7 @@ describe('connecting Razorpay', () => {
     expect(view).toMatchObject({ status: 'ok', receiving: true, test_events: 1, events_received: 0 });
     expect(view.last_test).toMatchObject({ event: 'payment.captured', amount: 500, currency: 'INR' });
 
+    // The same payment signed by the Live mode webhook is a real sale.
     const live = await deliver(made.integration.id, body, signed(made.secret, body));
     expect(await live.json()).toMatchObject({ ok: true, events: 1 });
     expect(await payments(o.site.id)).toEqual(['pay:pay_TestMode0001']);
@@ -173,6 +180,7 @@ describe('connecting Razorpay', () => {
     expect(r.owner_can_finish_here).toContain('tab=payments&pay=razorpay');
     expect(r.steps.join(' ')).toContain(r.owner_can_finish_here);
 
+    // The AI can't read them back either; the owner can.
     const byAi = await o.asAi('GET', `/integrations/${r.integration.id}/secret`);
     expect(byAi.status).toBe(403);
     const mine = (await (await o.asPerson('GET', `/integrations/${r.integration.id}/secret`)).json()) as {
@@ -251,6 +259,7 @@ describe('connecting Razorpay', () => {
     ).json()) as { integration: { id: string } };
     const body = captured('pay_Turned0001');
 
+    // Razorpay signs only "when your webhook secret is set": no header, empty box.
     expect((await deliver(made.integration.id, body, {})).status).toBe(401);
     expect((await getIntegration(made.integration.id))!.last_error).toContain(
       "the Secret box in Razorpay's webhook is empty",
@@ -279,6 +288,7 @@ describe('connecting Razorpay', () => {
       "Razorpay sent payment.authorized, which isn't a sale. In Razorpay's webhook, tick payment.captured, subscription.charged, refund.processed.",
     );
 
+    // Once a sale arrives, the warning goes.
     const sale = captured('pay_Captured0001');
     await deliver(made.integration.id, sale, signed(made.secret, sale));
     expect(integrationView((await getIntegration(made.integration.id))!).ignored).toBeNull();

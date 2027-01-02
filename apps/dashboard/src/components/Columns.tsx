@@ -5,6 +5,12 @@ import { settled } from '../motion';
 import { Sign } from './Sign';
 import { DimIcon } from './logos';
 
+/**
+ * Then and now in one look, with no words: what a column kept, in its own colour; what it gained, green and
+ * standing on it; what it lost, an empty red outline over it. Full or empty tells the two apart for whoever
+ * can't tell green from red. Point at a column, touch it, or walk to it with the arrow keys, and it says
+ * itself. A logo stands on a day it made, and a column that isn't a time has its own picture under it.
+ */
 export function Columns({
   columns,
   each,
@@ -21,8 +27,11 @@ export function Columns({
   hue?: string;
   height: number;
   format: (n: number) => string;
+  /** what is counted, for a screen reader */
   name: string;
+  /** what each is held against: "the week before" */
   than: string;
+  /** the source that made a day, by its key */
   marks?: ReadonlyMap<string, { source: string; extra: number }>;
   onPick?: (key: string) => void;
 }) {
@@ -31,6 +40,7 @@ export function Columns({
   const [still] = useState(settled);
   const n = columns.length;
   const top = Math.max(1e-9, ...columns.map((c) => Math.max(c.now, c.before ?? 0)));
+  // With few of them each says its number, on one line under them; with many, only the tallest does.
   const few = n <= 8;
   const tallest = columns.reduce((best, c, i) => (c.now > columns[best]!.now ? i : best), 0);
   const c = at === null ? undefined : columns[at];
@@ -62,6 +72,7 @@ export function Columns({
       onPointerDown={(e) => setAt(near(e.clientX))}
       onPointerLeave={() => setAt(null)}
       onBlur={() => setAt(null)}
+      // A finger on a day reads it; a mouse reads by pointing, so its press opens. A logo opens for both.
       onClick={(e) =>
         e.detail > 0 &&
         (matchMedia('(hover: hover)').matches || columns[0]?.pic) &&

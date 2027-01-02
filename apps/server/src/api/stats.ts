@@ -14,6 +14,7 @@ import { bucketKeys, type Period } from './period';
 import { NET_REVENUE, NEW_SALE, REFUND, SALE } from '../analytics/money';
 import { orElse, tell } from '../lib/fellback';
 
+/** Session-level dimensions people can break down and filter by. */
 export const SESSION_DIMS = [
   'channel',
   'source',
@@ -37,9 +38,17 @@ export const SESSION_DIMS = [
 export type SessionDim = (typeof SESSION_DIMS)[number];
 export type Dimension = SessionDim | 'page' | 'event';
 
+/**
+ * Filters: equality on any session dimension, plus "visits that…" filters: page (viewed a page, globs
+ * allowed), event (did an event), goal (completed a goal id).
+ */
 export const BEHAVIOR_FILTERS = ['page', 'event', 'goal'] as const;
 export type Filters = Partial<Record<SessionDim | (typeof BEHAVIOR_FILTERS)[number], string>>;
 
+/**
+ * Pages that usually show buying intent. Sites can set their own (settings.keyPages). Whole words at the
+ * start of a path part only: /pricing and /buy-now count, /blog/late-payment-tips does not.
+ */
 const KEY_WORDS =
   '(pricing|plans?|checkout|cart|basket|buy|sign-?up|register|subscribe|orders?|pay|payments?|upgrade|billing|purchase|(free-|start-)?trial|get-started|book-a-demo|request-a-demo|contact-sales)';
 const KEY_PAGE_RE = `(?i)(^|/)${KEY_WORDS}([/._-]|$)`;
@@ -49,6 +58,9 @@ export function keyPageRe(site: Site): string {
     : KEY_PAGE_RE;
 }
 
+// small-sample statistics
+
+/** Standard normal CDF (Abramowitz & Stegun 7.1.26, error < 1.5e-7). */
 function normCdf(z: number): number {
   const x = Math.abs(z) / Math.SQRT2;
   const t = 1 / (1 + 0.3275911 * x);
@@ -58,6 +70,10 @@ function normCdf(z: number): number {
   return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
 
+/**
+ * Two-sided p-value that two conversion rates (x1/n1 vs x2/n2) really differ. The test needs about 5 expected
+ * successes and failures in each group; with less than that it says 1 (can't tell).
+ */
 export function pDiff(x1: number, n1: number, x2: number, n2: number): number {
   if (n1 < 1 || n2 < 1) return 1;
   const p = (x1 + x2) / (n1 + n2);
@@ -68,11 +84,16 @@ export function pDiff(x1: number, n1: number, x2: number, n2: number): number {
   return 2 * (1 - normCdf(z));
 }
 
+/**
+ * Two counts over equally long periods (visitors this week vs last week): p-value that the rate really
+ * changed.
+ */
 export function pCounts(a: number, b: number): number {
   if (a + b < 10) return 1;
   return 2 * (1 - normCdf(Math.abs(a - b) / Math.sqrt(a + b)));
 }
 
+/** Chance of seeing nobody at all when we'd expect `expected` (exact, fine for small numbers). */
 export function pNone(expected: number): number {
   return Math.exp(-Math.max(0, expected));
 }
@@ -81,6 +102,17 @@ export function confidenceOf(p: number): 'high' | 'medium' | 'low' | null {
   return p < 0.01 ? 'high' : p < 0.05 ? 'medium' : p < 0.1 ? 'low' : null;
 }
 
+// report cache
+
+/**
+ * Reports several cards ask for at the same time (and the findings built on them) are worked out once, and
+ * again only when the site's data has changed. A period that ends "now" is the same report for that minute.
+ */
+/**
+ * On a busy site these are worked out again at most this often, however many dashboards are open. The story
+ * above the cards is 20 questions to the database, almost half of what opening the dashboard costs, and
+ * nobody needs it to the second: the numbers above it stay live.
+ */
 const STEADY_MS: Record<string, number> = { insights: 60_000, behavior: 30_000, hidden: 60_000, ghosts: 60_000 };
 
 export function cachedReport<T>(kind: string, site: Site, p: Period, f: Filters, fn: () => Promise<T>): Promise<T> {
@@ -92,6 +124,7 @@ export interface Q {
   params: Record<string, unknown>;
 }
 
+/** Turn query-string params (f.country=IN, f.page=/pricing…) into Filters. */
 export function readFilters(q: Record<string, string>): Filters {
   const f: Filters = {};
   for (const dim of [...SESSION_DIMS, ...BEHAVIOR_FILTERS]) {
@@ -117,6 +150,11 @@ export interface Span {
   to: Date;
 }
 
+/**
+ * Rows in any of several periods, and `w`: which one each row falls in (0 for the first). Each period is
+ * filtered as `scope` filters one: a "visits that…" filter keeps a visit in period 3 only if it did that
+ * thing in period 3. The periods must be in time order and must not overlap.
+ */
 export async function windowScope(site: Site, windows: Span[], filters: Filters = {}): Promise<Q & { w: string }> {
   if (!windows.length) throw new Error('windowScope needs at least one period');
   const params: Record<string, unknown> = { site: site.id };
@@ -127,7 +165,9 @@ export async function windowScope(site: Site, windows: Span[], filters: Filters 
     params[`wt${i}`] = chTime(x.to);
   });
   const end = (i: number) => `{wt${i}:DateTime64(3, 'UTC')}`;
+  // OR of ranges: the primary key (site_id, toDate(ts)) still skips every day between them.
   const range = `site_id = {site:String} AND (${windows.map((_, i) => `(ts >= {wf${i}:DateTime64(3, 'UTC')} AND ts < ${end(i)})`).join(' OR ')})`;
+  // Every row is in one of the periods, so the first period that ends after it is its own.
   const w =
     windows.length > 1
       ? `multiIf(${windows
@@ -138,6 +178,7 @@ export async function windowScope(site: Site, windows: Span[], filters: Filters 
   return { ...(await narrow(site, range, params, filters, `session_id, ${w}`)), w };
 }
 
+/** The dimension filters and "visits that…" filters, on top of a range of rows. `visit`: what one visit is. */
 async function narrow(
   site: Site,
   range: string,
@@ -153,6 +194,7 @@ async function narrow(
       params[`f_${dim}`] = v;
     }
   }
+  // "Visits that…" filters keep whole sessions, so every number on the page describes those visits.
   const key = visit === 'session_id' ? visit : `(${visit})`;
   const sub = (cond: string) => ` AND ${key} IN (SELECT ${visit} FROM ${EVENTS} WHERE ${range} AND ${cond})`;
   if (filters.page) {
@@ -190,6 +232,11 @@ interface SessionStats {
 
 type Visitors = { visitors: number; sessions: number; converted: number; goal_converted: number };
 
+/**
+ * The pulse's numbers as SQL: one definition for one period (`totals`, the numbers on Home) and for many at
+ * once (`windowTotals`, the same numbers in past periods, for "is today normal?", api/normal.ts). `w`: which
+ * period a row falls in, when there are several.
+ */
 function totalsSql(where: string, goalExpr: string, w?: string): [string, string] {
   const per = w ? `${w} AS w, ` : '';
   const outer = w ? 'w, ' : '';
@@ -199,6 +246,16 @@ function totalsSql(where: string, goalExpr: string, w?: string): [string, string
               round(${NET_REVENUE}, 2) AS revenue, round(-sumIf(revenue, ${REFUND}), 2) AS refunds,
               countIf(${SALE}) AS orders, uniqExactIf(visitor_id, ${SALE}) AS customers
        FROM ${EVENTS} WHERE ${where}${by}`,
+    // People and visits in one pass (a visit belongs to one person: ingest keys it by site and visitor). Each
+    // visit's rows are added up once, then each person's visits. Both are counted one by one: ClickHouse's
+    // `uniq` keeps 32 bits of an id, so it takes two visits for one now and then, and the parts no longer add
+    // up to the whole.
+    //  - visitors, how many of them paid in this period (renewals from past customers are not conversions), and how
+    //    many completed any goal (sites that track signups but take no payments still get a real rate);
+    //  - a bounce: a visit of one page, under 10 seconds, and nothing done (a signup or a sale on that one page is not
+    //    a bounce), out of the visits that opened a page; and the time a visit spends on its pages.
+    // Grouped by person and visit together, so payment rows with no visit of their own stay with their
+    // person.
     `SELECT ${outer}countIf(seen) AS visitors, sum(visits) AS sessions, countIf(seen AND paid) AS converted, countIf(seen AND goal) AS goal_converted,
             round(sum(bounced) / greatest(sum(visits), 1) * 100, 1) AS bounce_rate, round(sum(ms) / sum(visits) / 1000) AS avg_engaged_s
      FROM (
@@ -215,6 +272,7 @@ function totalsSql(where: string, goalExpr: string, w?: string): [string, string
 
 const NO_TOTALS: Totals = { pageviews: 0, revenue: 0, refunds: 0, orders: 0, customers: 0 };
 
+/** The rates and averages, from the counts (the same arithmetic for every period). */
 function finish(
   x: Totals,
   vis: Visitors = { visitors: 0, sessions: 0, converted: 0, goal_converted: 0 },
@@ -248,6 +306,10 @@ async function goalsOf(site: Site, params: Record<string, unknown>) {
   };
 }
 
+/**
+ * Payments that arrive by webhook can be rows of their own (a renewal, or a sale we could not match to a
+ * visit). They count toward revenue, never toward visitors or visits (who counts: analytics/counted.ts).
+ */
 async function totals(site: Site, from: Date, to: Date, f: Filters): Promise<PeriodTotals> {
   const { where, params } = await scope(site, from, to, f);
   const goals = await goalsOf(site, params);
@@ -256,6 +318,10 @@ async function totals(site: Site, from: Date, to: Date, f: Filters): Promise<Per
   return finish(t[0]!, v[0], v[0], goals.has);
 }
 
+/**
+ * The same numbers as `totals`, in several periods at once (in time order, not overlapping): one answer per
+ * period, in their order. Two reads, whatever the number of periods; the days between them are never read.
+ */
 export async function windowTotals(site: Site, windows: Span[], f: Filters = {}): Promise<PeriodTotals[]> {
   const { where, params, w } = await windowScope(site, windows, f);
   const goals = await goalsOf(site, params);
@@ -272,6 +338,11 @@ export async function windowTotals(site: Site, windows: Span[], f: Filters = {})
 
 const firstVisits = new Map<string, number>();
 
+/**
+ * When this site got its first visit, whatever dates are on screen. null means it truly never had one, which
+ * is the only time anyone should be told to install the script. If we can't tell right now, undefined: say
+ * nothing.
+ */
 export async function firstVisitAt(site: Site): Promise<number | null | undefined> {
   const known = firstVisits.get(site.id);
   if (known) return known;
@@ -285,6 +356,7 @@ export async function firstVisitAt(site: Site): Promise<number | null | undefine
       firstVisits.set(site.id, Number(row.at));
       return Number(row.at);
     }
+    // Someone on the site right now, whose visit is still on its way to the database.
     return liveStats(site.id).online > 0 ? Date.now() : null;
   } catch (e) {
     tell('[stats] finding the first visit', site.domain, e);
@@ -292,6 +364,10 @@ export async function firstVisitAt(site: Site): Promise<number | null | undefine
   }
 }
 
+/**
+ * The numbers at the top. Worked out once per version of the site's data for the same dates and filters,
+ * whoever asks (Home, the findings, the digest, an AI app); each gets a copy of its own to change.
+ */
 export async function overview(site: Site, p: Period, f: Filters) {
   const o = await cachedReport('overview', site, p, f, () => overviewNow(site, p, f));
   return { ...o, current: { ...o.current }, previous: { ...o.previous } };
@@ -302,6 +378,8 @@ async function overviewNow(site: Site, p: Period, f: Filters) {
     totals(site, p.from, p.to, f),
     totals(site, p.prevFrom, p.prevTo, f),
     firstVisitAt(site),
+    // For the whole site: a robot has no channel or country to filter by. Not known is left out, never said
+    // as none.
     Object.keys(f).length
       ? undefined
       : robotsKeptOut(site.id, p.from.getTime(), p.to.getTime()).catch(
@@ -318,6 +396,10 @@ async function overviewNow(site: Site, p: Period, f: Filters) {
   };
 }
 
+/**
+ * Whether the days a period is held against were all counted. A site's days before its first visit aren't
+ * days with nobody.
+ */
 export const countedBefore = (first: number | null | undefined, p: Period): boolean =>
   first === undefined || (first !== null && first <= p.prevFrom.getTime());
 
@@ -345,11 +427,19 @@ async function seriesPoints(site: Site, p: Period, from: Date, to: Date, f: Filt
 
 export interface Spike {
   bucket: string;
+  /** the source that explains the jump ('Direct' for no referrer) */
   source: string;
+  /** visitors from that source above its usual level in this bucket */
   extra: number;
+  /** share of the bucket's visitors that came from it */
   share: number;
 }
 
+/**
+ * Peaks in the visitor line, each with the source that caused it, so the chart can pin a logo on the peak. A
+ * peak is a local high at least 1.6x the typical (median) bucket; the cause is the source with the biggest
+ * jump over its own average, and only if it explains at least a quarter of that bucket.
+ */
 async function findSpikes(
   site: Site,
   p: Period,
@@ -378,6 +468,7 @@ async function findSpikes(
       ? `formatDateTime(toStartOfHour(ts, ${tz}), '%Y-%m-%d %H:00')`
       : `toString(toDate(ts, ${tz}))`;
   params.peaks = peaks.map((x) => x.bucket);
+  // One row per source: its total over the period, and its visitors in the peak hours/days only.
   const rows = await query<{ source: string; total: number; at: Array<[string, number]> }>(
     `SELECT source, sum(v) AS total, groupArrayIf((b, v), has({peaks:Array(String)}, b)) AS at
      FROM (SELECT ${bucket} AS b, source, uniq(visitor_id) AS v FROM ${EVENTS} WHERE ${where} AND ${OPENED_PAGE} GROUP BY b, source)
@@ -408,17 +499,28 @@ async function findSpikes(
 
 export interface Buyer {
   bucket: string;
+  /** when they first paid in this bucket (ms) */
   at: number;
   amount: number;
   source: string;
   country: string;
+  /** their playful name ("sunny otter") */
   name: string;
+  /** face seed: the same visitor gets the same face as on the live Earth's replay */
   f: string;
+  /**
+   * the team's own screens only (removed for share links): the visit, and the biggest payment's provider and
+   * id
+   */
   s?: string;
   p?: string;
   tx?: string;
 }
 
+/**
+ * Who paid, and on which day (or hour): the 40 biggest, so the chart can put each buyer's face where they
+ * bought.
+ */
 async function findBuyers(site: Site, p: Period, f: Filters): Promise<Buyer[]> {
   const { where, params } = await scope(site, p.from, p.to, f);
   const tz = tzLiteral(p.tz);
@@ -457,6 +559,10 @@ async function findBuyers(site: Site, p: Period, f: Filters): Promise<Buyer[]> {
   }));
 }
 
+/**
+ * Visitors, pageviews and revenue per hour/day. With compare, also the period before, lined up bucket by
+ * bucket.
+ */
 export async function timeseries(
   site: Site,
   p: Period,
@@ -492,11 +598,21 @@ export interface BreakdownRow {
   revenue: number;
   customers: number;
   conversion_rate: number;
+  /** pages only: opened, but there is no page at this address (its server says so, or it names a file) */
   missing?: true;
 }
 
+/**
+ * Most rows a split gives. Asking for fewer costs the database the same, so every split is worked out at this
+ * size.
+ */
 const MOST_ROWS = 200;
 
+/**
+ * One split (by source, country, page…): the biggest rows first. The 200 biggest are worked out once per
+ * version of the site's data and shared by every card and finding that asks for the same split, each cut to
+ * the rows it asked for.
+ */
 export async function breakdown(
   site: Site,
   p: Period,
@@ -512,6 +628,10 @@ export async function breakdown(
 
 type ComparedRow = BreakdownRow & { before: number | null };
 
+/**
+ * The same rows, each with how many came in the days it is held against. Under them, what came then and sends
+ * nobody now.
+ */
 export async function compared(site: Site, p: Period, f: Filters, dim: Dimension, limit = 20): Promise<ComparedRow[]> {
   const [now, first] = await Promise.all([breakdown(site, p, f, dim, MOST_ROWS), firstVisitAt(site)]);
   if (!countedBefore(first, p)) return now.slice(0, Math.max(limit, 1)).map((r) => ({ ...r, before: null }));
@@ -532,6 +652,11 @@ export async function compared(site: Site, p: Period, f: Filters, dim: Dimension
   return [...now.map((r) => ({ ...r, before: was.get(r.name) ?? 0 })), ...gone].slice(0, Math.max(limit, 1));
 }
 
+/**
+ * The splits Home and the findings ask for every time. Each split read alone goes over every row of the dates
+ * again; these come from one pass (GROUPING SETS), the same rows each would give alone. On a site with a
+ * million page views, Home's six splits and the findings' five were eleven passes.
+ */
 export const TOGETHER = [
   'channel',
   'source',
@@ -540,6 +665,10 @@ export const TOGETHER = [
   'device',
 ] as const satisfies readonly SessionDim[];
 
+/**
+ * grouping(channel, source, …) for the rows of split i: every bit set but its own (the first split is the top
+ * bit).
+ */
 export const groupingOf = (i: number, n: number = TOGETHER.length): number => 2 ** n - 1 - 2 ** (n - 1 - i);
 
 type TogetherRow = Omit<BreakdownRow, 'name' | 'conversion_rate'> & { g: number } & Record<
@@ -585,6 +714,9 @@ async function breakdownNow(site: Site, p: Period, f: Filters, dim: Dimension): 
   let rows: Array<Omit<BreakdownRow, 'conversion_rate' | 'missing'> & { errors?: number | string }>;
   if (dim === 'page') {
     rows = await query(
+      // People and views straight from the page views. Money needs each visit's own list of pages, and only
+      // the few visits with a payment are taken apart for it: doing it for every visit took 1.6 s on 5
+      // million page views, this takes 0.2.
       `SELECT p.path AS name, p.visitors AS visitors, p.pageviews AS pageviews, p.errors AS errors, m.revenue AS revenue, m.customers AS customers
        FROM (SELECT path, uniq(visitor_id) AS visitors, count() AS pageviews, countIf(status >= 400) AS errors
              FROM ${EVENTS} WHERE ${where} AND type = 'pageview' GROUP BY path) AS p
@@ -598,6 +730,9 @@ async function breakdownNow(site: Site, p: Period, f: Filters, dim: Dimension): 
       params,
     );
   } else if (dim === 'event') {
+    // People follow the one rule (counted.ts), by visit, because a row opens on the visits it happened in. An
+    // event from a tab left open since yesterday, or a refund that came by webhook, was done; in no visit of
+    // these dates.
     rows = await query(
       `SELECT name, uniqIf(visitor_id, session_id IN (SELECT session_id FROM ${EVENTS} WHERE ${where} AND ${OPENED_PAGE})) AS visitors, count() AS pageviews, round(sum(revenue), 2) AS revenue,
               uniqIf(visitor_id, ${NEW_SALE}) AS customers
@@ -624,6 +759,14 @@ async function breakdownNow(site: Site, p: Period, f: Filters, dim: Dimension): 
   });
 }
 
+// Human behavior
+
+/**
+ * Per-visit scores (0-100). Whether a visit counts as hesitating or stuck isn't a score threshold: it's the
+ * rule in analytics/verdict.ts (UNSURE_SQL, STUCK_SQL), the same one the People list and a visit's story use.
+ * Hesitation means really pausing on a button (1.5 s or more) and not clicking it. Switching tabs or moving
+ * to close the page add a little doubt to the score (at most 15), but never make a visit "hesitating".
+ */
 export const HESITATION_SQL = 'least(100, hz * 20 + least(15, ta * 5 + ex * 10))';
 
 const SESSION_SCORES = (where: string, extra = '') => `
@@ -641,6 +784,7 @@ const SESSION_SCORES = (where: string, extra = '') => `
     least(100, rc * 25 + dc * 15 + er * 20) AS fr${extra}
   FROM ${EVENTS} WHERE ${where} GROUP BY session_id HAVING pv > 0`;
 
+/** What a page does for people, in one word. Needs about 20 visits; below that it is "early". */
 type PageVerdict = 'sells' | 'read' | 'leave' | 'skimmed' | 'early';
 const VERDICT_MIN_VISITS = 20;
 
@@ -649,12 +793,14 @@ function pageVerdict(
   all: { visits: number; buyers: number },
 ): PageVerdict {
   if (pg.visits < VERDICT_MIN_VISITS) return 'early';
+  // Sells: visits that see it buy clearly more often than visits that don't, and not by luck.
   const restN = all.visits - pg.visits;
   const restX = Math.max(0, all.buyers - pg.buyers);
   const rate = pg.buyers / pg.visits;
   const rest = restN > 0 ? restX / restN : 0;
   if (pg.buyers >= 3 && rate >= rest * 1.5 && pDiff(pg.buyers, pg.visits, restX, restN) < 0.05) return 'sells';
   if (pg.engaged < 10) return 'early';
+  // Leave: most visits end on this page, within seconds.
   if (pg.exits / pg.visits >= 0.6 && pg.avg_time_s < 15) return 'leave';
   if (pg.avg_scroll >= 70 && pg.avg_time_s >= 30) return 'read';
   return 'skimmed';
@@ -688,6 +834,9 @@ async function behaviorNow(site: Site, p: Period, f: Filters) {
   const sig = await scope(site, p.from, p.to);
 
   const [perVisit, paths, elements, copies, errors, typed] = await Promise.all([
+    // One pass over the visits gives the totals, the split by channel, and per page how many visits saw it,
+    // bought and ended there: each visit becomes one row for its channel and one for each page it saw (it was
+    // two passes).
     query<{
       kind: 'channel' | 'page';
       key: string;
@@ -709,6 +858,7 @@ async function behaviorNow(site: Site, p: Period, f: Filters) {
        GROUP BY kind, key ORDER BY kind, n DESC LIMIT 300 BY kind`,
       params,
     ),
+    // Every page in one pass: views, friction, how far people read, and real-visitor speed.
     query<PathRow>(
       `SELECT path, sum(pv) AS views, sum(rc) AS rage, sum(dc) AS dead, sum(er) AS errors, sum(hz) AS hesitations,
               sum(cp) AS copies, sum(ta) AS tab_aways, countIf(eng) AS engaged,
@@ -801,6 +951,7 @@ async function behaviorNow(site: Site, p: Period, f: Filters) {
       hesitating_pct: pct(s.hesitating, s.sessions),
       frustrated_pct: pct(s.frustrated, s.sessions),
       high_intent_no_purchase_pct: pct(s.high_intent_no_purchase, s.sessions),
+      /** too few visits for a percentage to mean much: one visit out of one is "100%" */
       few_visits: sessions < VERDICT_MIN_VISITS,
     },
     byChannel: byChannelRows.map((c) => ({
@@ -811,10 +962,12 @@ async function behaviorNow(site: Site, p: Period, f: Filters) {
       purchasers: c.purchasers,
       conversion_rate: pct(c.purchasers, c.sessions),
     })),
+    /** pages where people struggle most: 10+ views first, then any smaller page where someone did get stuck */
     pages: withFriction
       .filter((r) => r.views >= 10 || r.rage + r.dead + r.errors > 0)
       .sort((a, b) => Number(b.views >= 10) - Number(a.views >= 10) || b.friction_per_100 - a.friction_per_100)
       .slice(0, 15),
+    /** the most visited pages, each with a plain verdict */
     reading: withFriction.slice(0, 12).map((r) => {
       const v = seen.get(r.path) ?? { visits: 0, buyers: 0, exits: 0 };
       const row = {
@@ -847,10 +1000,15 @@ async function behaviorNow(site: Site, p: Period, f: Filters) {
     hesitate: top('hesitate'),
     copies,
     errors,
+    /** what people typed, standing in a page's address: the passwords first */
     typed,
   };
 }
 
+/**
+ * Who is on the site right now. Comes from the live engine (pings every 30 s, knows when a tab closes), so
+ * the header, the globe and the public widget always show the same number.
+ */
 export async function realtime(site: Site) {
   const s = liveStats(site.id);
   return {
@@ -870,6 +1028,7 @@ export async function aiCrawlers(site: Site, p: Period) {
   );
 }
 
+/** Breakdown by a custom property of one event, e.g. */
 export async function propBreakdown(site: Site, p: Period, f: Filters, event: string, key: string, limit = 20) {
   const { where, params } = await scope(site, p.from, p.to, f);
   params.ev = event;

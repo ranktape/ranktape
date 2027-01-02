@@ -8,6 +8,7 @@ import { Lines } from './Lines';
 import { Sign } from './Sign';
 import { Button, Confirm, ErrorNote, Field, InfoTip, Input, Seg, Select, Spinner } from './ui';
 
+/** What the server says about a Semrush connection (apps/server/src/connect/semrush.ts). */
 interface SemrushLink {
   country: string;
   device: 'DESKTOP' | 'MOBILE';
@@ -38,7 +39,9 @@ interface SemrushData {
 }
 
 const SIZES = [100, 500, 1000] as const;
+/** Each line costs 10 of the owner's Semrush units, and the total 10 more (Semrush's v4 price list). */
 const units = (size: number) => size * 10 + 10;
+// The Googles most of our owners sell in. Any other two-letter code still works from the server.
 const COUNTRIES = [
   'us',
   'gb',
@@ -79,6 +82,7 @@ const monthName = (m: string) => {
     : m;
 };
 
+/** Settings → Other tools: connect Semrush with the owner's own key, see when it was read, disconnect. */
 export function SemrushCard() {
   const { base, isAdmin } = useApp();
   const [open, setOpen] = useState(false);
@@ -173,6 +177,7 @@ function Linked({ link, canChange, onChange }: { link: SemrushLink; canChange: b
   );
 }
 
+/** People who can look but not change anything (the demo, some teammates) see the same form, switched off. */
 function LinkForm({ readOnly, onDone }: { readOnly: boolean; onDone: () => void }) {
   const { base } = useApp();
   const [key, setKey] = useState('');
@@ -273,6 +278,7 @@ function LinkForm({ readOnly, onDone }: { readOnly: boolean; onDone: () => void 
   );
 }
 
+/** A position, and which way it moved since Semrush's month before: "#3 +2". */
 function Rank({ k }: { k: SemrushPage['keywords'][number] }) {
   const moved = k.previous === null ? null : k.previous - k.position;
   return (
@@ -289,6 +295,10 @@ function Rank({ k }: { k: SemrushPage['keywords'][number] }) {
   );
 }
 
+/**
+ * The Search page's Semrush card: each page Semrush says ranks, its searches, the visits Semrush expects a
+ * month, and what Google really sent in the last 30 days. Nothing shows until Semrush is connected.
+ */
 export function SemrushPages() {
   const { base, site } = useApp();
   const q = useData<SemrushData>(`${base}/semrush`);

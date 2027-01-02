@@ -17,6 +17,7 @@ import {
   type Filters,
 } from './stats';
 
+// The statistics live in stats.ts (other reports use them too); kept importable from here.
 export { confidenceOf, pDiff } from './stats';
 
 interface InsightAction {
@@ -24,6 +25,10 @@ interface InsightAction {
   view: string;
   filters?: Record<string, string>;
   params?: Record<string, string>;
+  /**
+   * the dates the evidence is about, when they are not the ones on screen (local 'YYYY-MM-DD', both
+   * inclusive)
+   */
   dates?: { from: string; to: string };
 }
 
@@ -35,14 +40,26 @@ export interface Insight {
   detail: string;
   fix?: string;
   principle?: string;
+  /**
+   * What closing the gap would be worth a month, in site currency: the extra buyers this group would have at
+   * everyone else's rate, times the average order.
+   */
   impact?: number;
+  /** how sure we are that this is a real pattern and not chance */
   confidence?: 'high' | 'medium' | 'low';
+  /** where to see the evidence */
   action?: InsightAction;
+  /** 2-4 word headline for tiles */
   short?: string;
+  /** the one number that tells the story */
   stat?: { value: string; label: string };
+  /** what it is about, so the dashboard can show its logo, flag or page */
   subject?: { dim: string; value: string };
+  /** what the brain checked before saying it (notice/doubt.ts): ok, doubted, or couldn't check */
   checks?: Array<{ label: string; state: 'ok' | 'doubt' | 'unknown' }>;
+  /** the day against its normal range, and the 28 days up to it (the last is the day) */
   band?: { day: string; value: number; low: number; high: number; recent: number[] };
+  /** the finding's receipt: its facts, checks and the queries behind them (GET /:site/noticed/:id) */
   receipt?: string;
 }
 
@@ -50,10 +67,12 @@ const label = (c: string) => CHANNEL_LABELS[c as Channel] ?? c;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
 
+/** Looking at m candidates for the worst one: each p-value counts m times (Bonferroni). */
 export function adjusted(p: number, m: number): number {
   return Math.min(1, p * Math.max(1, m));
 }
 
+/** A segment compared with everyone else (not with the average, which includes the segment itself). */
 function versusRest(row: Pick<BreakdownRow, 'visitors' | 'customers'>, total: { visitors: number; converted: number }) {
   const restN = Math.max(0, total.visitors - row.visitors);
   const restX = Math.max(0, total.converted - row.customers);
@@ -68,6 +87,11 @@ export function insights(site: Site, p: Period, f: Filters): Promise<Insight[]> 
   });
 }
 
+/**
+ * What the brain noticed (notice/), for days inside the dates. Its findings are about the whole site, so a
+ * filtered view doesn't show them. They come first: they are the freshest, and each passed seven doubts and a
+ * check of every number. A failed read is logged and leaves the rules' findings to stand alone.
+ */
 async function noticedFor(site: Site, p: Period, f: Filters): Promise<Insight[]> {
   if (Object.keys(f).length) return [];
   const tz = site.timezone || 'UTC';
@@ -79,6 +103,7 @@ async function noticedFor(site: Site, p: Period, f: Filters): Promise<Insight[]>
   }
 }
 
+/** What the rules read: the same numbers the dashboard shows. */
 export interface InsightData {
   ov: Awaited<ReturnType<typeof overview>>;
   channels: BreakdownRow[];
@@ -90,7 +115,12 @@ export interface InsightData {
   sources: BreakdownRow[];
   prevSources: BreakdownRow[];
   prevLandings: BreakdownRow[];
+  /**
+   * visits an AI sent that name nobody (analytics/hidden.ts); null in a filtered view or when it couldn't be
+   * read
+   */
   hidden?: Hidden | null;
+  /** addresses AI opens for people that don't exist here (analytics/ghosts.ts) */
   ghosts?: Ghosts | null;
 }
 
@@ -108,6 +138,7 @@ async function insightsNow(site: Site, p: Period, f: Filters): Promise<Insight[]
       breakdown(site, p, f, 'source', 60),
       breakdown(site, prev, f, 'source', 200),
       breakdown(site, prev, f, 'entry_path', 200),
+      // It is about the whole site's Direct visits, so a filtered view doesn't ask.
       Object.keys(f).length
         ? null
         : hiddenAi(site, p).catch((e) => {
@@ -141,12 +172,15 @@ async function insightsNow(site: Site, p: Period, f: Filters): Promise<Insight[]
   });
 }
 
+/** The rules themselves, on numbers already read (tests give them their own). */
 export function findInsights(p: Period, data: InsightData): Insight[] {
   const { ov, channels, ai, beh, devices, landings, countries, sources, prevSources, prevLandings } = data;
   const cur = ov.current;
   const before = ov.previous;
   const out: Insight[] = [];
 
+  // 0) What people typed stands in a page's address. Once is enough, on the smallest site too: it is somebody's password,
+  // or their email.
   const typed = beh.typed[0];
   if (typed) {
     const their = typed.what === 'password' ? 'password' : typed.what === 'phone' ? 'phone number' : 'email';
@@ -171,12 +205,14 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
 
   const days = Math.max(1, (p.to.getTime() - p.from.getTime()) / 86_400_000);
   const perMonth = (v: number) => Math.round((v / days) * 30);
+  /** The extra buyers at everyone else's rate, times the average order, a month. */
   const gap = (visitors: number, rate: number, restRate: number) =>
     perMonth(((visitors * (restRate - rate)) / 100) * aov);
   const avgConv = cur.conversion_rate;
   const aov = cur.avg_order_value || 0;
   const total = { visitors: cur.visitors, converted: cur.converted };
 
+  // 1) AI search converts better than everyone else.
   const aiRow = channels.find((c) => c.name === 'ai_search');
   if (aiRow && aiRow.visitors >= 20 && avgConv > 0) {
     const t = versusRest(aiRow, total);
@@ -195,6 +231,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
           .join(
             ', ',
           )}) and converted at ${t.rate}% vs ${t.restRate}% for everyone else.${ai[0] ? ` ${ai[0].name} sent the most.` : ''}`,
+        // No llms.txt here: the rulebook grades "an llms.txt file helps" D (packages/engine/src/rulebook.ts).
         fix: 'Get cited more often: publish clear comparison and FAQ pages, and make sure AI crawlers are not blocked in robots.txt.',
         confidence: conf,
         action: { label: 'See AI visitors', view: 'overview', filters: { channel: 'ai_search' } },
@@ -202,10 +239,13 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     }
   }
 
+  // 1b) Visits an AI sent that no tool can name: more people land on a page just after an AI opened it for
+  // someone.
   const h = data.hidden;
   if (h?.state === 'found' && h.estimate && h.estimate.likely >= 10) {
     const { likely, low, high } = h.estimate;
     const n = (v: number) => v.toLocaleString('en-US');
+    // Where most of them landed and who opened it, weighed by each visit's own chance of being one.
     const most = (of: (v: Hidden['visits'][number]) => string) => {
       const sum = new Map<string, number>();
       for (const v of h.visits) sum.set(of(v), (sum.get(of(v)) ?? 0) + v.chance);
@@ -228,6 +268,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 1c) Addresses AI opens for people that aren't there. Three times is not one odd question.
   const lost = data.ghosts?.rows ?? [];
   const asked = lost.reduce((n, g) => n + g.asked, 0);
   if (asked >= 3) {
@@ -252,6 +293,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 2) A big channel converts clearly worse than the rest → Motivation (wrong audience or message).
   if (avgConv > 0) {
     const candidates = channels.filter(
       (c) => !['internal', 'unattributed'].includes(c.name) && c.visitors >= Math.max(30, cur.visitors * 0.1),
@@ -281,6 +323,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     }
   }
 
+  // 3) Best money channel.
   const rev = channels
     .filter((c) => c.revenue > 0 && c.name !== 'unattributed')
     .sort((a, b) => b.revenue - a.revenue)[0];
@@ -298,6 +341,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 4) Sales we can't trace to a visit → a data problem worth fixing first.
   const unattributed = channels.find((c) => c.name === 'unattributed');
   if (unattributed && cur.revenue > 0 && unattributed.revenue >= cur.revenue * 0.3) {
     out.push({
@@ -317,6 +361,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 5) Traffic moved a lot: say which source caused it.
   const trafficConf = confidenceOf(pCounts(cur.visitors, before.visitors));
   if (before.visitors >= 50 && cur.visitors >= 20 && trafficConf) {
     const change = (cur.visitors - before.visitors) / before.visitors;
@@ -350,6 +395,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     }
   }
 
+  // 6) A new source started sending visitors.
   const prevNames = new Set(prevSources.map((s) => s.name));
   const fresh = sources
     .filter((s) => s.name && !prevNames.has(s.name) && s.visitors >= 15)
@@ -371,6 +417,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 7) Phones convert much worse than computers → Ability (hard to buy on mobile).
   const mob = devices.find((d) => d.name === 'mobile');
   const desk = devices.find((d) => d.name === 'desktop');
   if (mob && desk && mob.visitors >= 50 && desk.visitors >= 50 && desk.conversion_rate > 0) {
@@ -400,6 +447,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     }
   }
 
+  // 8) A popular landing page where people rarely buy → Motivation.
   if (avgConv > 0) {
     const candidates = landings.filter((l) => l.visitors >= Math.max(50, cur.visitors * 0.05));
     const weakLanding = candidates
@@ -422,11 +470,13 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
         principle: 'Readers need a reason to go on, and a door to walk through.',
         impact: gap(l.visitors, t.rate, t.restRate),
         confidence: conf!,
+        // "start", not "from": "from" is the date range in the dashboard's address.
         action: { label: 'Where they go next', view: 'journeys', params: { start: l.name } },
       });
     }
   }
 
+  // 9) A big country where nobody has bought yet → local pricing or payment methods.
   if (avgConv > 0) {
     const candidates = countries.filter((c) => c.name && c.visitors >= Math.max(100, cur.visitors * 0.1));
     const none = candidates
@@ -457,6 +507,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     }
   }
 
+  // 10) Friction hotspots (top 2 pages) → Ability.
   const hotPages = beh.pages
     .filter((pg) => pg.friction_per_100 >= 8 && pg.views >= 30 && pg.rage + pg.dead >= 5)
     .slice(0, 2);
@@ -472,6 +523,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
       id: `friction-${hot.path}`,
       kind: 'warning',
       short: el ? (el.kind === 'dead' ? 'Clicks that do nothing' : 'Angry repeat clicks') : 'People get stuck',
+      // Visits, as Behavior counts them: 979 clicks here and 976 there, on one button, read as a mistake.
       stat: el
         ? {
             value: n(el.sessions),
@@ -497,6 +549,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 11) JavaScript errors, worst on money pages.
   const BENIGN = /ResizeObserver loop|Script error\.?$/i;
   const err = beh.errors.filter((e) => !BENIGN.test(e.message) && e.sessions >= 5)[0];
   if (err) {
@@ -515,6 +568,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 12) Hesitation on a call-to-action → Prompt.
   const hes = beh.hesitate.filter((h) => h.sessions >= 10)[0];
   if (hes) {
     out.push({
@@ -537,6 +591,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 13) High intent, no purchase → Prompt.
   const s = beh.scores;
   if (s.sessions >= 50 && s.high_intent_no_purchase_pct >= 5) {
     out.push({
@@ -553,6 +608,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 14) Price copying → comparison shopping.
   const priceCopies = beh.copies.find((c) => c.type === 'price');
   if (priceCopies && priceCopies.sessions >= 5) {
     out.push({
@@ -570,6 +626,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 15) Slow page (only pages with enough real measurements).
   const slow = beh.vitals.find((v) => v.lcp_p75 > 2500 && v.samples >= 20);
   if (slow) {
     out.push({
@@ -586,6 +643,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
     });
   }
 
+  // 16) A landing page that suddenly brings many more (or fewer) visitors: usually a ranking that moved.
   if (before.visitors >= 50) {
     const prevMap = new Map(prevLandings.map((l) => [l.name, l.visitors]));
     const moves = landings
@@ -637,6 +695,7 @@ export function findInsights(p: Period, data: InsightData): Insight[] {
   }
 
   const order = { warning: 0, opportunity: 1, win: 2 } as const;
+  // Somebody's password in the open can't wait behind a slow page.
   const first = (i: Insight) => (i.id.startsWith('typed-password-') ? 0 : 1);
   return out
     .sort((a, b) => first(a) - first(b) || order[a.kind] - order[b.kind] || (b.impact ?? 0) - (a.impact ?? 0))

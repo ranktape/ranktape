@@ -1,6 +1,12 @@
 import { parsePage, pool, type Fetcher } from '@ranktape/engine';
 import { engineFetcher } from '../grow/fetcher';
 
+/**
+ * Who a site on the map is, in its own words: its name and one line, from its own front page. "uneed.best"
+ * says nothing to an owner; "Uneed: a daily launch platform for makers" says whether to write to them. Each
+ * front page is opened once for a reading, however many of our sites it matters to.
+ */
+
 export interface Who {
   name?: string;
   line?: string;
@@ -19,6 +25,7 @@ function short(text: string, most = LONGEST): string {
   return `${(at > most * 0.6 ? cut.slice(0, at) : cut).replace(/[\s,;:.–—-]+$/, '')}…`;
 }
 
+/** The name a site gives itself, only when it is short enough to be one. */
 function nameOf(siteName: string, title: string, host: string): string | undefined {
   const root = host.split('.')[0]!.replace(/[^a-z0-9]/g, '');
   const parts = [siteName, ...title.split(/\s+[|·•–—-]\s+|:\s+/)]
@@ -31,7 +38,7 @@ function nameOf(siteName: string, title: string, host: string): string | undefin
   );
 }
 
-async function whoIsIt(host: string, fetcher: Fetcher = engineFetcher): Promise<Who> {
+export async function whoIsIt(host: string, fetcher: Fetcher = engineFetcher): Promise<Who> {
   const res = await fetcher(`https://${host}/`, { timeoutMs: 12_000, maxBytes: 600_000 });
   if (
     res.status === 404 ||
@@ -39,6 +46,7 @@ async function whoIsIt(host: string, fetcher: Fetcher = engineFetcher): Promise<
     /ENOTFOUND|EAI_NONAME|not resolve|no such host/i.test(res.error ?? '')
   )
     return { gone: true };
+  // Closed to our reader, slow, or broken today: the site is still there, and all we know is its address.
   if (res.status !== 200 || !/<(title|meta|body|h1)\b/i.test(res.text)) return {};
   const f = parsePage(res.text, `https://${host}/`, {
     status: 200,
@@ -54,6 +62,7 @@ async function whoIsIt(host: string, fetcher: Fetcher = engineFetcher): Promise<
   return { ...(name ? { name } : {}), ...(line ? { line } : {}) };
 }
 
+/** Many at once, a few at a time. One that fails is unknown, and the rest go on. */
 export async function whoAreThey(
   hosts: string[],
   fetcher: Fetcher = engineFetcher,

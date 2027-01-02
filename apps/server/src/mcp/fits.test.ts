@@ -25,11 +25,13 @@ describe('an answer always reaches the AI whole', () => {
     expect(JSON.stringify(data).length).toBeGreaterThan(MOST_CHARS * 2);
     const { text, left } = fitted(data);
     expect(text.length).toBeLessThanOrEqual(MOST_CHARS);
+    // Close to the most it may be: cutting more than needed would throw away what was asked for.
     expect(text.length).toBeGreaterThan(MOST_CHARS * 0.85);
     const got = JSON.parse(text) as typeof data;
     expect([got.period, got.kind]).toEqual(['30d', 'clicks']);
     expect(got.rows).toEqual(data.rows.slice(0, got.rows.length));
     expect(left).toContain(`rows has the first ${got.rows.length.toLocaleString('en-US')} of 5,000`);
+    // The caller's own answer is not changed: other code may still hold it.
     expect(data.rows.length).toBe(5000);
     expect(answer(data).content.length).toBe(2);
   });
@@ -46,6 +48,7 @@ describe('an answer always reaches the AI whole', () => {
     expect(pages.length).toBe(8);
     const kept = pages.reduce((n, p) => n + p.rows.length, 0);
     expect(many.left).toContain(`pages.rows has the first ${kept.toLocaleString('en-US')} of 5,600`);
+    // Every page keeps a fair part: not one page whole and another empty.
     const sizes = pages.map((p) => p.rows.length);
     expect(Math.min(...sizes)).toBeGreaterThan(Math.max(...sizes) / 3);
 
@@ -90,6 +93,7 @@ describe('a slow tool', () => {
       });
     expect((await app.fetch(req(`Bearer ${key}`), { server })).status).toBe(200);
     expect(given).toEqual([240]);
+    // A stranger holds nothing open.
     expect((await app.fetch(req('Bearer nobody'), { server })).status).toBe(401);
     expect(given).toEqual([240]);
   });

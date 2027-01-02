@@ -1,15 +1,29 @@
 import { db, type Site } from '../db/app';
 import { REFUNDED_ALL, STAY_DAYS, STAYED } from '../analytics/money';
 
+/**
+ * Who stays: the customers each place brought, and how many of them paid again (STAYED in
+ * analytics/money.ts). The heart of what RankTape shows: which searches and AI answers bring customers who
+ * stay and pay.
+ *
+ * Read from the app database's `customers`, one row per paying customer with the visit that first brought
+ * them. So it needs no cookie and holds across months: a renewal belongs to the customer, not to a visitor id
+ * that changes daily.
+ */
+
 export interface Stay {
   customers: number;
+  /** customers whose first payment is STAY_DAYS old: the only ones that can be judged */
   judged: number;
   stayed: number;
+  /** took all their money back */
   refunded: number;
+  /** money kept from these customers, refunds taken off */
   revenue: number;
 }
 
 export interface StaySource extends Stay {
+  /** where they first came from, as the reports name it: Google, ChatGPT, X (Twitter)… */
   source: string;
   channel: string;
   ai_engine: string;
@@ -17,7 +31,9 @@ export interface StaySource extends Stay {
 
 export interface WhoStays {
   stay_days: number;
+  /** by where each customer first came from, most customers first */
   sources: StaySource[];
+  /** customers who first came from a search engine, by the path of the page they landed on */
   search_paths: Record<string, Stay>;
 }
 
@@ -66,6 +82,7 @@ export async function whoStays(site: Site, now = Date.now()): Promise<WhoStays> 
       refunded: Number(raw.refunded),
       revenue: Number(raw.revenue),
     };
+    // An AI answer is named by its engine (ChatGPT, Perplexity), the way every other report names it.
     const source = raw.ai_engine || raw.source || (raw.channel === 'direct' || !raw.channel ? 'Direct' : raw.channel);
     const key = `${source}|${raw.channel}`;
     const s = bySource.get(key) ?? { source, channel: raw.channel, ai_engine: raw.ai_engine, ...empty() };

@@ -8,4 +8,4 @@
 - New pages: Online Store → Pages, using the theme's page template.
 - RankTape tag: Online Store → Themes → Edit code → `layout/theme.liquid`, just before `</head>`.
 - Sales: `ranktape pay shopify` gives the webhook address and where to add it (Settings → Notifications → Webhooks: `Order payment` and `Refund create`, JSON format). Then give it the signing secret shown on that page: `ranktape pay shopify --secret <secret>`.
-- Matching sales to visits needs no theme code. Once someone has something in their cart, the tag adds a hidden note (`omh_ref`) that Shopify copies onto the order. It doesn't start a cart for anyone. To turn this off, use `data-payment-links="false"` on the tag.
+- Matching sales to visits needs no theme code. Once someone has something in their cart, the tag adds a hidden note (`rt_ref`) that Shopify copies onto the order. It doesn't start a cart for anyone. To turn this off, use `data-payment-links="false"` on the tag.

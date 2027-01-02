@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { createApp } from '../app';
 import { config } from '../config';
@@ -6,10 +6,12 @@ import { db } from '../db/app';
 import { renderHtml, renderText, sentForTests } from '../lib/email';
 import { findUserByEmail } from './accounts';
 import { pretendLeaks } from './leaked';
+import { Phone } from './phone-for-tests';
 
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 let ips = 10;
 
+/** A browser: keeps its cookies, and sends each only where it belongs. */
 class Browser {
   jar = new Map<string, { v: string; path: string }>();
   ip = `203.0.113.${ips++}`;
@@ -38,7 +40,7 @@ class Browser {
     return { status: res.status, to: res.headers.get('location'), json: (await res.json().catch(() => null)) as any };
   }
   get signedIn() {
-    return this.jar.has('omh_s');
+    return this.jar.has('rt_s');
   }
 }
 
@@ -179,6 +181,7 @@ describe('a forgotten password', () => {
     const { json } = await lost.req('POST', '/api/auth/code', { code: last(email).code });
     expect(json.email).toBe(email);
     expect(lost.signedIn).toBe(false);
+    // A password that is refused doesn't use up the way in.
     expect((await lost.req('POST', '/api/auth/reset', { token: json.choose, password: 'short' })).json.code).toBe(
       'password',
     );
@@ -273,94 +276,18 @@ describe('someone else signs in', () => {
 
   test('signing in again in one browser ends the sign-in it had: one browser, one line', async () => {
     const { b, email } = await member('again');
-    const old = b.jar.get('omh_s')!;
-    b.jar.delete('omh_s');
+    const old = b.jar.get('rt_s')!;
+    b.jar.delete('rt_s');
     await b.req('POST', '/api/auth/magic', { email });
     expect((await b.req('POST', '/api/auth/code', { code: last(email).code })).status).toBe(200);
     expect((await b.req('GET', '/api/auth/doors')).json.browsers.length).toBe(1);
     const copy = new Browser();
-    copy.jar.set('omh_s', old);
+    copy.jar.set('rt_s', old);
     expect((await copy.req('GET', '/api/auth/me')).json.user).toBeNull();
   });
 });
 
-const sha = (d: Uint8Array | string) => createHash('sha256').update(d).digest();
-const b64 = (d: Uint8Array) => Buffer.from(d).toString('base64url');
-function cbor(v: unknown): Buffer {
-  const head = (major: number, len: number) =>
-    len < 24
-      ? Buffer.from([(major << 5) | len])
-      : len < 256
-        ? Buffer.from([(major << 5) | 24, len])
-        : Buffer.from([(major << 5) | 25, len >> 8, len & 255]);
-  if (typeof v === 'number') return v >= 0 ? head(0, v) : head(1, -1 - v);
-  if (typeof v === 'string') return Buffer.concat([head(3, Buffer.byteLength(v)), Buffer.from(v)]);
-  if (v instanceof Uint8Array) return Buffer.concat([head(2, v.length), v]);
-  const m = v as Map<unknown, unknown>;
-  return Buffer.concat([head(5, m.size), ...[...m].flatMap(([k, x]) => [cbor(k), cbor(x)])]);
-}
-class Phone {
-  id = randomBytes(32);
-  keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  count = 0;
-  constructor(private o: { origin?: string; rp?: string; person?: boolean } = {}) {}
-  private client = (type: string, challenge: string) =>
-    Buffer.from(JSON.stringify({ type, challenge, origin: this.o.origin ?? config.appOrigin, crossOrigin: false }));
-  private data(attested: boolean): Buffer {
-    const n = Buffer.alloc(4);
-    n.writeUInt32BE(++this.count);
-    const flags = 1 | (this.o.person === false ? 0 : 4) | (attested ? 64 : 0);
-    const head = Buffer.concat([sha(this.o.rp ?? new URL(config.appUrl).hostname), Buffer.from([flags]), n]);
-    if (!attested) return head;
-    const jwk = this.keys.publicKey.export({ format: 'jwk' });
-    const cose = cbor(
-      new Map<number, unknown>([
-        [1, 2],
-        [3, -7],
-        [-1, 1],
-        [-2, Buffer.from(jwk.x!, 'base64url')],
-        [-3, Buffer.from(jwk.y!, 'base64url')],
-      ]),
-    );
-    return Buffer.concat([head, Buffer.alloc(16), Buffer.from([0, this.id.length]), this.id, cose]);
-  }
-  make(o: { challenge: string }) {
-    const obj = cbor(
-      new Map<string, unknown>([
-        ['fmt', 'none'],
-        ['attStmt', new Map()],
-        ['authData', this.data(true)],
-      ]),
-    );
-    return {
-      id: b64(this.id),
-      rawId: b64(this.id),
-      type: 'public-key',
-      clientExtensionResults: {},
-      response: {
-        clientDataJSON: b64(this.client('webauthn.create', o.challenge)),
-        attestationObject: b64(obj),
-        transports: ['internal'],
-      },
-    };
-  }
-  answer(o: { challenge: string }, key: KeyObject = this.keys.privateKey) {
-    const auth = this.data(false);
-    const client = this.client('webauthn.get', o.challenge);
-    return {
-      id: b64(this.id),
-      rawId: b64(this.id),
-      type: 'public-key',
-      clientExtensionResults: {},
-      response: {
-        clientDataJSON: b64(client),
-        authenticatorData: b64(auth),
-        signature: b64(sign('sha256', Buffer.concat([auth, sha(client)]), key)),
-      },
-    };
-  }
-}
-
+// a phone, made of code
 describe('a passkey', () => {
   let owner: { b: Browser; email: string };
   const phone = new Phone();

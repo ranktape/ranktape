@@ -22,18 +22,25 @@ import { readAnswer, squashName } from './read';
 import { placeOf } from '../atlas/atlas';
 
 const DAY = 86_400_000;
+/** Where the questions are asked: the United States in English, until a site can choose (DataForSEO's codes). */
 const LOCATION = 2840;
 const LANGUAGE = 'en';
+/** Each AI is asked once a week, the three on days of their own. */
 const WEEK = 7;
+/**
+ * An answer counts until the same AI has answered again, and no longer than this many days: one missed week
+ * is no hole.
+ */
 const HOLDS = 15;
 
 export const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 
+/** One question as a sentence: spaces tidied, at most 300 characters. */
 function cleanQuestion(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
-const questionId = (engine: AiEngine, question: string, location = LOCATION, language = LANGUAGE) =>
+export const questionId = (engine: AiEngine, question: string, location = LOCATION, language = LANGUAGE) =>
   createHash('sha256')
     .update(`${engine}|${location}|${language}|${cleanQuestion(question).toLowerCase()}`)
     .digest('hex')
@@ -56,6 +63,9 @@ const questionRow = (id: string) =>
     id,
   );
 
+// what a site watches
+
+/** Start or stop watching one question, asked of every AI. Returns how many questions the site watches now. */
 export async function watchQuestion(
   site: Site,
   raw: string,
@@ -87,6 +97,7 @@ export async function watchQuestion(
       ids.map((id) => [site.id, id, now]),
       '(site_id, question_id) DO NOTHING',
     );
+    // Someone else already watches it: their newest answers are this site's first readings, at no cost.
     await readLatestFor(site, ids);
   }
   publish(site.id, 'grow', { type: 'traffic' });
@@ -100,6 +111,8 @@ async function watchedQuestions(siteId: string): Promise<string[]> {
   );
   return rows.map((r) => r.question);
 }
+
+// asking
 
 async function buyersOf(
   ids: string[],
@@ -138,8 +151,13 @@ async function buyersOf(
   return out;
 }
 
+/**
+ * Send the questions that are due to the queue: each asked once a day at most (the job's name has the day in
+ * it). Returns how many were sent. Nothing happens while bought data is off.
+ */
 export async function planAsks(now = Date.now()): Promise<number> {
   if (!dataforseoOn()) return 0;
+  // Nothing left to buy with: nothing is sent, so the log says it once here and not once per question.
   const paused = await boughtPaused({ fresh: true });
   if (paused) {
     console.warn(`[ai watch] ${paused} Questions wait.`);
@@ -162,6 +180,7 @@ export async function planAsks(now = Date.now()): Promise<number> {
       (await enqueue('ai-ask', { id: `ai:${id}:${day}`, payload: { qid: id, day, site: buyer.site } }, now)).added
     )
       sent++;
+    // Not asked again before tomorrow; the answer, when it comes, sets the real next time.
     await db.run('UPDATE ai_questions SET next_at = ? WHERE id = ?', now + DAY - 3_600_000, id);
   }
   return sent;
@@ -177,13 +196,17 @@ async function ask(qid: string, day: string, site: string | null): Promise<void>
       .value;
   } catch (e) {
     if (e instanceof SpendCapped) {
+      // A cap is hit: wait until it opens, never buy past it. Counted questions keep their place in line.
       await db.run('UPDATE ai_questions SET next_at = ? WHERE id = ?', e.opensAt, qid);
+      // spend.ts has already said a balance stop in the log; a cap is said here.
       if (e.cap !== 'balance')
         console.warn(`[ai watch] waiting for the ${e.cap} cap to open: ${q.engine} "${q.question.slice(0, 60)}"`);
       return;
     }
     throw e;
   }
+  // The answer is usually ready within minutes on the slow queue; the fetch waits longer each try
+  // (ops/queue.ts).
   await enqueue('ai-get', {
     id: `aiget:${qid}:${day}`,
     payload: { qid, day, task },
@@ -199,7 +222,16 @@ async function fetchAnswer(qid: string, day: string, task: string): Promise<void
   await saveAnswer(q, day, answer);
 }
 
+/**
+ * How often one AI is asked one question, in days: every week, or every second one while under $5 is left to
+ * spend on it.
+ */
 export const askEvery = (short: boolean): number => (short ? 2 * WEEK : WEEK);
+/**
+ * The next day that is this AI's turn at this question. The days are counted from 1970 and each AI has its
+ * own one of the week, so the three never end up on the same day, whatever went wrong in between. The first
+ * time all three are asked at once: their own days begin three to nine days later.
+ */
 export function nextAsk(q: Pick<QuestionRow, 'engine' | 'question'>, every: number, now: number): number {
   const first = parseInt(
     createHash('sha256').update(cleanQuestion(q.question).toLowerCase()).digest('hex').slice(0, 6),
@@ -211,6 +243,7 @@ export function nextAsk(q: Pick<QuestionRow, 'engine' | 'question'>, every: numb
   return now + days * DAY - 3_600_000;
 }
 
+/** Keep an answer, set the question's next time, and read the answer for every site that watches it. */
 export async function saveAnswer(q: QuestionRow, day: string, answer: AiTaskAnswer, now = Date.now()): Promise<number> {
   await db.run(
     'INSERT INTO ai_answers (question_id, day, markdown, sources, brands, model, searches, retrieved, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (question_id, day) DO NOTHING',
@@ -275,6 +308,7 @@ interface KeptAnswer {
   retrieved: string | null;
   at: number;
 }
+/** An answer as we kept it, back as it came. */
 function kept(a: KeptAnswer): AiTaskAnswer {
   const parse = <T>(t: string, empty: T): T => {
     try {
@@ -294,6 +328,7 @@ function kept(a: KeptAnswer): AiTaskAnswer {
   return answer;
 }
 
+/** The newest answer to each of these questions, read for a site that just started watching. */
 async function readLatestFor(site: Site, ids: string[]): Promise<void> {
   for (const id of ids) {
     const a = await db.get<KeptAnswer>(
@@ -304,6 +339,10 @@ async function readLatestFor(site: Site, ids: string[]): Promise<void> {
   }
 }
 
+/**
+ * An owner can name their product after answers were already read, and then their own name stands among the
+ * rivals. Those answers are read again from the text we kept: nothing is asked, nothing is bought.
+ */
 async function readAgainAsYou(site: Site, names: string[]): Promise<void> {
   const mine = new Set(names.map(squashName).filter((n) => n.length > 1));
   if (!mine.size) return;
@@ -336,6 +375,7 @@ defineJob<{ qid: string; day: string; task: string }>('ai-get', {
   timeoutMs: 90_000,
 });
 
+/** Every 10 minutes, send what's due. Returns the stop. */
 export function startAiWatch(): () => void {
   const run = () => void planAsks().catch((e) => console.error('[ai watch] plan', (e as Error).message));
   const first = setTimeout(run, 30_000);
@@ -346,6 +386,7 @@ export function startAiWatch(): () => void {
   };
 }
 
+/** Answers are kept 120 days (the readings, 13 months); questions nobody watches go after 30 days. */
 export async function purgeAiWatch(now = Date.now()): Promise<void> {
   await db.run('DELETE FROM ai_answers WHERE at < ?', now - 120 * DAY);
   await db.run('DELETE FROM ai_readings WHERE at < ?', now - 400 * DAY);
@@ -355,7 +396,10 @@ export async function purgeAiWatch(now = Date.now()): Promise<void> {
   );
 }
 
+// the shelf
+
 export interface AiShelf {
+  /** bought data is connected, so the watch asks */
   on: boolean;
   max: number;
   used: number;
@@ -364,11 +408,21 @@ export interface AiShelf {
     waits: boolean;
     engines: Array<{ engine: AiEngine; label: string; everyDays: number; lastAt: number | null }>;
   }>;
+  /** the products on the chart: you first, then the most named */
   names: Array<{ name: string; you: boolean }>;
+  /**
+   * One per day since the first answer, oldest first: how many answers stood that day (each AI's newest to
+   * each question), and how many of them named each product in `names`
+   */
   days: Array<{ date: string; asked: number; counts: number[] }>;
+  /** the most a day of asking costs, if no other website shares these questions */
   mostPerDayUsd: number;
 }
 
+/**
+ * The answers read for a site from this day on, the oldest first, with the products each one named by their
+ * squashed name.
+ */
 async function readingsFrom(site: Site, day: string) {
   const answered = await db.all<{ question_id: string; day: string; named: boolean | number; others: string }>(
     'SELECT question_id, day, named, others FROM ai_readings WHERE site_id = ? AND day >= ? ORDER BY day',
@@ -382,12 +436,18 @@ async function readingsFrom(site: Site, day: string) {
     } catch (e) {
       tell('[aiwatch] reading the names an AI gave', site.domain, e);
     }
+    // Written in two ways in one answer, it is one product: the first way is shown, in the place it was first
+    // named.
     const names = new Map<string, string>();
     for (const x of others) if (!names.has(squashName(x))) names.set(squashName(x), x);
     return { ...r, names };
   });
 }
 
+/**
+ * What each AI opened for this site's watched questions in the last four weeks, answer by answer
+ * (grow/moves.ts).
+ */
 export async function pagesRead(site: Site, now = Date.now()): Promise<Array<{ question: string; sources: string[] }>> {
   const rows = await db.all<{ question: string; sources: string }>(
     'SELECT q.question, r.sources FROM ai_readings r JOIN ai_questions q ON q.id = r.question_id WHERE r.site_id = ? AND r.day >= ? ORDER BY r.day DESC LIMIT 2000',
@@ -404,6 +464,7 @@ export async function pagesRead(site: Site, now = Date.now()): Promise<Array<{ q
   });
 }
 
+/** Who was named how often in these days: every answer once, whatever day it is still shown on. */
 export async function namedBetween(
   site: Site,
   from: string,
@@ -426,6 +487,7 @@ export async function namedBetween(
   };
 }
 
+/** Who the AIs named, day by day, for this site's watched questions. You're always on it, even at zero. */
 export async function aiShelf(site: Site, now = Date.now(), days = 28): Promise<AiShelf> {
   const rows = await db.all<{ question: string; engine: AiEngine; every_days: number; last_at: number | null }>(
     'SELECT q.question, q.engine, q.every_days, q.last_at FROM ai_watch w JOIN ai_questions q ON q.id = w.question_id WHERE w.site_id = ? ORDER BY w.added_at, q.engine',
@@ -453,6 +515,8 @@ export async function aiShelf(site: Site, now = Date.now(), days = 28): Promise<
   const readings = await readingsFrom(site, dayOf(now - (days - 1 + HOLDS) * DAY));
   const totals = new Map<string, { name: string; n: number }>();
   const perDay = new Map<string, { asked: number; you: number; by: Map<string, number> }>();
+  // Every day shows what was known that day: each AI's newest answer to each question, until it has answered
+  // again.
   const stands = new Map<string, (typeof readings)[number]>();
   let next = 0;
   for (let i = days - 1; i >= 0; i--) {

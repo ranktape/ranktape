@@ -3,6 +3,11 @@ import { summed, type MapRow } from './blindmap';
 import { saidCount, type Gap } from './gapmap';
 import type { Opening } from './unanswered';
 
+/**
+ * The picture of a blind test: a row for each page, a dot for each round. A full dot is a round in which the
+ * answer used that page. Drawn by hand as SVG, so it needs no browser and stays sharp in a README, a post or
+ * a slide.
+ */
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const cut = (s: string, most: number): string =>
@@ -13,6 +18,7 @@ const cut = (s: string, most: number): string =>
         .trimEnd()}…`
     : s;
 
+/** A page's address the short way: its site, and its path when two rows come from one site. */
 export function shortAddress(url: string, all: string[] = []): string {
   let u: URL;
   try {
@@ -40,6 +46,7 @@ export function blindCard(before: BlindResult, after?: BlindResult | null): stri
   const width = 800;
   const list = shown.pages.slice(0, 8);
   if (shown.you && !list.some((p) => p.yours)) list.push(shown.you);
+  // "Before" stands right under "you": those are the two rows to compare.
   const rows = list.flatMap((p) => [
     { p, was: false },
     ...(after && before.you && p.yours ? [{ p: before.you, was: true }] : []),
@@ -74,6 +81,10 @@ ${line.join('\n')}
 `;
 }
 
+/**
+ * The map of a site: a row for each question its customers ask, a dot for each round, and the page that stood
+ * for it.
+ */
 export function mapCard(site: string, rows: MapRow[]): string {
   const width = 920;
   const dots = 500;
@@ -100,6 +111,10 @@ ${line.join('\n')}
 `;
 }
 
+/**
+ * The hole in a page one: a row for each thing the asker needs, a dot for each page that stands there. A full
+ * dot is a page that says it. A row with none is what nobody says.
+ */
 export function holeCard(o: Pick<Opening, 'question' | 'needs' | 'pages'>): string {
   const width = 920;
   const step = Math.min(26, 230 / Math.max(1, o.pages.length));
@@ -142,12 +157,17 @@ ${line.join('\n')}
 </svg>
 `;
 }
+/** Cut between words, over two lines at most. */
 function twoLines(text: string, room: number): string[] {
   if ([...text].length <= room) return [text];
   const at = text.lastIndexOf(' ', room);
   return at < room / 3 ? [cut(text, room)] : [text.slice(0, at), cut(text.slice(at + 1), room)];
 }
 
+/**
+ * What people type, and who has made it: one dot for each website with that page, up to forty. An empty line
+ * with a ring is a search nobody much has answered.
+ */
 export function gapCard(title: string, open: Gap[], crowded: Gap[], read: number): string {
   const width = 920;
   const rows = [...open.slice(0, 8), ...crowded.slice(0, 3)];

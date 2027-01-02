@@ -12,6 +12,7 @@ describe('what a page costs', () => {
     expect(
       priceOn(page(text, { '@type': 'SoftwareApplication', offers: { price: '0', priceCurrency: 'USD' } }), 'home'),
     ).toEqual({ text: 'Free', free: true, from: 'data' });
+    // Without the data, its own words say the same.
     expect(said(text)).toBe('Free');
   });
 

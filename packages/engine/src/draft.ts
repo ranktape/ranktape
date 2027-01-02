@@ -1,3 +1,13 @@
+/**
+ * The draft check: eleven tests a page has to pass before it goes live, each with the exact line and the fix.
+ * Seven are how good writers and editors catch machine-sounding pages (answer first, rhythm, something new,
+ * varied openings, the swap test, say it shorter, a real call). Four come from Google's own words: facts with
+ * sources, honest dates, sections that stand alone in AI answers, and machine phrases.
+ *
+ * No AI and no network: the same draft gives the same report every time, so an agent can fix, re-run and
+ * prove it. A test that can't judge the draft says `unmeasured`, and `unmeasured` never counts as a pass or a
+ * fail.
+ */
 import { AI_TELLS, EMPTY_WORDS, words } from './text';
 
 export type TestId =
@@ -15,11 +25,17 @@ export type TestId =
 export type Verdict = 'pass' | 'fix' | 'unmeasured';
 
 export interface DraftInput {
+  /** The draft: Markdown, HTML or plain text. */
   text: string;
+  /** The search this page answers, e.g. "how much does a website cost". */
   query?: string;
+  /** What the page is about, for the swap test: a city, a product, a person. */
   subject?: string;
+  /** The text of pages that already rank for the query, to see what this one adds. */
   rivals?: string[];
+  /** The version that is live now, to tell a real update from a new year in the title. */
   before?: string;
+  /** The page title, when it isn't the first heading of the text. */
   title?: string;
 }
 
@@ -33,7 +49,9 @@ export interface TestResult {
   id: TestId;
   name: string;
   verdict: Verdict;
+  /** One plain sentence: what was seen. */
   says: string;
+  /** Why this test exists, with its source. */
   why: string;
   findings: Finding[];
 }
@@ -42,17 +60,25 @@ export interface DraftReport {
   verdict: 'ready' | 'fix';
   words: number;
   tests: TestResult[];
+  /** The first line says what to do; one line per failed test follows. */
   summary: string;
 }
+
+// reading the draft
 
 export interface Block {
   kind: 'heading' | 'para';
   text: string;
   line: number;
   level?: number;
+  /**
+   * A list item or a table cell: written to look like its neighbours, so rhythm, openers and section length
+   * skip it.
+   */
   part?: 'item' | 'cell';
 }
 
+/** A table row's cells. A pipe inside `code` or written as \| stays in its cell. */
 function cellsOf(row: string): string[] {
   const out: string[] = [];
   let cell = '';
@@ -74,6 +100,7 @@ function cellsOf(row: string): string[] {
   return out.slice(row.startsWith('|') ? 1 : 0, row.endsWith('|') ? -1 : undefined).map((x) => x.trim());
 }
 
+/** Put where a link was, so a sentence still knows it carried a source after the link syntax is gone. */
 const LINK = '\uE000';
 
 const ENTITIES: Record<string, string> = {
@@ -146,6 +173,10 @@ function htmlBlocks(src: string): Block[] {
   return out;
 }
 
+/**
+ * Headings and paragraphs, in order, each with the line it starts on. List items and table cells are
+ * paragraphs of their own.
+ */
 export function blocksOf(src: string): Block[] {
   if (/<(p|h[1-6]|li)\b[^>]*>/i.test(src)) return htmlBlocks(src);
   const lines = src.replace(/\r\n?/g, '\n').split('\n');
@@ -225,6 +256,10 @@ const ABBREVIATIONS = new Set([
   'mt',
 ]);
 
+/**
+ * Sentences: a full stop, ! or ? followed by a space and a new sentence. Decimals, versions and "e.g." stay
+ * whole.
+ */
 export function sentencesOf(text: string): string[] {
   const out: string[] = [];
   let from = 0;
@@ -249,11 +284,13 @@ interface Sentence {
   para: number;
   first: boolean;
   words: number;
+  /** A table cell, or a list item of one sentence: meant to match its neighbours. */
   listed: boolean;
 }
 
 const unmark = (s: string) => s.replaceAll(LINK, '');
 const QUOTED = /"[^"]*"|“[^”]*”/g;
+/** Where quotation marks are: someone else's words, or a phrase being talked about rather than used. */
 const quotedSpans = (s: string): Array<[number, number]> =>
   [...s.matchAll(QUOTED)].map((m) => [m.index, m.index + m[0].length]);
 const clip = (s: string, n = 120) => {
@@ -261,6 +298,8 @@ const clip = (s: string, n = 120) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 const countWords = (s: string) => words(unmark(s)).length;
+
+// the tests
 
 const WARMUP =
   /^(when it comes to|in today['’]?s|in the (ever|modern|digital|world of)|in a world|great question|good question|let['’]?s|let us|before we|first,? let|there are (many|a lot of|several|various|countless) |it['’]?s (important|worth|no secret|essential)|it is (important|worth|essential)|have you ever|if you['’]?re (wondering|looking|thinking)|are you (wondering|looking|thinking)|understanding |in this (article|guide|post|blog)|welcome to|imagine |whether you['’]?re|as (a|an) [a-z]+ owner,|so,? you['’]?re|picture this|we all know|everyone knows|navigating )/i;
@@ -275,6 +314,8 @@ function answerFirst(blocks: Block[], query?: string): TestResult {
   let targets = 0;
   const check = (para: Block, asked: string, label: string, rows: Block[] = []) => {
     targets++;
+    // A table or a list right under its heading is the answer: its rows are read together, never its first
+    // cell alone.
     const listed = rows.length > 1;
     const first = listed ? rows.map((r) => r.text).join(' ') : (sentencesOf(para.text)[0] ?? '');
     const n = listed ? 0 : countWords(first);
@@ -339,6 +380,7 @@ function rhythm(all: Sentence[]): TestResult {
   const sd = Math.sqrt(lengths.reduce((a, b) => a + (b - mean) ** 2, 0) / lengths.length);
   const cv = mean ? sd / mean : 0;
   const burst = sd + mean ? (sd - mean) / (sd + mean) : -1;
+  // The longest run of sentences within a quarter of each other's length: where a reader feels the drone.
   let best = { from: 0, len: 1 };
   for (let i = 0; i < lengths.length; i++) {
     let j = i + 1;
@@ -478,6 +520,7 @@ function openings(blocks: Block[]): TestResult {
   };
 }
 
+/** A detail that belongs to this subject only: a number, a name, a quote, a link. */
 function concrete(sentence: string, subject?: string): boolean {
   const s = unmark(sentence);
   if (/\d/.test(s) || /["“][^"”]{3,}["”]/.test(s) || sentence.includes(LINK)) return true;
@@ -716,6 +759,7 @@ const CLAIM =
   /(?<![\d.,$€£₹])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten) (in|out of) (?!(19|20)\d\d\b)(\d+|three|four|five|six|seven|eight|nine|ten)\b(?!\s*(seconds?|minutes?|hours?|days?|weeks?|months?|years?|steps?|clicks?)\b)|\d+(\.\d+)?\s?(%|percent\b)|\b\d+(\.\d+)?\s?(x|times)\b|\b\d[\d,.]*\s?(million|billion|trillion)\b|\b(studies|research|experts?|scientists|statistics|data|surveys?|reports?)\s+(show|shows|suggest|suggests|say|says|find|finds|found|agree|prove|proves|indicate|indicates)\b|\baccording to (studies|research|experts|statistics|data)\b|\bit is (estimated|believed|known) that\b/i;
 const VAGUE =
   /\b(studies|research|experts?|scientists|statistics|surveys?)\s+(show|shows|suggest|suggests|say|says|find|finds|found|agree|prove|proves|indicate|indicates)\b|\baccording to (studies|research|experts|statistics|data)\b|\bit is (estimated|believed|known) that\b/i;
+/** The brain's own labels: a number marked or says honestly where it stands. */
 const LABELLED = /\((measured|bet)\b[^)]*\)/i;
 const SOURCED =
   /https?:\/\/|\[\^?\d+\]|\(source|\bsource:|according to (the )?\p{Lu}|\b\p{Lu}[\p{L}&.]+(?: \p{Lu}[\p{L}&.]+)* (reports?|found|says|estimates|data shows)\b/u;
@@ -725,6 +769,7 @@ function facts(sentences: Sentence[]): TestResult {
     'Google: fact-check AI content by hand before publishing. Its rater guidelines (5.2.3) rate even mildly misleading pages Low, such as clearly exaggerated claims.';
   const findings: Finding[] = [];
   for (const s of sentences) {
+    // A short quoted phrase ("3x", "studies show") is a term being talked about, not a claim.
     const t = unmark(s.text).replace(QUOTED, (q) => (words(q).length <= 3 ? '""' : q));
     if (!CLAIM.test(t)) continue;
     const linked = s.text.includes(LINK) || SOURCED.test(t) || LABELLED.test(t);
@@ -914,6 +959,8 @@ function tells(sentences: Sentence[]): TestResult {
   const findings: Finding[] = [];
   for (const s of sentences) {
     const lower = unmark(s.text).toLowerCase().replace(/’/g, "'");
+    // A phrase in quotation marks is someone else's words (a source, a bad example), not the page's own
+    // voice.
     const taken = quotedSpans(lower);
     for (const t of TELLS) {
       const at = lower.indexOf(t);
@@ -936,6 +983,8 @@ function tells(sentences: Sentence[]): TestResult {
     findings,
   };
 }
+
+// the report
 
 export function checkDraft(input: DraftInput): DraftReport {
   const blocks = blocksOf(input.text);

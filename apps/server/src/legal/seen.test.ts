@@ -3,9 +3,15 @@ import { SCHEMA } from '../db/clickhouse';
 import { MIGRATIONS } from '../db/schema';
 import { KEPT, NOT_VISITORS } from './seen';
 
+/**
+ * "What we can see" is only worth something if it is true. These read the tables as the code makes them and
+ * compare them with the list the page is drawn from (legal/seen.ts).
+ */
+
 type Tables = Map<string, Set<string>>;
 const add = (t: Tables, table: string, col: string) => (t.get(table) ?? t.set(table, new Set()).get(table)!).add(col);
 
+/** ClickHouse: CREATE TABLE … (columns) ENGINE, and ALTER TABLE … ADD COLUMN. */
 function clickhouseTables(): { cols: Tables; ttl: Map<string, number> } {
   const cols: Tables = new Map();
   const ttl = new Map<string, number>();
@@ -25,6 +31,7 @@ function clickhouseTables(): { cols: Tables; ttl: Map<string, number> } {
   return { cols, ttl };
 }
 
+/** Postgres: every migration in order, with columns added and dropped. */
 function postgresTables(): Tables {
   const cols: Tables = new Map();
   const sql = MIGRATIONS.map((m) => m.sql).join('\n');
@@ -51,6 +58,7 @@ function listed(store: 'clickhouse' | 'postgres'): Tables {
   return t;
 }
 
+/** Columns that tie a Postgres row to one visitor: a table that has one holds visitors. */
 const ABOUT_A_VISITOR = ['visitor_id', 'session_id', 'email_hash', 'traits'];
 
 describe('what we can see is what the tables hold', () => {
@@ -59,6 +67,7 @@ describe('what we can see is what the tables hold', () => {
     const page = listed('clickhouse');
     for (const [table, columns] of page)
       expect([table, [...(real.get(table) ?? [])].sort()]).toEqual([table, [...columns].sort()]);
+    // A new ClickHouse table is decided the day it is made: on the page, or said to hold no single visitor.
     for (const table of real.keys()) expect([table, page.has(table) || table in NOT_VISITORS]).toEqual([table, true]);
   });
 
@@ -85,6 +94,7 @@ describe('what we can see is what the tables hold', () => {
     const { ttl } = clickhouseTables();
     for (const k of KEPT) {
       for (const table of Object.keys(k.clickhouse ?? {})) {
+        // A part kept for good must be in a table without a time limit, and the other way round.
         expect([k.id, table, ttl.get(table)]).toEqual([k.id, table, k.days]);
       }
     }

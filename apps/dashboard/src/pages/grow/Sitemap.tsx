@@ -35,6 +35,10 @@ const inLane = (p: SitemapPage, lane: Lane) =>
         ? p.state === 'broken' || p.state === 'moved' || p.state === 'hidden'
         : p.google === 'not-listed';
 
+/**
+ * One square for every page. A small site gets comfortable squares, a big one smaller squares that fill the
+ * row.
+ */
 function Wall({
   pages,
   lane,
@@ -73,6 +77,7 @@ function Wall({
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 
+/** Where every page is in Google, and beside it the site's own sitemap and the pages only its owner opens. */
 export function PagesTab(p: { initial: SitemapCheck | null; siteId: string; onChange: () => void }) {
   const { has, map, ask, fix } = usePageMap();
   const phone = usePhone();
@@ -80,6 +85,7 @@ export function PagesTab(p: { initial: SitemapCheck | null; siteId: string; onCh
   const mine = usePrivateAreas();
   const pane = (key: string, label: string, icon: string, body: ReactNode): PaneDef | null =>
     body ? { key, label, icon, body } : null;
+  // On a computer two columns of their own, so a short card never leaves a hole beside a long one.
   const pair = (body: ReactNode[]) => <div className="min-w-0 space-y-4">{body}</div>;
   const [left, right] = [[ask, mine].filter(Boolean), [fix, list].filter(Boolean)];
   return (
@@ -116,6 +122,7 @@ export function PagesTab(p: { initial: SitemapCheck | null; siteId: string; onCh
   );
 }
 
+/** The site's own list of its pages: nothing at all when it has none and our map is one. */
 function useSitemap(
   { initial, siteId, onChange }: { initial: SitemapCheck | null; siteId: string; onChange: () => void },
   mapped: boolean,
@@ -129,6 +136,7 @@ function useSitemap(
   const started = useRef(false);
 
   const running = check?.state === 'running';
+  // Show the pages as they answer.
   useEffect(() => {
     if (!running) return;
     const t = setInterval(() => {
@@ -149,6 +157,8 @@ function useSitemap(
     }
   };
 
+  // First visit: nothing to press, it just starts. Every visit after: the list is compared again, and checked
+  // in full when a page was added or removed, so the count is never the one from last week.
   useEffect(() => {
     if (isDemo || started.current) return;
     started.current = true;
@@ -159,7 +169,9 @@ function useSitemap(
     void send<{ check: SitemapCheck | null }>('POST', `${base}/grow/sitemap/freshen`)
       .then((r) => r.check && setCheck(r.check))
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, canEdit, isDemo]);
+  // A check started elsewhere (after a deploy, or by the hourly watch) fills in here too.
   useLiveEvent<{ type: string; state?: string }>(isDemo ? null : base, 'grow', (m) => {
     if (m.type !== 'sitemap') return;
     void getJSON<SitemapCheck | null>(`${base}/grow/sitemap`).then((c) => {
@@ -228,7 +240,9 @@ function useSitemap(
   );
   if (!check) return wait('Your sitemap', isDemo ? 'Not checked yet.' : '', again);
 
+  // No sitemap at all, and none needed: the map above is one.
   if (!running && !check.found && mapped) return null;
+  // Nobody could look, so nothing is known about a sitemap: not that it is missing either.
   if (!running && !check.found && (check.shut || check.state === 'failed'))
     return wait(
       check.shut ? 'Your site did not open' : 'We could not finish looking',

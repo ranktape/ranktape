@@ -1,6 +1,11 @@
 import { keysFromCode, type OwnerKey } from '@ranktape/shared/src/seal';
 
-const DB = 'omh-keys';
+/**
+ * The owner's recording key on this device. Another device needs the code once. Clearing the browser's data
+ * forgets it here, never the recordings.
+ */
+
+const DB = 'rt-keys';
 const STORE = 'rec';
 
 function openDb(): Promise<IDBDatabase> {
@@ -25,6 +30,7 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   }
 }
 
+/** Keys kept here for a site, newest first: an older one still opens what was recorded before the key changed. */
 export async function keysHere(siteId: string): Promise<OwnerKey[]> {
   try {
     return ((await run<OwnerKey[] | undefined>('readonly', (s) => s.get(siteId))) ?? []).filter(
@@ -36,6 +42,7 @@ export async function keysHere(siteId: string): Promise<OwnerKey[]> {
   }
 }
 
+/** Keep a key on this device (the newest first, at most five). */
 export async function keepKey(siteId: string, key: OwnerKey): Promise<void> {
   const have = (await keysHere(siteId)).filter((k) => k.publicKey !== key.publicKey);
   await run('readwrite', (s) => s.put([key, ...have].slice(0, 5), siteId));
@@ -43,18 +50,25 @@ export async function keepKey(siteId: string, key: OwnerKey): Promise<void> {
 }
 
 const known = new Map<string, Promise<OwnerKey[]>>();
+/** keysHere, read once per site while the dashboard is open (a list of people asks for each row). */
 export function keysKnown(siteId: string): Promise<OwnerKey[]> {
   let k = known.get(siteId);
   if (!k) known.set(siteId, (k = keysHere(siteId)));
   return k;
 }
 
+/**
+ * A code typed or made while this page is open, kept in memory only (never stored), so it can be kept with a
+ * passkey or given to a teammate without typing it again. Gone when the tab closes.
+ */
 const typed = new Map<string, string>();
 export const rememberCode = (siteId: string, code: string): void => void typed.set(siteId, code);
 export const codeThisVisit = (siteId: string): string | null => typed.get(siteId) ?? null;
 
+/** A code typed or pasted: its key, or null when it isn't a code. */
 export const keyFromCode = (code: string): Promise<OwnerKey | null> => keysFromCode(code);
 
+/** Words to save next to the code: what it is, for which site, and that it is the only way in. */
 export function keyFile(domain: string, code: string): string {
   return [
     `RankTape key for ${domain}`,

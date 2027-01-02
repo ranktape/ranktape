@@ -4,6 +4,12 @@ import { config } from '../config';
 import { shotsOf } from './pictures';
 import { openLink, wayWords } from './answer';
 
+/**
+ * The picture guide anyone can open: /how lists every guide, /how/<id> shows one, each step with its real
+ * screen and a ring round the button. An AI app that can't show our card gives this link, and so does the
+ * command line. Plain HTML from the server: no script, no cookie, nothing from another address. The shop in
+ * the pictures is made up.
+ */
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const rich = (s: string): string => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -57,6 +63,7 @@ export function guidePage(g: Guide): string {
     .map((s, i) => {
       const shot = shots[i];
       const [x, y, w, h] = shot?.box ?? [0, 0, 0, 0];
+      // A little air round the button.
       const ring = shot
         ? `<span style="left:${(x / 10 - 0.7).toFixed(1)}%;top:${(y / 10 - 1.1).toFixed(1)}%;width:${(w / 10 + 1.4).toFixed(1)}%;height:${(h / 10 + 2.2).toFixed(1)}%"></span>`
         : '';

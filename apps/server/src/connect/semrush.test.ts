@@ -6,6 +6,7 @@ import { createSite, kvGet } from '../db/app';
 import { integrationFor, integrationHidden } from '../revenue/integrations';
 import { keywordFrom, pathOf, readDueSemrush, semrushPages, setSemrushApi } from './semrush';
 
+/** Bring your Semrush, against a stand-in Semrush that answers with the examples in Semrush's own v4 docs. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const asked: Array<{
@@ -14,6 +15,7 @@ const asked: Array<{
   auth: string | null;
 }> = [];
 let refuse: number | null = null;
+// The docs' own example answer for organic-search/keywords/monthly (seobook.com).
 const DOCS_LIST = {
   meta: {
     request_id: '4fb1773ec2a8d61a0407f464599f897c',
@@ -124,7 +126,7 @@ async function workspace(tag: string) {
     domain: `sr-${tag}-${stamp}.example.com`,
     teamId: team.id,
   });
-  return { site, cookie: `omh_s=${await createSession(owner.id)}` };
+  return { site, cookie: `rt_s=${await createSession(owner.id)}` };
 }
 const call = (cookie: string, method: string, path: string, body?: unknown) =>
   app.request(path, {
@@ -161,6 +163,7 @@ describe('connecting Semrush', () => {
     expect(asked.map((a) => a.path.split('/').pop())).toEqual(['total', 'monthly']);
     for (const a of asked) {
       expect(a.auth).toBe(`Apikey ${KEY}`);
+      // Semrush rejects "uk"; the UK is "gb". The whole site, organic results only.
       expect(
         Object.fromEntries(
           ['url', 'scope', 'country', 'device_type', 'position_type'].map((k) => [k, a.params.get(k)]),
@@ -179,6 +182,7 @@ describe('connecting Semrush', () => {
     expect(await integrationHidden(i.id, 'keyEnc')).toBe(KEY);
     expect((await kvGet<{ rows: unknown[] }>(`semrush:${w.site.id}`))!.rows).toHaveLength(3);
 
+    // The card: Semrush's searches by the page that ranks. No ClickHouse in unit tests, so no visits yet.
     const g = (await (await quietly(async () => call(w.cookie, 'GET', `/api/sites/${w.site.id}/semrush`))).json()) as {
       pages: Array<{
         path: string;
@@ -191,6 +195,7 @@ describe('connecting Semrush', () => {
       ['/learn-seo/seo-basics', 210, ['seo basics']],
     ]);
 
+    // A month isn't over: the loop doesn't spend the owner's units again.
     asked.length = 0;
     await readDueSemrush();
     expect(asked).toHaveLength(0);

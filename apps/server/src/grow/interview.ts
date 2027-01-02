@@ -17,27 +17,41 @@ import { getProfile } from './profile';
 import { library, makeBrief, searchFor } from './traffic';
 import { keyWords, touches } from './words';
 
+/**
+ * The interview. An AI told to write a page knows what every page already says, and Google counts a page that
+ * only sums others up as nothing new (g-ai-only-you). What the owner says is kept in their own words. A brief
+ * brings it back, and the writing check says which of it a draft leaves out.
+ */
+
+/** One thing the owner told their AI. */
 export interface Told {
   id: string;
   ask: string;
   answer: string;
+  /** the search or subject it was about, as it was asked */
   about: string | null;
   page: string | null;
   at: number;
+  /** the AI or person who wrote it down */
   by: string;
 }
 
 export interface Ask {
+  /** the same question has the same id, so one that was answered isn't asked again */
   id: string;
   ask: string;
+  /** the number it stands on, or why it is always worth asking */
   why: string;
   page?: string;
 }
 
+/** What the website knows that a question can stand on. */
 export interface Known {
+  /** what the site sells, in a few words */
   product: string;
   holes: Array<{ question: string; pages: number; needs: string[] }>;
   searches: Array<{ query: string; page: string; clicks: number; impressions: number; position: number }>;
+  /** the days those cover, when Google itself said them */
   searchDays: number | null;
   stops: Array<{ label: string; path: string; visits: number }>;
   priceCopies: Array<{ path: string; visits: number }>;
@@ -46,6 +60,7 @@ export interface Known {
   buyers: number;
 }
 
+/** Fewer than this is chance, not a sign. */
 const FEW = 3;
 const BUYING = /pric|plan|checkout|sign-?up|subscribe|\bbuy|cart|order/i;
 const cut = (s: string, most: number) => {
@@ -55,8 +70,10 @@ const cut = (s: string, most: number) => {
 const idOf = (kind: string, text: string) =>
   `${kind}:${[...keyWords(text)].sort().join('-').slice(0, 80) || cut(text, 60).toLowerCase()}`;
 
+/** The questions, the most telling first. Never more than two of a kind, and never one that was answered. */
 export function questionsFor(k: Known, told: Pick<Told, 'id'>[], about: string | null, most = 6): Ask[] {
   const all: Array<Ask & { weight: number; kind: string }> = [];
+  /** `on`: the words of the website's own that it is about, never our sentence around them. */
   const add = (kind: string, weight: number, on: string, a: Ask) => {
     all.push({ ...a, kind, weight: weight + (about !== null && touches(about, on) ? 200 : 0) });
   };
@@ -120,6 +137,7 @@ export function questionsFor(k: Known, told: Pick<Told, 'id'>[], about: string |
       why: `${k.buyers} ${k.buyers === 1 ? 'visit' : 'visits'} ended in a purchase in 30 days.`,
     });
 
+  // Always worth asking: no page, and no AI, can know the answer.
   const subject = cut(about ?? k.product, 80);
   const on = (q: string) => (subject ? `About “${subject}”: ${q}` : `${q[0]!.toUpperCase()}${q.slice(1)}`);
   const ONLY_YOU = 'Only the owner can know this. It is on no other page.';
@@ -132,6 +150,7 @@ export function questionsFor(k: Known, told: Pick<Told, 'id'>[], about: string |
     ['first', 'What does a new customer ask you first, in their words?'],
   ];
   always.forEach(([key, ask], i) => {
+    // The last two are about the business, not the subject: one answer holds for every page.
     const id = key === 'not' || key === 'first' ? `always:${key}` : idOf(`always:${key}`, subject);
     all.push({ id, ask, why: ONLY_YOU, kind: 'always', weight: (about !== null && i < 4 ? 150 : 20) - i });
   });
@@ -150,6 +169,10 @@ export function questionsFor(k: Known, told: Pick<Told, 'id'>[], about: string |
   return out;
 }
 
+/**
+ * What the website knows, each part on its own: one that fails leaves its questions out, and says so in the
+ * log.
+ */
 async function knownOf(site: Site, now = Date.now()): Promise<Known> {
   const failed = <T>(empty: T, what: string) => orElse(empty, `[interview] ${what}`, site.domain);
   const [holes, search, acts, answers, profile] = await Promise.all([
@@ -172,6 +195,7 @@ async function knownOf(site: Site, now = Date.now()): Promise<Known> {
     const row = ai.get(a.question) ?? { question: a.question, asked: 0, without: 0, others: [] };
     row.asked++;
     if (!a.named) row.without++;
+    // The newest answer's names stand first.
     row.others = [...new Set([...a.others, ...row.others])];
     ai.set(a.question, row);
   }
@@ -187,6 +211,7 @@ async function knownOf(site: Site, now = Date.now()): Promise<Known> {
           .map((n) => n.ask),
       })),
     searchDays: search?.source === 'Search Console' ? 28 : null,
+    // Somebody who types the name asks for the site, not a question.
     searches: (search?.queries ?? [])
       .filter((q) => !named(q.query))
       .map(({ query, page, clicks, impressions, position }) => ({ query, page, clicks, impressions, position })),
@@ -202,6 +227,9 @@ async function knownOf(site: Site, now = Date.now()): Promise<Known> {
   };
 }
 
+// what the owner said
+
+/** The owner's words are never dropped to make room for new ones: a full list says it is full. */
 const KEEP = 300;
 
 export const toldOf = (siteId: string): Promise<Told[]> => library.read<Told[]>(siteId, 'told', []);
@@ -241,6 +269,7 @@ export async function saveTold(
   const inAll = await library.inTurn(site.id, async () => {
     const before = await toldOf(site.id);
     const ids = new Set(kept.map((t) => t.id));
+    // Asked again and answered anew: the newer words stand, the way the owner would say it today.
     const list = [...kept, ...before.filter((t) => !ids.has(t.id))];
     if (list.length > KEEP)
       throw new Error(
@@ -265,6 +294,7 @@ export async function forgetTold(site: Site, id: string): Promise<boolean> {
   return gone;
 }
 
+/** What was said about this subject or page, the newest first; without a subject, all of it. */
 export const toldAbout = (told: Told[], about: string | null, page?: string | null): Told[] =>
   about === null && !page
     ? told
@@ -284,6 +314,7 @@ const said = (t: Told) => ({
   ...(t.page ? { page: t.page } : {}),
 });
 
+/** What of it a draft leaves out: an answer counts as used when a third of its own words stand in the text. */
 export function leftOut(told: Told[], draft: string): Told[] {
   const have = keyWords(draft);
   return told.filter((t) => {
@@ -298,6 +329,7 @@ const WHY =
 const HOW =
   'One question at a time, in the owner’s own language. When an answer is general, one more: “When did that last happen?” What they say is kept in their words, and nothing is filled in for them.';
 
+/** For a brief: what the owner said about it, and what to ask them before the first line is written. */
 export async function ownerPart(site: Site, about: string, page?: string | null) {
   const [known, told] = await Promise.all([knownOf(site), toldOf(site.id)]);
   const near = toldAbout(told, about, page ?? null);
@@ -313,6 +345,7 @@ export async function ownerPart(site: Site, about: string, page?: string | null)
   };
 }
 
+/** A brief with the owner in it. */
 export async function briefWithOwner(site: Site, query: string, page?: string) {
   const [brief, only_you_know] = await Promise.all([
     makeBrief(site, query, page),
@@ -323,6 +356,9 @@ export async function briefWithOwner(site: Site, query: string, page?: string) {
   return only_you_know ? { ...brief, only_you_know } : brief;
 }
 
+// for the screen
+
+/** What the owner told their AI, for the owner: read it, or take one back. */
 export const interviewRoutes = new Hono<AppEnv>();
 
 interviewRoutes.get('/:site/grow/told', async (c) => {
@@ -336,6 +372,8 @@ interviewRoutes.delete('/:site/grow/told/:id', async (c) => {
   if (!(await forgetTold(site, c.req.param('id')))) throw new HttpError(404, 'That answer isn’t there any more.');
   return c.json({ ok: true });
 });
+
+// for an AI
 
 addTools(({ tool, access }) => {
   tool(

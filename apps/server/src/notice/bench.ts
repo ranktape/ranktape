@@ -1,3 +1,10 @@
+/**
+ * The replay benchmark's made-up world (detect.test.ts runs it; `bun -e` can too, with another bar, to tune).
+ * Seeded, so every run sees the same sites: sizes from 2 to 3,000 visits a day, a weekday pattern, a slow
+ * trend, and day-to-day swings wider than chance (negative binomial, as real web counts are). Each site has
+ * visits, and some have Google clicks, AI-answer visits and sales, at realistic shares. Test code only:
+ * nothing in the server uses it.
+ */
 import { Z_ALARM, budgetAt, detectAt, scored, weekdayOf, type Metric, type SeriesIn } from './detect';
 import {
   BUDGET,
@@ -14,6 +21,8 @@ import {
   rankFor,
   scoreFor,
 } from '../alerts/spike';
+
+// a seeded world
 
 export function rng(seed: number) {
   let a = seed >>> 0;
@@ -44,6 +53,7 @@ function gamma(shape: number, r: Rnd): number {
   }
 }
 const lgamma = (x: number) => {
+  // Stirling with two terms: plenty for x ≥ 10, where it is used.
   return (x - 0.5) * Math.log(x) - x + 0.5 * Math.log(2 * Math.PI) + 1 / (12 * x) - 1 / (360 * x ** 3);
 };
 function poisson(lam: number, r: Rnd): number {
@@ -58,6 +68,7 @@ function poisson(lam: number, r: Rnd): number {
     } while (p > L);
     return k - 1;
   }
+  // PTRS (Hörmann 1993), exact for large means.
   const slam = Math.sqrt(lam);
   const b = 0.931 + 2.53 * slam;
   const a = -0.059 + 0.02483 * b;
@@ -74,6 +85,10 @@ function poisson(lam: number, r: Rnd): number {
       return k;
   }
 }
+/**
+ * A day's count: chance (Poisson) around a mean that itself swings from day to day (gamma), i.e. negative
+ * binomial.
+ */
 export const nb = (mu: number, k: number, r: Rnd) => poisson(gamma(k, r) * (mu / k), r);
 
 export const N = 300;
@@ -85,6 +100,7 @@ export const FIRST = 56 + 120;
 interface Sim {
   size: number;
   k: number;
+  /** mean of each series on day t */
   mu: (m: Metric, t: number) => number;
   has: Record<Metric, boolean>;
 }
@@ -111,6 +127,8 @@ function seriesOf(s: Sim, m: Metric, r: Rnd, plant?: { t: number; times: number 
 export const SITES = world(20261222, 300);
 const METRICS_OF = (s: Sim) => (['visits', 'google', 'ai', 'sales'] as Metric[]).filter((m) => s.has[m]);
 
+// the old rule, replayed every 5 minutes on made-up 5-minute counts
+
 const BINS = 288;
 const PROFILE = (() => {
   const p = Array.from({ length: BINS }, (_, b) => 1 + 0.8 * Math.sin(2 * Math.PI * (b / BINS - 0.3)));
@@ -118,6 +136,10 @@ const PROFILE = (() => {
   return p.map((x) => x / sum);
 })();
 
+/**
+ * Made-up 5-minute visit counts for days [from, to): each day's level swings (gamma), then chance in each 5
+ * minutes.
+ */
 function binsOf(s: Sim, r: Rnd, from: number, to: number, plant?: { t: number; times: number }): number[] {
   const bins: number[] = [];
   for (let t = from; t < to; t++) {
@@ -126,7 +148,12 @@ function binsOf(s: Sim, r: Rnd, from: number, to: number, plant?: { t: number; t
   }
   return bins;
 }
+/** The 15 minutes the check at 5-minute step `end` counts. */
 const win = (bins: number[], end: number) => bins[end]! + bins[end - 1]! + bins[end - 2]!;
+/**
+ * The old rule at one check: 15 minutes ≥ 3× the same 15 minutes' 7-day average, and ≥ 20 (alerts.ts
+ * `oldRule`).
+ */
 const oldAt = (bins: number[], i: number) => {
   let base = 0;
   for (let d = 1; d <= 7; d++) base += win(bins, i - d * BINS);
@@ -134,6 +161,7 @@ const oldAt = (bins: number[], i: number) => {
 };
 const QUIET = QUIET_MS / STEP_MS;
 
+/** alerts.ts traffic_spike, run every 5 minutes with its 3-hour quiet time. Returns the days it fired on. */
 function oldRuleFires(s: Sim, r: Rnd, from: number, to: number, plant?: { t: number; times: number }): Set<number> {
   const first = from - 7;
   const bins = binsOf(s, r, first, to, plant);
@@ -149,18 +177,31 @@ function oldRuleFires(s: Sim, r: Rnd, from: number, to: number, plant?: { t: num
   return fired;
 }
 
+// the traffic alert's learned line (alerts/spike.ts), on the same 5-minute counts
+
+/** Sites of one size (visits a day), with the world's weekday patterns, trends and swings. */
 export function sitesOf(size: number, n: number, seed: number): Sim[] {
   return world(seed, n).map((s) => ({ ...s, size, mu: (m, t) => s.mu(m, t) * (size / s.size) }));
 }
 
 interface SpikeRun {
+  /** alarms over the checks judged, for the learned line and for the old rule, each with its own quiet time */
   learned: number;
   old: number;
+  /** whether each fired at a check whose 15 minutes hold the burst's start (within 15 minutes of it) */
   learnedFound: boolean;
   oldFound: boolean;
+  /** blocks where the replay's line was checked against alerts/spike.ts `learn` (with `verify`) */
   verified: number;
 }
 
+/**
+ * Both rules, every 5 minutes, on one site's made-up days [0, to), judged from day `from` (after 90 days of
+ * history). The learned line is alerts/spike.ts's: each 3-hour block's busiest 15 minutes, the r-th busiest
+ * of the blocks since the first visit in the last 90 days, floored at MIN_SPIKE; under 30 days the old rule
+ * stands in, as it does live. `burst`: that many extra visits in the 15 minutes from step `at` (a link shared
+ * somewhere busy).
+ */
 export function spikeRun(
   s: Sim,
   r: Rnd,
@@ -179,6 +220,8 @@ export function spikeRun(
   const since = tops.findIndex((t) => t > 0);
   const level = levels(tops);
   const scoreOf = (x: number) => scoreFor(tops[x]!, level[x]!);
+  // The scores the line learns from, kept sorted: blocks [lo, hi), the last 90 days before this block, each
+  // with a week of history since the first visit.
   const sorted: number[] = [];
   const at = (v: number) => {
     let a = 0;
@@ -209,6 +252,8 @@ export function spikeRun(
       block = b;
       const rank = rankFor(sorted.length);
       bar = rank >= 1 ? sorted[sorted.length - rank]! : null;
+      // The replay keeps its scores sorted to be fast; now and then it checks it agrees with alerts/spike.ts
+      // `learn`, which the alert itself uses, on the same 97 days.
       if (verify && b % 97 === 0 && b >= HISTORY_BLOCKS + LEVEL_BLOCKS) {
         const from = b - HISTORY_BLOCKS - LEVEL_BLOCKS;
         const live = learn({ from, to: b, since: since < from ? from : since, tops: tops.slice(from, b) });
@@ -241,12 +286,16 @@ export function spikeRun(
 export interface SpikeBench {
   size: number;
   sites: number;
+  /** false alarms per site per month, nothing planted */
   learned: number;
   old: number;
+  /** sites whose replay went over 1 a month */
   over: number;
+  /** found within 15 minutes, in %, by burst */
   found: Array<{ burst: string; visits: number; learned: number; old: number }>;
 }
 
+/** Sites of one size: nothing planted for 210 judged days, then one burst each at a random 5-minute step. */
 export function spikeBench(size: number, sites = 100): SpikeBench {
   const FROM = 90;
   const days = N - FROM;
@@ -280,12 +329,15 @@ export function spikeBench(size: number, sites = 100): SpikeBench {
   return { size, sites, learned: perMonth(learned, sites, days), old: perMonth(old, sites, days), over, found };
 }
 
+/** The same rule on whole days (today ≥ 3× the last 7 days' average and ≥ 20): the daily version of it. */
 function oldRuleDaily(values: number[], t: number): boolean {
   let base = 0;
   for (let d = 1; d <= 7; d++) base += values[t - d]!;
   base /= 7;
   return values[t]! >= 20 && values[t]! >= 3 * Math.max(base, 1);
 }
+
+// the benchmark
 
 const perMonth = (alarms: number, sites: number, days: number) =>
   Math.round((alarms / (sites * days)) * 30 * 1000) / 1000;
@@ -301,14 +353,15 @@ export interface NoChange {
   ms: number;
 }
 
-export function noChange(bar?: number, oldSites = 100): NoChange {
-  const r = rng(1);
+/** Nothing planted: every alarm is a false alarm. Per site per month. */
+export function noChange(bar?: number, oldSites = 100, sites = SITES, seed = 1): NoChange {
+  const r = rng(seed);
   let alarms = 0;
   let alarmDays = 0;
   let oldDaily = 0;
   let barsUp = 0;
   const started = performance.now();
-  for (const site of SITES) {
+  for (const site of sites) {
     const xs = METRICS_OF(site).map((m) => scored(seriesOf(site, m, r)));
     for (let t = FIRST; t < N; t++) {
       const b = budgetAt(
@@ -331,14 +384,14 @@ export function noChange(bar?: number, oldSites = 100): NoChange {
   const days = N - FIRST;
   let old15 = 0;
   const r15 = rng(2);
-  for (const site of SITES.slice(0, oldSites)) old15 += oldRuleFires(site, r15, FIRST, N).size;
+  for (const site of sites.slice(0, oldSites)) old15 += oldRuleFires(site, r15, FIRST, N).size;
   return {
-    brain: perMonth(alarms, SITES.length, days),
-    brainDays: perMonth(alarmDays, SITES.length, days),
+    brain: perMonth(alarms, sites.length, days),
+    brainDays: perMonth(alarmDays, sites.length, days),
     old15: oldSites ? perMonth(old15, oldSites, days) : 0,
-    oldDaily: perMonth(oldDaily, SITES.length, days),
+    oldDaily: perMonth(oldDaily, sites.length, days),
     barsUp,
-    siteDays: SITES.length * days,
+    siteDays: sites.length * days,
     ms,
   };
 }
@@ -352,6 +405,10 @@ export const PLANTS = [
   { name: 'visits gone for a day (tracking broke)', times: 0 },
 ];
 export const SIZES = ['under 20 a day', '20 to 200 a day', '200+ a day'] as const;
+/**
+ * Sites by how much their days swing beyond chance, among those with 20+ visits a day (under 20, chance
+ * rules).
+ */
 export const GROUPS = [
   '20+ a day, days swing ±10%',
   '20+ a day, days swing ±22%',
@@ -362,14 +419,17 @@ const sizeOf = (s: Sim) => (s.size < 20 ? SIZES[0] : s.size < 200 ? SIZES[1] : S
 const groupOf = (s: Sim) => (s.size < 20 ? GROUPS[3] : s.k >= 100 ? GROUPS[0] : s.k >= 20 ? GROUPS[1] : GROUPS[2]);
 
 export interface Planted {
+  /** found, the right way round, in %: by plant, then by size or by group */
   bySize: Record<string, Record<string, number>>;
   byGroup: Record<string, Record<string, number>>;
+  /** the old rule, on the first `oldSites` sites, by group */
   old: Record<string, Record<string, number>>;
 }
 
-export function planted(bar?: number, oldSites = 100): Planted {
+/** One change planted on day 250 of each site's visits. */
+export function planted(bar?: number, oldSites = 100, sites = SITES, seed = 3): Planted {
   const PLANT = 250;
-  const r = rng(3);
+  const r = rng(seed);
   const r15 = rng(4);
   const out: Planted = { bySize: {}, byGroup: {}, old: {} };
   const add = (m: Record<string, [number, number]>, key: string, hit: number) => {
@@ -381,7 +441,7 @@ export function planted(bar?: number, oldSites = 100): Planted {
     const bySize: Record<string, [number, number]> = {};
     const byGroup: Record<string, [number, number]> = {};
     const old: Record<string, [number, number]> = {};
-    for (const [i, site] of SITES.entries()) {
+    for (const [i, site] of sites.entries()) {
       const plant = { t: PLANT, times: k.times };
       const xs = METRICS_OF(site).map((m) =>
         scored(seriesOf(site, m, r, m === 'visits' ? plant : undefined), PLANT - 121),
@@ -403,6 +463,7 @@ export function planted(bar?: number, oldSites = 100): Planted {
   return out;
 }
 
+/** What one site's night costs: its series scored for the replay window, the budget, and the day judged. */
 export function nightCost(): number {
   const r = rng(5);
   const sites = SITES.slice(0, 100);

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { gate, type GateChange } from './gate';
 import { addressOf, isShared, moveOf, takesOver } from './sitefiles';
 
+/** A site as it was and as it is. A file left out of `now` is gone; `moved` renames one. */
 function look(was: Record<string, string>, now: Record<string, string>, moved: Record<string, string> = {}) {
   const changes: GateChange[] = [];
   const from = new Set(Object.values(moved));
@@ -80,6 +81,7 @@ describe('which file is which page', () => {
     expect(says('vercel.json', '{ "source": "/blog/:slug*", "destination": "/news/:slug*" }', '/blog/hello')).toBe(
       'vercel.json',
     );
+    // A pattern over the whole site says nothing about this page.
     expect(says('vercel.json', '{ "source": "/:path*", "destination": "/index.html" }')).toBeNull();
     expect(says('next.config.js', "{ source: '/old-pages', destination: '/new' }")).toBeNull();
   });
@@ -112,6 +114,7 @@ describe('what costs a site its place', () => {
       ),
     ).toEqual([]);
     expect(stops(look(NEXT, md('See <a href="#TODO">the other page</a>.')))).toEqual(['made-up']);
+    // Code a component is given, with whole tags inside, and a code comment that is talked about.
     expect(
       stops(
         look(
@@ -180,6 +183,7 @@ describe('what costs a site its place', () => {
       'src/pages/Pricing.tsx': '<main><h1>Prices</h1></main>',
     };
     const { 'src/pages/Pricing.tsx': page1, ...rest } = was;
+    // The file gets another name and the address stays: nothing happened.
     expect(
       look(was, {
         ...rest,
@@ -187,12 +191,14 @@ describe('what costs a site its place', () => {
         'src/App.tsx': was['src/App.tsx'].replace('./pages/Pricing', './pages/Prices'),
       }).stops,
     ).toEqual([]);
+    // One line changes and the address is gone.
     const moved = look(was, { ...was, 'src/App.tsx': app(home!, '    <Route path="/plans" element={<Pricing />} />') });
     expect(moved.stops.map((f) => [f.id, f.file, f.line, f.what.split('.')[0]])).toEqual([
       ['gone', 'src/App.tsx', 7, '/pricing is at /plans now, and nothing sends its visitors on'],
     ]);
     expect(moved.stops[0]!.what).toContain('One file still links to it: src/pages/Index.tsx');
     expect(moved.stops[0]!.fix).toContain('<Route path="/pricing" element={<Navigate to="/plans" replace />} />');
+    // Sent on by the host, or kept in the app where the host can't.
     const plans = '    <Route path="/plans" element={<Pricing />} />';
     expect(
       stops(
@@ -211,26 +217,31 @@ describe('what costs a site its place', () => {
         }),
       ),
     ).toEqual([]);
+    // The rule that sends every address to the app sends nobody on.
     expect(
       stops(look(was, { ...was, 'src/App.tsx': app(home!, plans), 'public/_redirects': '/* /index.html 200' })),
     ).toEqual(['gone']);
+    // Many pages from one line.
     const blog = { ...was, 'src/App.tsx': app(home!, prices!, '    <Route path="/blog/:slug" element={<Post />} />') };
     expect(
       look(blog, { ...blog, 'src/App.tsx': blog['src/App.tsx'].replace('/blog/', '/news/') }).stops.map(
         (f) => f.what.split(',')[0],
       ),
     ).toEqual(['/blog/:slug is at /news/:slug now']);
+    // Behind a login nobody finds it anyway.
     const inside = {
       ...was,
       'src/App.tsx': app(home!, prices!, '    <Route path="/dashboard" element={<Dashboard />} />'),
     };
     expect(stops(look(inside, was))).toEqual([]);
+    // One HTML file for all of them.
     expect(
       look(was, { ...was, 'index.html': shell('<meta name="robots" content="noindex">') }).stops[0]!.what,
     ).toContain('every page that uses this file');
     expect(
       stops(look(was, { ...was, 'index.html': shell('<link rel="canonical" href="https://t.example/">') })),
     ).toEqual(['wrong-main']);
+    // A new page is known by its address, and is linked when somebody links to it.
     const about = {
       ...was,
       'src/pages/About.tsx': '<main><h1>About us</h1></main>',
@@ -247,6 +258,7 @@ describe('what costs a site its place', () => {
           '<main><h1>Tally</h1><Link to="/pricing">Prices</Link><Link to="/about-us">About</Link></main>',
       }),
     ).toMatchObject({ stops: [], notes: [] });
+    // A name we can't look up: nobody is stopped over a guess.
     expect(
       stops(
         look(was, { ...was, 'src/App.tsx': app(home!, '    <Route path={ROUTES.pricing} element={<Pricing />} />') }),
@@ -365,6 +377,7 @@ describe('what costs a site its place', () => {
         "module.exports = { redirects: async () => [{ source: '/:path*', has: [{ type: 'host', value: 'tallybird.app' }], destination: 'https://tallybird.com/:path*', permanent: true }] };",
     };
     expect(stops(look(at('tallybird.app'), sent))).toEqual([]);
+    // From a test address to the real one, www or not, and a partner's link are no move.
     expect(stops(look(at('tallybird.vercel.app'), at('tallybird.com')))).toEqual([]);
     expect(stops(look(at('www.tallybird.com'), at('tallybird.com')))).toEqual([]);
     const config = (host: string) => ({
@@ -404,6 +417,8 @@ describe('what costs a site its place', () => {
         "module.exports = { redirects: async () => [{ source: '/blog/late', destination: '/guide', permanent: true }, { source: '/blog/numbers', destination: '/guide', permanent: true }] };",
     };
     expect(stops(look(was, sent))).toEqual([]);
+    // One line taken over from another page is no second copy of it, and neither is the same page in another
+    // language.
     expect(
       look(was, {
         ...was,
@@ -465,6 +480,7 @@ describe('what costs a site its place', () => {
     expect(r.stops[0]!.what).toContain('/pricing is gone');
     expect(r.stops[0]!.what).toContain('app/page.tsx');
     expect(r.stops[0]!.fix).toContain("source: '/pricing', destination: '/pricing-plans', permanent: true");
+    // The same change with its redirect.
     expect(
       look(was, {
         ...now,
@@ -527,6 +543,7 @@ describe('what costs a site its place', () => {
         'app/layout.tsx': '// never add <meta name="robots" content="noindex"> here\nexport default 1;',
       }).ok,
     ).toBe(true);
+    // For the staging host only, in a header: what an owner asks for, and no way to do it was wrong.
     const header = (rule: string) => ({
       ...was,
       'next.config.js': `module.exports = {\n  headers: async () => [\n    {\n      source: '/:path*',\n${rule}      headers: [{ key: 'X-Robots-Tag', value: 'noindex' }],\n    },\n  ],\n};`,
@@ -539,6 +556,7 @@ describe('what costs a site its place', () => {
     });
     expect(look(was, proxy('  if (HIDDEN.has(request.nextUrl.hostname))\n')).ok).toBe(true);
     expect(stops(look(was, proxy('')))).toEqual(['hidden']);
+    // A switch in the shell hides only the pages that ask for it, so the stop is where a page asks.
     const shell = (line: string, head = 'const { title, noindex = false } = Astro.props;') =>
       `---\n${head}\n---\n<html><head>\n<title>{title}</title>\n${line}\n</head><slot /></html>`;
     const astro = {
@@ -586,6 +604,7 @@ describe('what costs a site its place', () => {
         }),
       ),
     ).toEqual([]);
+    // A page nobody has seen yet can't leave Google.
     const fresh = withShell(shell(''), {
       'src/pages/birkdale.astro': '<Base title="Birkdale" noindex><h1>Birkdale</h1></Base>',
       'src/pages/index.astro': '<Base title="Home"><a href="/prices">Prices</a><a href="/birkdale">Birkdale</a></Base>',
@@ -594,6 +613,7 @@ describe('what costs a site its place', () => {
       [],
       ['/birkdale is new and says noindex: Google will not show it.'],
     ]);
+    // It was there before: nothing this change did.
     expect(
       look({ ...NEXT, 'app/pricing/page.tsx': hide }, { ...NEXT, 'app/pricing/page.tsx': `${hide}\n// more` }).ok,
     ).toBe(true);
@@ -656,6 +676,7 @@ describe('what costs a site its place', () => {
     expect(to(post('2026-12-01', 'Best tools of 2025', 'We tried nine. Two were good in 2025.'))).toEqual([
       'fresh-date',
     ]);
+    // Two days on: somebody put the date right.
     expect(to(post('2025-02-03', 'Best tools of 2025', 'We tried nine. Two were good in 2025.'))).toEqual([]);
     expect(to(post('2025-02-01', 'Best tools of 2026', 'We tried nine. Two were good in 2026.'))).toEqual([
       'fresh-date',
@@ -663,6 +684,7 @@ describe('what costs a site its place', () => {
     expect(
       to(post('2026-12-01', 'Best tools of 2026', 'We tried fourteen this year. Three were good, and one closed.')),
     ).toEqual([]);
+    // Corrected backwards: nobody is made to look fresh.
     expect(to(post('2025-01-28', 'Best tools of 2025', 'We tried nine. Two were good in 2025.'))).toEqual([]);
   });
 
@@ -692,6 +714,7 @@ describe('what costs a site its place', () => {
     });
     expect(stops(r)).toEqual(['twin']);
     expect(r.notes.map((f) => f.id)).toContain('unlinked');
+    // Another language keeps the title on purpose.
     expect(
       look(NEXT, {
         ...NEXT,
@@ -729,6 +752,7 @@ describe('what costs a site its place', () => {
         '6 pages from one template (Ashby, Birkdale, Colton and 3 more), and each has 1 word of its own. The other 42 are the same on all of them.',
       ],
     ]);
+    // The same sentence with the name in it is still nothing of its own, wherever the list is kept.
     const swapped = rows((t) => `, fact: 'Many of our patients come from ${t}.'`);
     const kept: Array<Record<string, string>> = [
       {
@@ -762,6 +786,7 @@ describe('what costs a site its place', () => {
     const nextTowns = (list: string) =>
       `const towns = ${list};\nexport function generateStaticParams() {\n  return towns.map((t) => ({ town: t.slug }));\n}\nexport default async function Page({ params }) {\n  const town = towns.find((t) => t.slug === params.town);\n  return ${body};\n}`;
     expect(stops(look(next, { ...next, 'app/areas/[town]/page.tsx': nextTowns(rows(() => '')) }))).toEqual(['copies']);
+    // In an app with its addresses in code.
     const app = (more = '') =>
       `import Index from './pages/Index';\nimport Town from './pages/Town';\n<Routes><Route path="/" element={<Index />} />${more}</Routes>`;
     const spa = { 'index.html': '<div id="root"></div>', 'src/App.tsx': app(), 'src/pages/Index.tsx': '<h1>Home</h1>' };
@@ -774,6 +799,7 @@ describe('what costs a site its place', () => {
         }),
       ),
     ).toEqual(['copies']);
+    // Later, three more towns in the list of a template that was there.
     const there = {
       ...was,
       'src/data/towns.ts': `export const towns = [{ slug: 'ashby', name: 'Ashby' }, { slug: 'firth', name: 'Firth' }];`,
@@ -807,6 +833,7 @@ describe('what costs a site its place', () => {
       { 'src/pages/areas/[town].astro': astro("[{ slug: 'ashby', name: 'Ashby' }, { slug: 'firth', name: 'Firth' }]") },
     ];
     for (const fine of right) expect([Object.keys(fine)[0], stops(make(fine))]).toEqual([Object.keys(fine)[0], []]);
+    // The same as six short files.
     const six = Object.fromEntries(
       TOWNS.map((t) => [
         `src/pages/areas/${t.toLowerCase()}.astro`,
@@ -814,6 +841,7 @@ describe('what costs a site its place', () => {
       ]),
     );
     expect(stops(make(six))).toEqual(['copies']);
+    // It stood there before: nothing this change did.
     const old = { ...was, 'src/pages/areas/[town].astro': astro(rows(() => '')) };
     expect(
       stops(
@@ -880,6 +908,7 @@ describe('a redirect that never runs', () => {
     expect(later.stops[0]!.fix).toBe(
       'Netlify reads public/_redirects before netlify.toml. Write it there, above that line: /questions /contact 301',
     );
+    // The line that takes everything came today, over redirects that worked.
     const works = { ...SITE, 'public/_redirects': '/old /contact 301\n' };
     expect(
       look(works, { ...works, 'public/_redirects': '/* /index.html 200\n/old /contact 301\n' }).stops.map((f) => f.key),
@@ -889,9 +918,11 @@ describe('a redirect that never runs', () => {
   test('and it doesn’t stop one that runs', () => {
     const fine = (now: Record<string, string>, was: Record<string, string> = SITE) => stops(look(was, now));
     expect(fine({ ...gone, 'public/_redirects': `/questions /contact 301\n${SITE['public/_redirects']}` })).toEqual([]);
+    // No list: the order inside netlify.toml counts.
     const { 'public/_redirects': _, ...rest } = gone;
     const all = '\n[[redirects]]\n  from = "/*"\n  to = "/index.html"\n  status = 200\n';
     expect(fine({ ...rest, 'netlify.toml': SITE['netlify.toml'] + toml + all })).toEqual([]);
+    // Only for one country, one cookie, one word in the address: everybody else goes on to the next line.
     for (const some of [
       '/* /de/:splat 302 Language=de',
       '/* /beta/:splat 200 Cookie=beta',
@@ -906,16 +937,19 @@ describe('a redirect that never runs', () => {
         'netlify.toml': `${SITE['netlify.toml']}\n[[redirects]]\n  from = "/*"\n  to = "/de/:splat"\n  status = 302\n  [redirects.conditions]\n    Language = ["de"]\n${toml}`,
       }),
     ).toEqual([]);
+    // It slept before anybody touched the file today.
     const slept = { ...SITE, 'public/_redirects': '/* /index.html 200\n/old /contact 301\n' };
     expect(
       fine({ ...slept, 'public/_redirects': `/older /contact 301\n${slept['public/_redirects']}` }, slept),
     ).toEqual([]);
+    // The app sends that address on by itself.
     const inApp = {
       ...SITE,
       'src/App.tsx': APP.replace('element={<Questions />}', 'element={<Navigate to="/contact" replace />}'),
       'public/_redirects': `${SITE['public/_redirects']}/questions /contact 301\n`,
     };
     expect(fine(inApp)).toEqual([]);
+    // Two sites in one project: we can't say which list goes with which.
     expect(
       fine({
         ...SITE,

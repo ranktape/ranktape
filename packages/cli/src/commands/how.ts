@@ -3,6 +3,11 @@ import { connectLine, currentLink, knownApp } from '../project';
 import { bold, CliError, dim, flag, has, note, say, type Args } from '../ui';
 import { canOpenBrowser, openBrowser } from './connect';
 
+/**
+ * `ranktape how "connect razorpay"`: the exact presses in the dashboard, and a link that shows them on your
+ * own screen.
+ */
+
 interface How {
   guide?: string;
   how_to: string;
@@ -24,6 +29,7 @@ interface Every {
 
 export async function howCommand(a: Args): Promise<void> {
   const link = currentLink(flag(a, 'site'));
+  // The guides with their pictures are open to anyone, so somebody who isn't connected yet still gets there.
   if (!link)
     throw new CliError(
       `This computer is not connected to RankTape yet. Run: ${connectLine()}\nEvery guide, with pictures: ${knownApp()}/how`,

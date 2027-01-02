@@ -1,10 +1,23 @@
+/**
+ * Panes of glass that lie on a picture we draw ourselves (land.ts). What stands behind a pane is out of
+ * focus, and its polished edge bends it, a little more for blue than for red, as real glass does. A browser
+ * can blur what is behind an element, but only one of them can bend it; here it is the same everywhere,
+ * because the picture is ours.
+ *
+ * The picture is drawn into a texture with smooth edges, softened in a few small steps (each half the size of
+ * the last), and then every pane is one rectangle that reads both.
+ */
 export interface Pane {
+  /** where it lies on the canvas, in CSS pixels, from the top left */
   x: number;
   y: number;
   w: number;
   h: number;
+  /** its corners, in CSS pixels */
   round: number;
+  /** 0 is clear, 1 is frosted */
   frost: number;
+  /** 0 it isn't there, 1 it is */
   show: number;
 }
 
@@ -19,6 +32,7 @@ in vec2 v_uv;
 uniform sampler2D u_from;
 out vec4 o;
 void main() { o = texture(u_from, v_uv); }`;
+/** Half the size, a little softer. */
 const DOWN = `${HEAD}
 in vec2 v_uv;
 uniform sampler2D u_from;
@@ -30,6 +44,7 @@ void main() {
   s += texture(u_from, v_uv + vec2(u_half.x, -u_half.y)) + texture(u_from, v_uv - vec2(u_half.x, -u_half.y));
   o = s / 8.;
 }`;
+/** Twice the size, and softer again. */
 const UP = `${HEAD}
 in vec2 v_uv;
 uniform sampler2D u_from;
@@ -145,6 +160,10 @@ export class Glass {
     return { frame, t, w, h };
   }
 
+  /**
+   * From here on the picture is drawn for the glass. `sharp`: how many of the canvas's pixels a CSS pixel
+   * has.
+   */
   begin(w: number, h: number, sharp: number): void {
     const { gl } = this;
     if (!this.many || this.size[0] !== w || this.size[1] !== h) {
@@ -160,12 +179,14 @@ export class Glass {
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, points, gl.DEPTH_COMPONENT24, w, h);
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
       this.many = { frame, colour, depth };
+      // The picture itself, then smaller and smaller: a pane is as soft on every screen.
       const steps = Math.max(3, Math.round(Math.log2(20 * sharp)));
       for (let i = 0; i <= steps; i++) this.steps.push(this.step(Math.max(2, w >> i), Math.max(2, h >> i)));
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.many!.frame);
   }
 
+  /** The picture is done: onto the canvas with it, and the panes over it. */
   end(panes: Pane[], sharp: number, page: readonly number[]): void {
     const { gl, steps, programs } = this;
     const [w, h] = this.size as [number, number];

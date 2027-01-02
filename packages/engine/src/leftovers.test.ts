@@ -5,6 +5,7 @@ import { iconOf, leftoverWords, leftoversIn, printOf } from './leftovers';
 
 const WORDS =
   '<h1>Invoices for plumbers</h1><p>Send an invoice from the van, and get paid the same day.</p><a href="/about">About</a>';
+/** The icon every new Replit app starts with, as its sites serve it. */
 const REPLIT =
   '<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">\n<rect width="180" height="180" rx="36" fill="#FF3C00"/>\n</svg>\n';
 const OWN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>';

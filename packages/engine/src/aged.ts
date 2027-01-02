@@ -5,18 +5,21 @@ export interface AgedInput {
   title: string;
   h1: string[];
   text: string;
+  /** what the page tells search engines about itself, when it does: YYYY-MM-DD… */
   dates: string[];
 }
 
 export interface AgedPage {
   url: string;
   title: string;
+  /** year: it still names an old year as if it were now. date: the newest date it shows is over a year old. */
   why: 'year' | 'date';
   says: string;
   where: 'title' | 'heading' | 'address' | 'text' | 'date';
 }
 
 export interface AgedReport {
+  /** pages looked at */
   read: number;
   pages: AgedPage[];
 }
@@ -39,23 +42,31 @@ const MONTHS = [
 const MONTH =
   '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 
+/** The year is the subject here, not a promise that the page is new. */
 const ABOUT_THAT_YEAR = new RegExp(
   `\\b(annual|(?:a|the|our|my|one) year (?:in|of)|report|recap|wrapped|year in review|look(ing)? back|retrospective|change ?log|release notes?|what'?s new|press|awards?|winners?|event|conference|summit|meetup|webinar|expo|results|earnings|financials?|fy ?\\d|q[1-4]|quarter|survey|census|study|archive|history|since|founded|established|copyright|news(letter)?|act|v\\d|version|election|olympics|season|class of|batch|cohort|${MONTH})\\b|©`,
   'i',
 );
+/** A title that promises to be up to date. */
 const PROMISES_NOW =
   /\b(best|top|guide|pricing|prices?|costs?|compar(e|ed|ison)|alternatives?|vs\.?|versus|how to|tips|trends?|checklist|reviews?|tools?|apps?|software|platforms?|templates?|ideas|strateg(y|ies)|examples?|rules?|rates?|salar(y|ies)|calendar|holidays?|list|ultimate|complete|tutorial|statistics|stats|benchmarks?)\b/i;
+/** Pages whose age says nothing. */
 const AGELESS =
   /privacy|terms|cookies?|legal|policy|polic(y|ies)|licen[cs]e|imprint|impressum|change-?log|releases?|press|news|archive|author|tags?|categor(y|ies)|careers?|jobs?|about|contact/i;
 
 const yearsIn = (s: string): number[] =>
   [...s.matchAll(/(?<![\d.,/$€£₹-])(20[12]\d)(?![\d%])/g)].map((m) => Number(m[1]));
 
+/**
+ * The newest year that is old by now. In January nobody has had time to touch last year's pages, so they
+ * still pass.
+ */
 const oldUpTo = (now: number): number => {
   const d = new Date(now);
   return d.getUTCMonth() === 0 ? d.getUTCFullYear() - 2 : d.getUTCFullYear() - 1;
 };
 
+/** The old year a title or heading still sells as now; null when it has none, or has a newer one beside it. */
 function staleYear(line: string, old: number): number | null {
   const years = yearsIn(line);
   const newest = Math.max(0, ...years);
@@ -117,6 +128,8 @@ export function agedPages(input: AgedInput[], now = Date.now()): AgedReport {
       add('year', String(heading), 'heading');
       continue;
     }
+    // A year inside the last part of the address, when the page itself names no newer one. A folder that is a
+    // year is where it was filed.
     const slug = path.split('/').filter(Boolean).at(-1)?.replace(/[-_]+/g, ' ') ?? '';
     const named = Math.max(0, ...yearsIn(p.title), ...p.h1.flatMap(yearsIn));
     const inSlug = /^\d{4}$/.test(slug) || named > old ? null : staleYear(slug, old);
@@ -144,6 +157,7 @@ export function agedPages(input: AgedInput[], now = Date.now()): AgedReport {
   return { read: seen.size, pages };
 }
 
+/** The pages of a crawl whose age is worth asking about: they open, and Google may list them. */
 export function agedInput(pages: PageFacts[]): AgedInput[] {
   return pages
     .filter((p) => p.status === 200 && !p.unseen && !/noindex/i.test(`${p.robots} ${p.xRobots}`))

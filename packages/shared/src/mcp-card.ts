@@ -5,9 +5,11 @@ export const CATALOG_TYPE = 'application/ai-catalog+json';
 
 export const MCP_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
 
+/** The mark an AI app shows beside our name: on the card, and from the server itself. */
 export const mcpIcons = (app: string) =>
   [192, 512].map((n) => ({ src: `${app}/assets/app-${n}.v2.png`, mimeType: 'image/png', sizes: [`${n}x${n}`] }));
 
+/** Who we are and where to connect. Never the tools: an app asks the server for those once it is let in. */
 export const serverCard = (o: { app: string; version: string }) => ({
   $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
   name: 'com.ranktape/ranktape',
@@ -24,6 +26,7 @@ export const aiCatalog = (o: { app: string }) => ({
   entries: [{ identifier: 'urn:air:ranktape.com:mcp:ranktape', type: CARD_TYPE, url: `${o.app}/mcp/server-card` }],
 });
 
+/** A skill's own name and what it is for, as its file says them. */
 export function skillHead(text: string): { name: string; description: string } {
   const head = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? '';
   const of = (key: string) => new RegExp(`^${key}:\\s*(.+)$`, 'm').exec(head)?.[1]?.trim() ?? '';

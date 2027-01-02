@@ -15,9 +15,24 @@ import { chTime, EVENTS, query } from '../db/clickhouse';
 import { tell } from '../lib/fellback';
 import { OPENED_PAGE } from './counted';
 
+/**
+ * Domain Performance: how many people a domain brings by itself, counted from its own visits. The scale and
+ * how a move is shared out are the engine's (packages/engine/src/performance.ts), so anybody can check them.
+ *
+ * Who counts is the same as everywhere: a person who opened a page (counted.ts). Two kinds are left out: the
+ * owner's own team, and people who only ever came through something paid for. Somebody who saw an ad and came
+ * back by themselves counts, by how they first came without one.
+ */
+
 const DAY = 86_400_000;
+/** Half a year of weekly points. */
 const WEEKS = 26;
+/** Nothing older is looked at to find out how long a website has been counted. */
 const FAR = 400 * DAY;
+/**
+ * From here on one person in so many is counted, and the answer multiplied: still right to within a twentieth
+ * of a point.
+ */
 const MANY = 200_000;
 
 const PAID: Channel[] = ['paid_search', 'paid_social', 'display', 'affiliate'];
@@ -26,6 +41,10 @@ const WAY_OF = `multiIf(c = 'organic_search', 'search', c = 'ai_search', 'ai', c
 
 const nobody = (): People => ({ search: 0, ai: 0, links: 0, name: 0 });
 
+/**
+ * The people in windows of `long` buckets of `bucket` ms each, the last window ending now, the one before it
+ * a bucket earlier. A person counts once in a window, by the first way they came in it.
+ */
 async function windows(
   site: Site,
   now: number,
@@ -64,6 +83,7 @@ async function windows(
 
 async function performanceOf(site: Site, now = Date.now()): Promise<Performance> {
   const [[first], [about]] = await Promise.all([
+    // The rows lie by day, so the first day is found without reading the rest.
     query<{ at: number }>(
       `SELECT toUnixTimestamp64Milli(ts) AS at FROM ${EVENTS} WHERE site_id = {site:String} AND ${OPENED_PAGE} AND ts > {from:DateTime64(3, 'UTC')} AND ts <= {to:DateTime64(3, 'UTC')} ORDER BY toDate(ts), ts LIMIT 1`,
       { site: site.id, from: chTime(now - FAR), to: chTime(now) },
@@ -83,6 +103,8 @@ async function performanceOf(site: Site, now = Date.now()): Promise<Performance>
   const ways = weeks[0]!;
   const people = inAll(ways);
 
+  // Against the 28 days before. While the website is young, against fewer: always whole weeks, or a weekend
+  // would look like a fall.
   const half = Math.min(DP_DAYS, Math.floor(old / DAY / 14) * 7);
   const [b, a] =
     half === DP_DAYS ? [ways, weeks[DP_DAYS / 7]!] : half > 0 ? await windows(site, now, half * DAY, 1, 2, oneIn) : [];
@@ -110,17 +132,23 @@ const KEEP_MS = 5 * 60_000;
 const MOST_KEPT = 2_000;
 const kept = new Map<string, { at: number; value: Promise<Performance> }>();
 
+/** The same, read at most every five minutes: a badge on a busy page asks for it with every view. */
 export function performance(site: Site, now = Date.now()): Promise<Performance> {
   const hit = kept.get(site.id);
   if (hit && now - hit.at < KEEP_MS) return hit.value;
   const value = performanceOf(site, now);
   kept.delete(site.id);
   kept.set(site.id, { at: now, value });
+  // One that failed isn't kept: the next to ask tries again.
   value.catch(() => kept.get(site.id)?.value === value && kept.delete(site.id));
   if (kept.size > MOST_KEPT) kept.delete(kept.keys().next().value!);
   return value;
 }
 
+/**
+ * For what stands on other people's websites: while the database can't be read, the last number it gave.
+ * Null: there is none.
+ */
 const last = new Map<string, Performance>();
 export async function performanceForAll(site: Site, now = Date.now()): Promise<Performance | null> {
   try {

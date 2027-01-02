@@ -20,16 +20,35 @@ export {
   type VercelLink,
 } from './client';
 
+/**
+ * Vercel, connected with one press: the owner installs our integration on Vercel's own page, we find their
+ * project by the site's domain, and from then on every production release arrives by itself (a webhook, plus
+ * a daily read for any webhook missed).
+ *
+ * What is kept: the installation's id (icfg_…), encrypted, in the site's integrations row. With our client
+ * secret it buys a token that lasts an hour (Vercel's "short-lived access tokens"); that token stays in this
+ * server's memory and is never written down, logged or answered to anyone. The token Vercel hands over at
+ * install is thrown away unused, as Vercel asks of new integrations.
+ */
+
 const DAY = 86_400_000;
+/** How far back the first read looks for releases. */
 const FIRST_READ_DAYS = 30;
+/**
+ * Each read looks again this far behind the last one: a deployment is listed by when it was made, and a build
+ * that was still running last time (Vercel stops builds at 45 minutes) is READY now. Releases already here
+ * are skipped by id.
+ */
 const OVERLAP_MS = 2 * 3_600_000;
 
 interface VercelProject {
   id: string;
   name: string;
+  /** the domains Vercel checked the owner controls */
   domains: string[];
 }
 
+/** Every project the installation may see (Vercel shows only the owner's own), each with its verified domains. */
 export async function listProjects(link: VercelLink): Promise<VercelProject[]> {
   const r = await ask<{ projects?: Array<{ id?: unknown; name?: unknown }> }>(link, '/v9/projects', { limit: '100' });
   if (r.status >= 300) throw new Error(`Vercel didn't list the projects (${r.status}).`);
@@ -40,6 +59,7 @@ export async function listProjects(link: VercelLink): Promise<VercelProject[]> {
         : [],
     )
     .slice(0, 100);
+  // A few at a time: a team with many projects is read in seconds, without a burst at Vercel.
   let next = 0;
   const worker = async () => {
     while (next < projects.length) {
@@ -66,6 +86,7 @@ const bare = (domain: string): string =>
     .replace(/:\d+$/, '')
     .replace(/\.$/, '');
 
+/** The projects serving this site: a verified domain of theirs is the site's own name, with or without www. */
 function matchProjects(domain: string, projects: VercelProject[]): VercelProject[] {
   const d = bare(domain);
   return projects.filter((p) => p.domains.some((x) => x === d || x === `www.${d}`));
@@ -79,6 +100,10 @@ const nameOf = (p: VercelProject, domain: string): string => {
 const say = (siteId: string, extra: Record<string, unknown> = {}) =>
   publish(siteId, 'grow', { type: 'connect', id: 'vercel', ...extra });
 
+/**
+ * AI reads from Vercel's logs, asked for once the project is known (vercel/drain.ts). Never in the owner's
+ * way.
+ */
 function drainSoon(siteId: string): void {
   void ensureDrain(siteId)
     .then((d) => d && say(siteId))
@@ -102,6 +127,10 @@ async function setLink(
   );
 }
 
+/**
+ * Back from Vercel: keep the installation (encrypted), and pick the project by the site's domain. One match
+ * is connected at once; several, or none, leave a choice between this installation's own projects.
+ */
 export async function saveConnection(
   site: Site,
   link: VercelLink,
@@ -135,6 +164,10 @@ export async function saveConnection(
   return { project: one };
 }
 
+/**
+ * The owner picked their project. Only one this installation was offered, and Vercel must still show it to
+ * the installation: a project of another team, or one taken away since, is refused.
+ */
 export async function chooseProject(site: Site, projectId: string): Promise<void> {
   const i = await integrationFor(site.id, 'vercel');
   const pick = ((i?.config.choices as Array<{ id: string; name: string }> | undefined) ?? []).find(
@@ -154,6 +187,10 @@ export async function chooseProject(site: Site, projectId: string): Promise<void
   say(site.id);
 }
 
+/**
+ * Forget the connection. Releases already recorded stay: they are the site's history, and verdicts rest on
+ * them.
+ */
 export async function disconnectVercel(siteId: string): Promise<void> {
   await removeDrain(siteId);
   const i = await integrationFor(siteId, 'vercel');
@@ -162,6 +199,7 @@ export async function disconnectVercel(siteId: string): Promise<void> {
   say(siteId);
 }
 
+/** Stopped on Vercel's side: say so on the tile, and stop matching its webhooks. */
 async function stopped(siteId: string, why: string): Promise<void> {
   const i = await integrationFor(siteId, 'vercel');
   await db.run('DELETE FROM vercel_links WHERE site_id = ?', siteId);
@@ -169,6 +207,9 @@ async function stopped(siteId: string, why: string): Promise<void> {
   say(siteId);
 }
 
+// releases
+
+/** A Vercel deployment's commit, from whichever git host made it (the keys Vercel's own `sha` filter reads). */
 function commitOf(meta: unknown, gitSource?: unknown): { sha: string; message: string } {
   const m = (meta && typeof meta === 'object' ? meta : {}) as Record<string, unknown>;
   const g = (gitSource && typeof gitSource === 'object' ? gitSource : {}) as Record<string, unknown>;
@@ -193,14 +234,18 @@ interface VercelDeployment {
   url: string;
   meta?: unknown;
   gitSource?: unknown;
+  /** when it went live (ms) */
   at: number;
 }
 
+/** One production deployment, as a release of the site. Null when it was already recorded, or is a redeploy. */
 async function noteRelease(siteId: string, d: VercelDeployment, now = Date.now()): Promise<Deploy | null> {
   const { sha, message } = commitOf(d.meta, d.gitSource);
   const url = d.url ? (/^https?:\/\//.test(d.url) ? d.url : `https://${d.url}`) : '';
   return recordDeployOnce(siteId, { source: 'vercel', sha, message, url, ref: `vercel:${d.id}` }, d.at, now);
 }
+
+// webhooks
 
 type WebhookResult = { status: 200 | 400 | 403 | 503; saved: number; note: string };
 
@@ -221,6 +266,12 @@ interface Hook {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
+/**
+ * One delivery from Vercel. Nothing is read, let alone saved, before its signature is checked. A production
+ * deployment that is live (deployment.succeeded with target production, or deployment.promoted) becomes a
+ * release of each site linked to its project, when the delivery names the same team (or person) that
+ * installed the link.
+ */
 export async function handleWebhook(
   raw: string,
   signature: string | undefined | null,
@@ -274,6 +325,7 @@ export async function handleWebhook(
     }
     if (!getSite(l.site_id)) continue;
     if (await noteRelease(l.site_id, { id, url: str(p.deployment?.url), meta: p.deployment?.meta, at }, now)) saved++;
+    // The team moved to Pro since its drain was refused: ask again now, not in a week.
     if (/^(pro|enterprise)$/i.test(str(p.plan))) {
       const d = (await integrationFor(l.site_id, 'vercel'))?.config.drain as DrainState | undefined;
       if (d?.state === 'pro' && now - d.at > 3_600_000) drainSoon(l.site_id);
@@ -281,6 +333,8 @@ export async function handleWebhook(
   }
   return { status: 200, saved, note: `${type} for ${links.length} site(s)` };
 }
+
+// the daily read: releases a webhook missed
 
 interface ApiDeployment {
   uid?: unknown;
@@ -295,6 +349,11 @@ interface ApiDeployment {
   gitSource?: unknown;
 }
 
+/**
+ * Read the project's production deployments since the last read (30 days back the first time) and record any
+ * release not seen yet. One call to Vercel per site per day, the newest 100 at most. Returns how many new
+ * releases it found.
+ */
 export async function catchUp(site: Site, now = Date.now()): Promise<number> {
   const i = await integrationFor(site.id, 'vercel');
   const project = i?.config.property as string | null | undefined;
@@ -349,6 +408,7 @@ export async function catchUp(site: Site, now = Date.now()): Promise<number> {
   return found;
 }
 
+/** Sites whose daily read is due, oldest first, a bounded number per round. */
 export async function dueSites(now = Date.now(), most = 3000): Promise<string[]> {
   const rows = await db.all<{ site_id: string; config: string }>(
     "SELECT i.site_id, i.config FROM integrations i JOIN vercel_links l ON l.site_id = i.site_id WHERE i.provider = 'vercel' AND i.status <> 'error'",
@@ -371,6 +431,7 @@ export async function dueSites(now = Date.now(), most = 3000): Promise<string[]>
 
 let looping = false;
 
+/** The daily read for every connected site, a few at a time (checked hourly). */
 async function catchUpAll(now = Date.now()): Promise<number> {
   if (looping || !vercelOn()) return 0;
   looping = true;

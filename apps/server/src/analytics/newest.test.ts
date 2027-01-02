@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { newestVisits } from './sessions';
 
+/**
+ * The newest visits are found by looking at the last few hours first, then further back. Whatever the visits
+ * look like, the list must be the one adding up every visit gives.
+ */
+
 const HOUR = 3_600_000;
 const to = Date.UTC(2026, 11, 23, 20);
 const from = to - 30 * 24 * HOUR;
@@ -8,6 +13,7 @@ const at = (ms: number) => new Date(ms).toISOString().replace('T', ' ').replace(
 
 type Row = { sid: string; ts: number; page: boolean };
 
+/** Answers like ClickHouse would, and keeps what was asked. */
 function database(rows: Row[]) {
   const asked: Array<{ kind: 'pick' | 'facts' | 'all'; params: Record<string, unknown> }> = [];
   const inDates = rows.filter((r) => r.ts >= from && r.ts < to);
@@ -54,6 +60,7 @@ const list = (skip: number, take: number, db: ReturnType<typeof database>) =>
     rs.map((r) => r.session_id),
   );
 
+/** A visit of a few pages, a minute apart. */
 const visit = (sid: string, start: number, pages = 3): Row[] =>
   Array.from({ length: pages }, (_, i) => ({ sid, ts: start + i * 60_000, page: true }));
 
@@ -68,11 +75,14 @@ describe('the newest visits, without adding up every visit', () => {
   });
 
   test('a visit that began earlier and went on into the last hours is not taken for a new one', async () => {
+    // Opened a page 9 hours ago and another 10 minutes ago: in the last 6 hours it looks like the newest
+    // visit.
     const rows = [...visit('long', to - 9 * HOUR, 1), ...visit('long', to - 10 * 60_000, 1)];
     for (let i = 0; i < 20; i++) rows.push(...visit(`s${i}`, to - (i + 1) * 15 * 60_000));
     const db = database(rows);
     expect(await list(0, 5, db)).toEqual(db.everything(0, 5));
     expect(db.everything(0, 5)).not.toContain('long');
+    // It looked again, 8 times further back, and that look was right.
     expect(db.asked.map((a) => a.kind)).toEqual(['pick', 'facts', 'pick', 'facts']);
     expect(db.asked[2]!.params.since).toBe(at(to - 48 * HOUR));
   });
@@ -105,6 +115,7 @@ describe('the newest visits, without adding up every visit', () => {
     for (let site = 0; site < 1000; site++) {
       const rows: Row[] = [];
       const n = Math.floor(rnd() * 60);
+      // Visits spread anywhere in the dates, more of them lately on some sites; a few last for hours or days.
       for (let i = 0; i < n; i++) {
         const start = to - Math.floor(rnd() ** (1 + (site % 3)) * 31 * 24 * HOUR);
         const pages = 1 + Math.floor(rnd() * 4);

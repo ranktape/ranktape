@@ -16,12 +16,14 @@ const quietly = async (work: () => Promise<void>) => {
     console.error = error;
   }
 };
+/** A pretend disk: keeps what it is given, and hands it back like the real spool (rows as they were written). */
 function memoryDisk() {
   const kept: Array<{ rows: unknown[]; token?: string }> = [];
   return {
     kept,
     spill: async (_t: string, rows: unknown[], token?: string) =>
       void kept.push({ rows: rows.map((r) => ({ ...(r as object) })), token }),
+    /** what the real spool's reader does with each row, then what clickhouse.ts does before saving it */
     replay(ledger: Ledger, now: number) {
       for (const k of kept.splice(0)) {
         const hours = k.rows.map((r) => {
@@ -63,6 +65,7 @@ describe('the ledger adds up', () => {
     expect([b.waiting, b.saved, b.unbalanced]).toEqual([2, 0, 0]);
     l.saved([row, sale]);
     expect(l.balance([])).toMatchObject({ waiting: 0, saved: 2, unbalanced: 0 });
+    // The door's half: everything received went one of the ways.
     expect(b.received).toBe(b.refused + b.repeat + b.pings + b.taken);
   });
 
@@ -87,6 +90,7 @@ describe('the ledger adds up', () => {
 });
 
 describe('the ledger catches a visit that goes missing', () => {
+  // The task's proof: break the balance on purpose and watch the ledger see it.
   test('a row dropped from memory without a number shows as unbalanced, on its site and hour', async () => {
     const l = new Ledger();
     const b = new InsertBuffer<Row>('events', 5000, down, async () => {}, l);
@@ -96,6 +100,7 @@ describe('the ledger catches a visit that goes missing', () => {
       b.push(row);
     }
     expect(l.balance(b.held())).toMatchObject({ taken: 5, waiting: 5, unbalanced: 0 });
+    // A path that forgets a row: nobody saved it, lost it or counted it.
     (b as unknown as { rows: Row[] }).rows.pop();
     const after = l.balance(b.held());
     expect(after.unbalanced).toBe(1);
@@ -109,6 +114,8 @@ describe('the ledger catches a visit that goes missing', () => {
       for (let n = 0; n < 20_001; n++) b.push({ site_id: 'shop', n });
       await b.flush();
     });
+    // The rows left memory for the disk, so they count as waiting there, until the disk is found to hold
+    // nothing.
     expect(l.balance(b.held())).toMatchObject({ added: 20_001, waiting: 20_001, unbalanced: 0 });
     expect(l.diskEmpty()).toBe(20_001);
     expect(l.balance(b.held())).toMatchObject({ waiting: 0, unbalanced: 20_001 });

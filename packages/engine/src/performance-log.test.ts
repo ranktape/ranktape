@@ -16,6 +16,7 @@ const nginx = (
   const d = new Date(END - daysAgo * DAY);
   return `${ip} - - [${two(d.getUTCDate())}/${MONTHS[d.getUTCMonth()]}/${d.getUTCFullYear()}:${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())} +0000] "${o.method ?? 'GET'} ${path} HTTP/2.0" ${o.status ?? 200} 512 "${o.from ?? '-'}" "${o.ua ?? CHROME}"`;
 };
+/** A page, and the style a browser loads with it. */
 const visit = (ip: string, daysAgo: number, o: { from?: string; path?: string; ua?: string } = {}) => [
   nginx(ip, daysAgo, o.path ?? '/', o),
   nginx(ip, daysAgo, '/app.css', { ua: o.ua }),
@@ -101,6 +102,7 @@ test('how somebody came', () => {
   expect(w('https://facebook.com/', '/?utm_medium=cpc')).toBe('paid');
   expect(w('https://mine.example/pricing')).toBeNull();
   expect(w('https://blog.mine.example/')).toBeNull();
+  // Not ours, however much it sounds like it.
   expect(w('https://notmine.example/')).toBe('links');
 });
 

@@ -5,11 +5,17 @@ import { query } from '../db/clickhouse';
 import { randomId } from '../lib/crypto';
 import { HOUSE_GOES, LIBRARY_GOES, ROWS_GO, ROWS_IN_ORDER, SETTINGS_STAY } from './what';
 
+/**
+ * Takes a website along, whole: one link, good for a day, that the other RankTape reads. What it gets is
+ * lines of JSON, packed: who it is, then the rows, a few thousand at a time, then how many there were, so the
+ * other side knows when something is missing.
+ */
 export const VERSION = 1;
 const DB = config.clickhouseDb;
 const GOOD_FOR = 24 * 3_600_000;
 
 interface Ticket {
+  /** the move itself: the same at every try, so the other side knows what it has of it */
   id: string;
   site: string;
   until: number;
@@ -41,6 +47,7 @@ export interface Header {
   id: string;
   made: number;
   site: { domain: string; name: string; timezone: string; currency: string; created_at: number; settings: Row };
+  /** how many rows each table of visits has, for a bar that moves */
   expect: Record<string, number>;
 }
 export type Line =
@@ -49,6 +56,7 @@ export type Line =
   | { questions: string[] }
   | { end: true; counts: Record<string, number> };
 
+/** Hours put together until a piece is full. An hour that is too full by itself is cut by numbers. */
 export function windows(
   hours: Array<{ at: string; n: number }>,
   most: number,
@@ -86,6 +94,7 @@ async function* houseRows(site: string, t: (typeof HOUSE_GOES)[number]): AsyncGe
 
 const PAGE = 2_000;
 async function* accountRows(site: string, table: string): AsyncGenerator<Row[]> {
+  // A chain is read in the order it was made. Anything else, as it lies.
   const [by, as, start] = ROWS_IN_ORDER.includes(table) ? ['seq', 'bigint', '0'] : ['ctid', 'tid', '(0,0)'];
   let after = start!;
   const only = table === 'grow_library' ? `AND doc = ANY(?::text[])` : '';
@@ -101,6 +110,7 @@ async function* accountRows(site: string, table: string): AsyncGenerator<Row[]> 
   }
 }
 
+/** Everything, line by line. */
 export async function* pack(site: Site, id = randomId(16), now = Date.now()): AsyncGenerator<Line> {
   const expect: Record<string, number> = {};
   await Promise.all(
@@ -142,6 +152,7 @@ export async function* pack(site: Site, id = randomId(16), now = Date.now()): As
   yield { end: true, counts };
 }
 
+/** The same as bytes, packed with gzip while they are read: a big website never stands in memory. */
 export function packed(lines: AsyncGenerator<Line>, first: Line[] = []): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
   const plain = new ReadableStream<Uint8Array<ArrayBuffer>>({

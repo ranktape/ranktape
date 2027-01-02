@@ -13,7 +13,14 @@ import { Icon } from './icons';
 import { BrandIcon, DimIcon, Flag, SiteIcon } from './logos';
 import { VIEW_ICONS } from './viewIcons';
 
-const RECENT = 'omh_find_recent';
+/**
+ * The search bar: type it as you would say it, misspelt or half finished, and go there. What a line means is
+ * worked out in this browser (packages/shared/src/find.ts), so an answer stands between two letters and
+ * nothing typed leaves the computer. Only the owner's own pages, sources and countries are asked of the
+ * server, once, when the first letter is typed.
+ */
+
+const RECENT = 'rt_find_recent';
 const TRY = [
   'visitors from india',
   'did my last release help',
@@ -23,6 +30,7 @@ const TRY = [
 ];
 
 const growPlaces = GROW_BUNCHES.flatMap((b) => b.places);
+/** What draws a place: its own picture in the menu, where it has one. */
 const pictureOf = (f: Found): { icon: string; brand?: string } => {
   const grow =
     f.go.view === 'grow'
@@ -45,6 +53,7 @@ const recents = (): Found[] => {
     const v = JSON.parse(localStorage.getItem(RECENT) ?? '[]') as Found[];
     return Array.isArray(v) ? v.filter((f) => f?.key && f.label && f.go).slice(0, 3) : [];
   } catch {
+    // Not ours, or cut short: it starts again.
     return [];
   }
 };
@@ -57,6 +66,11 @@ const remember = (f: Found) => {
   } catch {}
 };
 
+/**
+ * A card stands somewhere down the dashboard, and its tab may not have come yet: wait for it, open it, bring
+ * it to the middle. The cards above it fill as they come near and push it, so it is held there for two
+ * seconds, or until they scroll.
+ */
 async function toCard(tab: string): Promise<void> {
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -75,6 +89,7 @@ async function toCard(tab: string): Promise<void> {
         await wait(200);
         const r = card.getBoundingClientRect();
         const off = Math.abs(r.top + r.height / 2 - window.innerHeight / 2);
+        // Still gliding: let it land first.
         if (!theirs && window.scrollY === last && off > 90)
           card.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
         last = window.scrollY;
@@ -96,8 +111,11 @@ export function goTo(f: Found): void {
   navigate({
     view: go.view as View,
     ...(go.site ? { site: go.site } : {}),
+    // What was chosen before (a country, a page) goes: the place opens as it is, or with what was asked for
+    // now.
     filters: go.filters ?? {},
     ...(go.period ? { period: go.period as Period, from: undefined, to: undefined } : {}),
+    // Without one, the ring of a guide that was open lets go (App.tsx).
     params: { ...go.params, guide: go.guide ?? '' },
   });
   if (go.card) void toCard(go.card);
@@ -145,6 +163,7 @@ export default function Find({ onClose }: { onClose: () => void }) {
       before?.focus?.({ preventScroll: true });
     };
   }, [onClose]);
+  // What can be asked is shown by asking it: one line after another, where the words will stand.
   useEffect(() => {
     if (typing) return;
     const t = setInterval(() => setHint((n) => (n + 1) % TRY.length), 2600);

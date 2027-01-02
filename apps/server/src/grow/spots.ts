@@ -29,7 +29,9 @@ import { latestTest } from './store';
 import { library, ours } from './traffic';
 
 export interface Spot extends Gap {
+  /** in the last 90 days Google showed them this often, at this place, with this page: null when it didn't */
   shown?: { times: number; place: number; page: string };
+  /** a customer whose page brought sales here before */
   paid?: true;
 }
 export interface Buyer {
@@ -40,17 +42,24 @@ export interface Buyer {
 export interface Spots {
   thing: string;
   at: number;
+  /** Google shows them for it, few have made the page, and theirs is about something else */
   near: Spot[];
+  /** people type it, and few have made the page */
   open: Spot[];
+  /** people type it, and many have */
   crowded: Spot[];
+  /** customers who came by a page made for them: those that brought sales first */
   buyers: Buyer[];
   crawl: string;
   read: number;
 }
 export interface SpotsView {
+  /** the map is on this server, or can be fetched */
   on: boolean;
   busy: boolean;
+  /** why there is nothing to show, in the owner's words */
   why: string;
+  /** other things this website sells, to look at with a press */
   things: string[];
   spots: Spots | null;
 }
@@ -66,11 +75,15 @@ const MONTH = 30 * 86_400_000;
 const OPEN = 24;
 const NEAR = 8;
 
+// the map's file
+
+/** Bytes that stay free on the disk: visits are saved on it too. */
 const LEAVE = 2e9;
 let fetching: Promise<string> | null = null;
 const mapAt = (): string => process.env.RANKTAPE_MAP || join(config.dataDir, 'maps', LATEST_MAP.file);
 const mapThere = (): boolean => existsSync(mapAt());
 
+/** Once, by whoever asks first; the others wait for the same one. */
 export function mapFile(): Promise<string> {
   const file = mapAt();
   if (existsSync(file)) return Promise.resolve(file);
@@ -96,6 +109,9 @@ export function mapFile(): Promise<string> {
   return fetching;
 }
 
+// one website
+
+/** What reaches outside, so the tests can bring their own. */
 export const outside = {
   map: async () => openMap(await mapFile()),
   suggest: (country: string, lang?: string) => makeSuggester(engineFetcher, { delayMs: 120, country, lang }),
@@ -106,11 +122,16 @@ export async function theMap(): Promise<ReturnType<typeof openMap>> {
   try {
     return await outside.map();
   } catch (e) {
+    // A file that can't be read is fetched again next time. The owner's own map is left alone.
     if (DAMAGED.test((e as Error).message) && !process.env.RANKTAPE_MAP) rmSync(mapAt(), { force: true });
     throw e;
   }
 }
 
+/**
+ * What the site sells, the main thing first: what its AI wrote down, else what the last test read on its
+ * pages.
+ */
 export async function thingsOf(site: Site): Promise<string[]> {
   const [profile, latest] = await Promise.all([getProfile(site.id), latestTest(site.id)]);
   const all = [
@@ -121,6 +142,7 @@ export async function thingsOf(site: Site): Promise<string[]> {
   return [...new Set(all.map((x) => x.trim().toLowerCase()).filter((x) => x.length > 1))].slice(0, 8);
 }
 
+/** Customers with a page of their own here, and what those pages brought in 28 days. Sales first, then visits. */
 export async function buyersOf(site: Site): Promise<{ buyers: Buyer[]; has: string[]; pages: string[] }> {
   const [signals, kept] = await Promise.all([
     ours.signals(site),
@@ -147,6 +169,7 @@ export async function buyersOf(site: Site): Promise<{ buyers: Buyer[]; has: stri
   };
 }
 
+/** The words of an address: "/blog/crm-for-dog-trainers" is a page for "crm for dog trainers". */
 const wordsIn = (page: string): string =>
   page
     .replace(/^https?:\/\/[^/]+/, '')
@@ -156,13 +179,17 @@ const wordsIn = (page: string): string =>
     .at(-1)
     ?.replace(/[-_+]/g, ' ') ?? '';
 
+/** Is that page made for it? "/blog/crm-for-dog-trainers-guide" is. */
 const isFor = (page: string, key: string): boolean => {
   const words = pageKey(wordsIn(page));
   return key.split(' ').every((w) => words.includes(w));
 };
 
+/** Shown fewer times than this in 90 days, a search says nothing yet. */
 const SEEN = 5;
+/** Above this place it is theirs already. */
 const HOLDS = 4;
+/** The searches looked at, those shown most. The rest are shown a few times. */
 const LOOKED = 3000;
 
 interface Seen {
@@ -170,6 +197,10 @@ interface Seen {
   key: string;
   shown: NonNullable<Spot['shown']>;
 }
+/**
+ * The site's own searches, one for each page it would take: "crm dog trainer" and "crm for dog trainers" are
+ * one.
+ */
 export function seenOf(rows: NonNullable<Awaited<ReturnType<typeof searchesOf>>>): Map<string, Seen> {
   const out = new Map<string, Seen & { most: number }>();
   for (const { page: address, ...r } of rows.slice(0, LOOKED)) {
@@ -190,6 +221,10 @@ export function seenOf(rows: NonNullable<Awaited<ReturnType<typeof searchesOf>>>
 }
 
 const working = new Map<string, Promise<void>>();
+/**
+ * Sites read at once: each asks Google's box thirty times, one after the other. More than this wait their
+ * turn on the screen.
+ */
 const AT_ONCE = 3;
 
 async function work(site: Site, thing: string, main: boolean): Promise<void> {
@@ -217,6 +252,8 @@ async function work(site: Site, thing: string, main: boolean): Promise<void> {
       const who = customerKey(rootsOf(/ for (.+)$/.exec(g.search)?.[1] ?? ''));
       return { ...g, ...(shown && { shown: round(shown) }), ...(pay.has(who) && { paid: true as const }) };
     };
+    // A page for dentists is a page for the main thing. For another thing they sell, dentists who paid are
+    // the first to ask.
     const g: Gaps | null =
       typed &&
       gapsOf(
@@ -228,6 +265,7 @@ async function work(site: Site, thing: string, main: boolean): Promise<void> {
     let looked = 0;
     for (const s of seen.values()) {
       if (s.shown.times < SEEN || s.shown.place < HOLDS || made.has(s.key) || isFor(s.shown.page, s.key)) continue;
+      // Each look reads the disk for a moment: others are let in between.
       if (++looked % 200 === 0) await new Promise((r) => setImmediate(r));
       const sites = websitesWith(m, s.search);
       if (sites !== null && sites < 10) near.push(told({ search: s.search, often: null, sites }));
@@ -264,6 +302,10 @@ async function work(site: Site, thing: string, main: boolean): Promise<void> {
 }
 const round = (s: NonNullable<Spot['shown']>) => ({ ...s, place: Math.round(s.place * 10) / 10 });
 
+/**
+ * The spots as they are kept. `start`: whoever may change things here also starts the reading when it is
+ * missing, a month old, from an older map, or about something else.
+ */
 export async function spotsView(
   site: Site,
   opts: { thing?: string; start?: boolean; wait?: boolean } = {},
@@ -300,6 +342,10 @@ export async function spotsView(
   };
 }
 
+/**
+ * Keywords somebody has already, an AI's above all: does anybody type them, and how many websites have made
+ * the page?
+ */
 export async function checkKeywords(site: Site, keywords: string[]): Promise<Gaps | null> {
   const { country } = await marketOf(site);
   const typed = await checkTyped(keywords, outside.suggest(country));

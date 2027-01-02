@@ -2,23 +2,35 @@ import { isBotCheck } from './checkout';
 import { CLAIMS, pageWords, quoteOnPage, type Claim } from './rulebook';
 import type { Reading } from './week';
 
+/**
+ * Opens the page behind every rule again and looks for its exact words. Pages of one site are opened one
+ * after another with a pause between them; different sites are read side by side. Only the answer is kept,
+ * never the page.
+ */
 export interface Reread extends Reading {
+  /** why it couldn't be read, or where the page has moved to */
   note: string;
 }
 
 export interface OpenedPage {
   status: number;
   text: string;
+  /** where we ended up, when the site sent us on */
   url?: string;
   headers?: Headers;
 }
 export type OpenPage = (url: string) => Promise<OpenedPage>;
 
+/** The address a rule is read at: the site's own door for programs when it has one, else the page itself. */
 export const readAt = (c: Claim): string => c.source.door?.url ?? c.source.url;
 
 const plain = (u: string) => u.replace(/[#?].*$/, '').replace(/\/$/, '');
 const site = (u: string) => new URL(u).host.replace(/^www\./, '');
 
+/**
+ * A page with next to nothing on it but a question for robots. A long page with a form that has a captcha
+ * isn't one.
+ */
 const asksForAPerson = (html: string): boolean => {
   const words = pageWords(html);
   return (
@@ -29,10 +41,17 @@ const asksForAPerson = (html: string): boolean => {
   );
 };
 
+/** A door answers in JSON, which may write its tags as codes: \u003cstrong\u003e. */
 const spelled = (json: string) =>
   json.replace(/\\u([0-9a-f]{4})/gi, (_, n: string) => String.fromCharCode(parseInt(n, 16)));
 
+/**
+ * What an opened page says about one rule. Words that are there count wherever the page has moved to. Words
+ * that are missing only count as gone when we really read the page: a robot check can answer "200 OK", and a
+ * site can send us somewhere else altogether.
+ */
 export function judge(page: OpenedPage, c: Claim): Omit<Reread, 'id'> {
+  // Only a whole page counts as read: a 202 is a site's bot check, and an error page never holds the words.
   if (page.status !== 200 && page.status !== 203)
     return { state: 'unreachable', note: `the page answered ${page.status}` };
   const asked = readAt(c);
@@ -78,5 +97,6 @@ export async function reread(
       }
     }),
   );
+  // In the rulebook's own order, whichever page answered first.
   return claims.map((c) => out.get(c.id)!);
 }

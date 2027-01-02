@@ -8,8 +8,9 @@ import { parseArgs } from './ui';
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** A real git folder whose pages were committed on the given days ago. */
 function site(commits: Array<{ daysAgo: number; files: string[] }>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'omh-pace-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rt-pace-'));
   const run = (args: string[], date?: string) =>
     execFileSync('git', args, {
       cwd: dir,
@@ -90,7 +91,7 @@ describe('ranktape pace on a real git folder', () => {
   });
 
   test('outside a git folder, it says how to run it instead of guessing', async () => {
-    await expect(paceCommand(parseArgs([]), undefined, mkdtempSync(join(tmpdir(), 'omh-nogit-')))).rejects.toThrow(
+    await expect(paceCommand(parseArgs([]), undefined, mkdtempSync(join(tmpdir(), 'rt-nogit-')))).rejects.toThrow(
       /isn't a git repository/,
     );
   });

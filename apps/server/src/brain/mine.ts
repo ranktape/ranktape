@@ -24,15 +24,33 @@ import { chooseJob, dress, learn } from './looks';
 import { theWeek } from './news';
 import { pathOf, readNumbers, readSince, shutOut, updateBetween, type Check } from './numbers';
 
+/**
+ * The weekly brain for one website (looks.ts has its rules, numbers.ts reads the numbers, judge.ts says what
+ * came of a job). Worked out on Monday night, and again when somebody opens it and it is some hours old. What
+ * stays for the whole week is the job: one a week, kept until it is done, given to the owner's AI, or not for
+ * them, which gives the next one at once. The weeks before are kept for half a year, so a finished job can be
+ * judged when enough days have passed, and the next choice can learn from it.
+ */
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+/** Older than this, the week is worked out again behind what is shown. */
 const FRESH_MS = 6 * HOUR;
+/**
+ * When something was missing (nothing connected yet, a read that failed), sooner: the owner may just have
+ * mended it.
+ */
 const SOON_MS = 10 * 60_000;
 const KEEP_WEEKS = 26;
+/** Shown to look back on. */
 const SHOW_WEEKS = 12;
+/** A job that was done or refused isn't offered again for this long. */
 const REST_MS = 56 * DAY;
+/** The same job, two weeks in a row without an answer, makes room for others for three. */
 const IGNORED_REST_MS = 21 * DAY;
+/** How long after a job was done we still look at what came of it. */
 const JUDGE_FOR_MS = 84 * DAY;
+/** More jobs ready behind the week's one, for "not for me". */
 const SPARES = 4;
 
 interface Passed {
@@ -43,10 +61,12 @@ interface Passed {
 
 interface Now {
   week: string;
+  /** when it was worked out */
   at: number;
   google: SiteWeek['google'];
   looks: WeekLook[];
   job: WeekJob | null;
+  /** when the job was given, and how many pages the check it may rest on had read */
   given: number;
   pages: number;
   answer: WeekAnswer | null;
@@ -55,6 +75,7 @@ interface Now {
   results: WeekResult[];
   rules: SiteWeek['rules'];
   news: SiteWeek['news'];
+  /** how this week's job turned out, once that could be judged */
   outcome?: WeekResult;
 }
 
@@ -75,10 +96,12 @@ export interface Kept {
 
 const read = (siteId: string) => library.read<Kept>(siteId, 'week', { now: null, past: [] });
 const today = (site: Pick<Site, 'timezone'>, now: number) => localDateKey(new Date(now), site.timezone || 'UTC');
+/** The week it is where the website is: a Monday in Delhi starts while it is still Sunday in London. */
 export const weekHere = (site: Pick<Site, 'timezone'>, now: number): string =>
   weekOf(Date.parse(`${today(site, now)}T12:00:00Z`));
 
 const turns = new Map<string, Promise<void>>();
+/** One change to a site's weeks at a time, so an answer pressed while the week is worked out is never lost. */
 function inTurn<T>(siteId: string, change: () => Promise<T>): Promise<T> {
   const mine = (turns.get(siteId) ?? Promise.resolve()).then(change);
   const over = () => {
@@ -89,6 +112,10 @@ function inTurn<T>(siteId: string, change: () => Promise<T>): Promise<T> {
   return mine;
 }
 
+/**
+ * The week that ended, kept small: its answers and how its job went, without the pictures and the long
+ * request.
+ */
 function toPast(n: Now): Past {
   const { how: _how, ...job } = n.job ?? ({} as WeekJob);
   return {
@@ -102,6 +129,7 @@ function toPast(n: Now): Past {
   };
 }
 
+/** Jobs that aren't offered now: done or refused lately, or left without an answer two weeks in a row. */
 export function resting(k: Kept, now: number): Set<string> {
   const out = new Set<string>();
   const weeks: Array<Pick<Past, 'job' | 'answer' | 'passed' | 'at'>> = [...(k.now ? [k.now] : []), ...k.past];
@@ -109,6 +137,7 @@ export function resting(k: Kept, now: number): Set<string> {
     for (const p of w.passed) if (now - p.at < REST_MS) out.add(p.id);
     if (w.job && w.answer?.what === 'done' && now - w.answer.at < REST_MS) out.add(w.job.id);
   }
+  // Only weeks that are over: this week's job still has time.
   k.past.forEach((w, i) => {
     const before = k.past[i + 1];
     if (w.job && !w.answer && before?.job?.id === w.job.id && !before.answer && now - w.at < IGNORED_REST_MS)
@@ -119,6 +148,10 @@ export function resting(k: Kept, now: number): Set<string> {
 
 const pagesRead = (c: Check | null): number => c?.aged?.read ?? c?.made?.read ?? 0;
 
+/**
+ * A job nobody said was done, and is: the link is there, or a check of the site after it was given opened
+ * that page, and what was wrong with it is gone. Only what we can see for ourselves counts.
+ */
 async function seenDone(
   site: Site,
   job: WeekJob,
@@ -134,6 +167,7 @@ async function seenDone(
     const asked = job.measure.of.split(', ');
     return doors !== null && doors.at > given && !doors.shut.some((s) => asked.includes(s.token));
   }
+  // A smaller check than the one before may simply not have opened the pages it is about.
   if (!check || check.at <= given || pagesRead(check) < pages * 0.8) return false;
   if (job.look === 'made' && check.made)
     return check.made.read > 0 && !check.made.groups.some((g) => g.shared === job.measure.of);
@@ -143,6 +177,10 @@ async function seenDone(
   return false;
 }
 
+/**
+ * What came of the jobs done in the last weeks, newest first. One that has been judged once keeps its
+ * verdict.
+ */
 async function outcomes(site: Site, k: Kept, now: number, check: Check | null): Promise<WeekResult[]> {
   const day = today(site, now);
   const done = [...(k.now ? [k.now] : []), ...k.past].filter(
@@ -178,6 +216,7 @@ async function work(site: Site, now: number): Promise<SiteWeek> {
     .sort((a, b) => LOOK_ORDER.indexOf(a.id) - LOOK_ORDER.indexOf(b.id));
 
   return inTurn(site.id, async () => {
+    // Read again: an answer may have come in while we worked.
     const kept = await read(site.id);
     let cur = kept.now;
     let past = kept.past;
@@ -185,6 +224,7 @@ async function work(site: Site, now: number): Promise<SiteWeek> {
       past = [toPast(cur), ...past.filter((p) => p.week !== cur!.week)].slice(0, KEEP_WEEKS);
       cur = null;
     }
+    // A verdict stands once it is given: the numbers move on, and an old job isn't judged again by new ones.
     const final = new Map(results.filter((r) => FINAL.has(r.verdict)).map((r) => [r.week, r]));
     past = past.map((p) =>
       final.has(p.week) && p.answer?.what === 'done' ? { ...p, outcome: final.get(p.week)! } : p,
@@ -208,6 +248,7 @@ async function work(site: Site, now: number): Promise<SiteWeek> {
       job = chooseJob(all, rest, lifted, learned);
       given = now;
       pages = pagesRead(check);
+      // Handed to their AI last week and still the thing to do: it is still with their AI.
       const last = past[0];
       answer = job && last?.job?.id === job.id && last.answer?.what === 'ai' ? last.answer : null;
     }
@@ -280,6 +321,7 @@ function viewOf(k: Kept): SiteWeek | null {
 }
 
 const going = new Map<string, Promise<SiteWeek>>();
+/** Works the week out. Asked twice at once, it is worked out once. */
 export function workWeek(site: Site, now = Date.now()): Promise<SiteWeek> {
   const busy = going.get(site.id);
   if (busy) return busy;
@@ -288,11 +330,13 @@ export function workWeek(site: Site, now = Date.now()): Promise<SiteWeek> {
   return mine;
 }
 
+/** The week as it stands. An older one is shown at once, and worked out again behind it. */
 export async function weekView(site: Site, now = Date.now()): Promise<SiteWeek> {
   const k = await read(site.id);
   const n = k.now;
   if (!n || n.week !== weekHere(site, now)) return workWeek(site, now);
   const waiting = n.looks.some((l) => l.state === 'off' || l.state === 'unread');
+  // Behind what is shown nobody waits for it, so it goes last in the database's line.
   if (now - n.at > (waiting ? SOON_MS : FRESH_MS))
     void asking({ lane: 'later', site: site.id }, () => workWeek(site, now)).catch((e) =>
       tell('[week] working it out again', site.domain, e),
@@ -302,6 +346,7 @@ export async function weekView(site: Site, now = Date.now()): Promise<SiteWeek> 
 
 type Said = 'done' | 'ai' | 'no' | 'open';
 
+/** A place to be linked from stands on the Domain and the Links screen too, as "map:<host>". */
 const itemOf = (id: string): string | null =>
   id.startsWith('links:') && !id.startsWith('links:back:') ? `map:${id.slice('links:'.length)}` : null;
 itemSaid.push(async (site, item, state) => {
@@ -311,8 +356,13 @@ itemSaid.push(async (site, item, state) => {
     await answer(site, w.job.id, what, Date.now());
 });
 
+/**
+ * done: it is live, or sent. ai: the owner's AI has it. no: not for them, and the next one comes at once.
+ * open: a press taken back.
+ */
 export async function answerWeek(site: Site, id: string, what: Said, now = Date.now()): Promise<SiteWeek> {
   const w = await answer(site, id, what, now);
+  // Said here, it is said on those screens too.
   const item = itemOf(id);
   if (item) await setItem(site, item, what === 'no' ? 'skip' : what);
   return w;
@@ -330,6 +380,7 @@ function answer(site: Site, id: string, what: Said, now: number): Promise<SiteWe
       n.answer = null;
     } else {
       n.answer = what === 'open' ? null : { what, at: now };
+      // Done just now: the day it is looked at stands there at once, not after the week is next worked out.
       const others = n.results.filter((r) => r.week !== n.week);
       const day = today(site, now);
       n.results =
@@ -346,14 +397,20 @@ function answer(site: Site, id: string, what: Said, now: number): Promise<SiteWe
   });
 }
 
+/** What is kept, without working anything out: for a list that only wants to know whether a job waits. */
 export const weekKept = async (siteId: string): Promise<SiteWeek | null> => viewOf(await read(siteId));
 
+/** Done, said from the owner's AI or the command line. False when `id` isn't this week's job. */
 export async function finishWeek(site: Site, id: string, now = Date.now()): Promise<boolean> {
   if ((await weekKept(site.id))?.job?.id !== id) return false;
   await answerWeek(site, id, 'done', now);
   return true;
 }
 
+/**
+ * For the weekly mail: this week's job while it waits, and what came of the last one. Empty when there is
+ * nothing to say.
+ */
 export async function weekLines(site: Site, now = Date.now()): Promise<string[]> {
   const w = await weekView(site, now);
   const out: string[] = [];
@@ -375,6 +432,8 @@ defineJob('week', {
     const site = job.siteId ? getSite(job.siteId) : null;
     if (site) await workWeek(site);
   },
+  // A dozen questions to the database for each site: two at a time leaves room for people opening their
+  // dashboards.
   concurrency: 2,
   leaseMs: 60_000,
   maxTries: 3,

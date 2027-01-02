@@ -1,6 +1,10 @@
 import { BROWSER_UA, sleep, type Fetcher } from './http';
 import type { Engine } from './types';
 
+/**
+ * What search boxes suggest as someone types. These are the same public endpoints browsers call, used gently
+ * from your own machine. They tell us what people type. They don't tell us who ranks where.
+ */
 const URLS: Record<Engine, (q: string, lang: string, country: string) => string> = {
   google: (q, lang, country) =>
     `https://suggestqueries.google.com/complete/search?client=firefox&hl=${lang}${country ? `&gl=${country.toLowerCase()}` : ''}&q=${encodeURIComponent(q)}`,
@@ -11,6 +15,10 @@ const URLS: Record<Engine, (q: string, lang: string, country: string) => string>
 
 export type Suggester = (query: string, engine: Engine) => Promise<string[] | null>;
 
+/**
+ * `country` asks as someone in that country would (two letters, like "IN"): the same word is completed
+ * differently in India and in the US, so a site is checked in the country most of its visitors come from.
+ */
 export function makeSuggester(
   fetcher: Fetcher,
   opts: { lang?: string; delayMs?: number; country?: string } = {},
@@ -19,6 +27,9 @@ export function makeSuggester(
   const country = /^[a-z]{2}$/i.test(opts.country ?? '') ? opts.country! : '';
   const delay = opts.delayMs ?? 130;
   const cache = new Map<string, string[] | null>();
+  // A search box that says nothing twice running is left alone for a minute: asked one after another, each
+  // silence would cost its whole time limit, and one box that is down would hold a reading up for most of a
+  // minute.
   const silent: Record<Engine, { times: number; until: number }> = {
     google: { times: 0, until: 0 },
     bing: { times: 0, until: 0 },
@@ -32,6 +43,7 @@ export function makeSuggester(
   return (query, engine) => {
     const key = `${engine}:${query.toLowerCase()}`;
     if (cache.has(key)) return Promise.resolve(cache.get(key)!);
+    // One at a time for each search engine, with a pause: this is a courtesy to services we don't pay for.
     const run = lines[engine].queue.then(async () => {
       if (cache.has(key)) return cache.get(key)!;
       if (Date.now() < silent[engine].until) return null;

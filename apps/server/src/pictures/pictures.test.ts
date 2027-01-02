@@ -20,6 +20,7 @@ import {
   type PictureStore,
 } from './pictures';
 
+/** Release pictures, against a stand-in bucket. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 
@@ -44,7 +45,7 @@ async function workspace(tag: string) {
   const owner = await createUser({ email: `pic-${tag}-${stamp}@example.com`, password: 'a long test password' });
   const team = await createTeam('Test', owner.id);
   const site = await createSite({ domain: `pic-${tag}-${stamp}.example.com`, teamId: team.id });
-  return { site, cookie: `omh_s=${await createSession(owner.id)}` };
+  return { site, cookie: `rt_s=${await createSession(owner.id)}` };
 }
 const get = (cookie: string, path: string) =>
   app.request(path, { headers: { Cookie: cookie, Origin: config.appOrigin } });
@@ -65,6 +66,7 @@ describe('asking for a release picture', () => {
     const w = await workspace('ask');
     const now = Date.now();
     const row = await recordDeploy(w.site.id, { source: 'cli', sha: 'abc1234', message: 'New pricing' }, now);
+    // onDeploy does not wait for the job to be written.
     await Bun.sleep(50);
     const job = await jobOf(`picture:${w.site.id}:${row.id}`);
     expect(job).toMatchObject({
@@ -120,6 +122,7 @@ describe('keeping pictures', () => {
 });
 
 describe('picturing a release', () => {
+  // A stand-in camera: each picture is one byte, and two pictures differ in one box when their bytes differ.
   const shot: string[] = [];
   const camera = (face: number): Camera => ({
     shoot: async (url) => (shot.push(url), bytes(face)),

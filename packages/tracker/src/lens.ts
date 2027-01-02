@@ -1,3 +1,15 @@
+/**
+ * The Owner Lens: the owner's own live page, with what visitors did on it drawn on top.
+ *
+ * Loaded by rt.js only when the address has a lens link that hasn't ended (#rt-lens=<token>, made by "Open
+ * on your site" in Watch). Normal visitors never download this file. It takes the token out of the address
+ * bar at once, so a copied address carries nothing. The page keeps working; same-site links carry the lens to
+ * the next page while it lasts. Everything that comes in is drawn as plain text, never as code.
+ *
+ * What it shows, for this page and the chosen dates: how far people read (the green edge on the right), where
+ * they click (the dots), where people leave (the marks on the edge), which Google searches and AI answers
+ * brought people here, and the sales that started here.
+ */
 import {
   LENS_PERIODS,
   clickWords,
@@ -55,18 +67,22 @@ interface Data {
   const end = lensEnd(token);
   if (!url || end <= Date.now()) return;
   let period: LensPeriod = readLensHash(location.hash)?.period ?? '30d';
+  // The address bar no longer holds the token: copying it shares the page, not the lens. The page's own #
+  // stays.
   try {
     const rest = location.hash
       .slice(1)
       .split('&')
-      .filter((x) => x && !/^omh-(lens|p)=/.test(x))
+      .filter((x) => x && !/^rt-(lens|p)=/.test(x))
       .join('&');
     history.replaceState(history.state, '', location.pathname + location.search + (rest ? '#' + rest : ''));
   } catch {}
-  const own = w as unknown as { omh?: unknown };
-  if (!own.omh) {
+  // The visit isn't counted while the lens is on (rt.js stopped), so the page's own calls to rt() just do
+  // nothing.
+  const own = w as unknown as { rt?: unknown };
+  if (!own.rt) {
     const nothing = () => undefined;
-    own.omh = Object.assign(nothing, {
+    own.rt = Object.assign(nothing, {
       track: nothing,
       identify: nothing,
       reset: nothing,
@@ -78,8 +94,9 @@ interface Data {
   const narrow = () => w.innerWidth < 640;
   const reduced = !!w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // a sealed layer the page's own styles can't reach, and which can't move the page
   const host = d.createElement('div');
-  host.setAttribute('data-omh-lens', '');
+  host.setAttribute('data-rt-lens', '');
   host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483646;pointer-events:none;contain:strict';
   const root = host.attachShadow({ mode: 'closed' });
   const css = `
@@ -162,6 +179,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
   lens.append(rail, marksBox, dotsBox, reachTag, leaveTag, card, tip, pill);
   root.append(lens);
 
+  // finding things on the page
   const found = new Map<string, Element | null>();
   function find(sel: string): Element | null {
     if (!sel) return null;
@@ -177,6 +195,10 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
   }
   const docH = () => Math.max(d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0, 1);
   const docW = () => Math.max(d.documentElement.scrollWidth, 1);
+  /**
+   * Where a click belongs right now, in window coordinates: on its element if it's still there, else where it
+   * was.
+   */
   function place(e: Clicked): { x: number; y: number } {
     const el = find(e.s);
     if (el) {
@@ -186,13 +208,19 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     return { x: (docW() * e.px) / 1000 - w.scrollX, y: (docH() * e.py) / 1000 - w.scrollY };
   }
 
+  // drawing
   let data: Data | null = null;
   let dots: Array<{ node: HTMLElement; e: Clicked; r: number }> = [];
   let marks: Array<{ node: HTMLElement; t: number }> = [];
   let mostLeft = -1;
 
+  /**
+   * Where on the screen a tenth of the page where people left is: the middle of that tenth, the very bottom
+   * for 100%.
+   */
   const leaveY = (t: number) => docH() * (t >= 10 ? 1 : (t + 0.5) / 10) - w.scrollY;
 
+  /** The green edge: at each height of the page, as strong as the share of people who got that far. */
   function drawRail(): void {
     if (!data || !data.reached.length || !data.views) {
       rail.style.display = 'none';
@@ -200,6 +228,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     }
     rail.style.display = '';
     const H = docH();
+    // The edge runs from 10px below the top of the window to 10px above its bottom (.rail).
     const top = 10;
     const tall = Math.max(1, w.innerHeight - 20);
     const stops = data.reached.map((pct, i) => {
@@ -233,6 +262,10 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     }
   }
 
+  /**
+   * Two short sentences beside the edge: how many get as far as this, and, near it, where most who leave
+   * stop.
+   */
   function drawTags(): void {
     if (!data || !data.views || !data.reached.length) {
       reachTag.style.display = leaveTag.style.display = 'none';
@@ -252,6 +285,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
       leaveTag.append(make('i'), `Most who leave stop here · ${count(n)}`);
       leaveTag.style.display = '';
       leaveTag.style.top = `${y}px`;
+      // Two sentences on one line can't be read: the one about this spot wins.
       reachTag.style.opacity = Math.abs(y - at) < 44 ? '0' : '1';
     } else {
       leaveTag.style.display = 'none';
@@ -283,6 +317,10 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     }
   }
 
+  /**
+   * Where a count sits: just off its element's top-right corner, like a badge, so the words it counts stay
+   * readable. Where it was clicked when the element is gone.
+   */
   function badge(e: Clicked, r: number): { x: number; y: number } {
     const el = find(e.s);
     if (el) {
@@ -294,6 +332,8 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
 
   function placeDots(): void {
     const vh = w.innerHeight;
+    // Most clicked first, so the biggest count keeps its place and a smaller one beside it steps aside, never
+    // on top.
     const taken: Array<{ x: number; y: number; r: number }> = [];
     for (const dot of dots) {
       let at = badge(dot.e, dot.r);
@@ -320,6 +360,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     tip.style.top = `${Math.max(70, r.top)}px`;
   }
 
+  /** The card: what happened on this page, where people came from, and the money that started here. Few words. */
   function buildCard(): void {
     card.textContent = '';
     if (!data) {
@@ -361,6 +402,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
       c.people === 1 ? 'person' : 'people',
     ];
     if (data.searches) {
+      // Google says what people typed; other search engines don't share it, so they are a list of their own.
       list(
         'Google searches that brought people',
         data.searches.rows
@@ -401,6 +443,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     }
   }
 
+  // the pill: what this is, the dates, and the way out
   const name = make('span', 'name');
   name.append(make('i'), 'Lens');
   const choose = make('select');
@@ -457,6 +500,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     });
   }
 
+  // reading
   let shown = false;
   let closed = false;
   let asking = 0;
@@ -514,6 +558,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     w.addEventListener('scroll', redraw, { passive: true, capture: true });
     w.addEventListener('resize', onResize, { passive: true });
     if ('ResizeObserver' in w && d.body) new ResizeObserver(redraw).observe(d.body);
+    // The edge fills from the top down, the way people read: the one moving thing, once.
     requestAnimationFrame(() => requestAnimationFrame(() => lens.classList.add('on')));
     if (reduced) lens.classList.add('on');
   }
@@ -522,6 +567,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
     redraw();
   }
 
+  // moving around the site keeps the lens, while it lasts
   d.addEventListener(
     'click',
     (ev) => {
@@ -541,10 +587,11 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
       if (next.host !== location.host || next.pathname === location.pathname) return;
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      location.assign(`${next.pathname}${next.search}#omh-lens=${token}&omh-p=${period}`);
+      location.assign(`${next.pathname}${next.search}#rt-lens=${token}&rt-p=${period}`);
     },
     true,
   );
+  // A site that changes pages without loading (most apps made with AI): the lens follows to the new page.
   let lastPath = location.pathname;
   const moved = () => {
     if (closed || location.pathname === lastPath) return;
@@ -563,6 +610,7 @@ button:focus-visible,select:focus-visible{outline:2px solid rgb(var(--green));ou
   };
   w.addEventListener('popstate', moved);
   const settle = setInterval(() => {
+    // Lazy pictures and late sections move things, and apps draw parts late: look for them again.
     if (!shown || closed) return;
     found.clear();
     redraw();

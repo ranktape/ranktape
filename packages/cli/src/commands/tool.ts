@@ -5,6 +5,7 @@ import { bold, CliError, dim, flag, green, has, onOneLine, red, say, yellow, typ
 
 const looksLikeUrl = (s: string) => /^https?:\/\//i.test(s);
 
+/** The page's HTML as it arrives, before any script runs: what a search engine meets first. */
 async function readHtml(source: string, fetcher: Fetcher): Promise<{ html: string; url: string }> {
   if (looksLikeUrl(source)) {
     const r = await fetcher(source, { timeoutMs: 12_000, maxBytes: 3_000_000, asIs: true });
@@ -41,6 +42,10 @@ function print(r: ToolReport): void {
   say(dim(`Counted on ${TOOL_PAGES.read} tools that stood on Google's first page. --json says why each test exists.`));
 }
 
+/**
+ * ranktape tool <address|file.html> [--for "late fee calculator"] [--json] One page that is meant to be a
+ * tool, held against the ones Google shows. Exit code 1 while something they all have is missing.
+ */
 export async function toolCommand(a: Args, fetcher: Fetcher = defaultFetcher): Promise<void> {
   const source = a._[0];
   if (!source) throw new CliError('Which page? ranktape tool <address or HTML file> [--for "late fee calculator"]');

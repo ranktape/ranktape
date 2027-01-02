@@ -31,6 +31,13 @@ import type { Platforms } from './standing';
 import { Spinner } from './ui';
 import { WentLive } from './WentLive';
 
+/**
+ * The top of the dashboard, in Simple and in Pro: five big numbers, each with its sign, and under them one
+ * picture. Press a number and the picture is its own; press it again and its whole screen opens. Every
+ * picture speaks the same language (components/Columns.tsx): green was gained, an empty red outline was lost.
+ * Simple leaves the names out: a picture stands for each. `children`: what stands under it, told which number
+ * is pressed. On a phone, and in Simple, that is only what belongs to it.
+ */
 export type HeroTile = 'domain' | 'visitors' | 'google' | 'ai' | 'money' | 'views';
 
 const keep = (key: string, value: string) => {
@@ -38,13 +45,25 @@ const keep = (key: string, value: string) => {
     localStorage.setItem(key, value);
   } catch {}
 };
+/**
+ * How wide a number is, in its own font size: a figure takes 0.63 of it, a comma, a point or a space 0.29. So
+ * "$9,999" on the smallest phone is drawn a little smaller instead of losing its last figure.
+ */
 const ems = (text: string) => [...text].reduce((n, c) => n + (/[.,\s\u00a0]/.test(c) ? 0.29 : 0.63), 0);
 const TILE_KEY = 'rt-top';
 const STYLE_KEY = 'rt-chart';
 const MORE_KEY = 'rt-more';
+/**
+ * The line with everything on it (buyers, old numbers, both levels of a release) is drawn by a heavy library:
+ * it comes when it is asked for.
+ */
 const PulseChart = page(() => import('./PulseChart'));
 if (localStorage.getItem(STYLE_KEY) === 'line') void PulseChart.warm().catch(() => undefined);
 
+/**
+ * Ways in that are themselves a place people come from: with one of them on, "from Google" and "from AI"
+ * would only repeat it.
+ */
 const WAYS_IN = [
   'source',
   'channel',
@@ -65,10 +84,13 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
 
   const overview = useData<Overview>(`${base}/overview?${qs}`);
   const series = useData<PulseData>(`${base}/timeseries?${qs}&compare=1&spikes=1&buyers=1`);
+  // The same questions the cards under this ask, so the numbers can't disagree and nothing is asked twice.
   const sources = useData<Row[]>(
     oneWay ? null : `${base}/breakdown?${statsQuery(route, { dim: 'source', limit: '100', compare: '1' })}`,
   );
   const ai = useData<Platforms>(oneWay ? null : `${base}/platforms?${statsQuery(route, {})}`);
+  // The whole website's, whatever the dates: with a filter on it would be the one number here that isn't
+  // about it.
   const domain = useData<Performance>(isShare || filtered ? null : `${base}/grow/performance`);
 
   const [kept, setKept] = useState<HeroTile>(() => (localStorage.getItem(TILE_KEY) as HeroTile | null) ?? 'visitors');
@@ -77,6 +99,7 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
   const was = o?.previous;
   const sells = Boolean(c && was && (c.revenue || was.revenue || c.orders));
 
+  // The site's first day. Days before it aren't days with nobody, so nothing is held against them.
   const since = o?.first_visit_at ? todayIn(site.timezone, new Date(o.first_visit_at)) : null;
   const held = Boolean(o) && o!.counted_before !== false;
   const than = THAN[route.period];
@@ -180,6 +203,8 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
           open: see(() => openGroup('sort', 'pages')),
         },
   ];
+  // Somebody's own choice, as long as it is here: money until something is sold is how many pages were
+  // opened.
   const wanted = kept === 'money' || kept === 'views' ? (sells ? 'money' : 'views') : kept;
   const at = tiles.some((t) => t.id === wanted) ? wanted : 'visitors';
   const press = (t: Shown) => {
@@ -196,9 +221,12 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
       : null,
   );
 
+  // the line, for whoever wants buyers, releases and old numbers on one chart
   const oldWanted = pro && !isShare && wantsOld(route, site.timezone);
   const olds = useData<{ old: OldLine[] }>(oldWanted ? `${base}/old?${qs}` : null);
   useLiveEvent<{ type: string }>(base, 'grow', (m) => m.type === 'connect' && olds.reload());
+  // Kept for each website in this browser, and read each time: this screen stays when the website above it
+  // changes.
   const [, look] = useState('');
   const days = series.data?.points.map((p) => p.bucket) ?? [];
   const lines = oldWanted && at === 'visitors' ? inDates(olds.data?.old ?? []) : [];
@@ -207,6 +235,7 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
     : null;
   const [style, setStyle] = useState(() => localStorage.getItem(STYLE_KEY));
   const canLine = pro && (at === 'visitors' || at === 'money');
+  // What another tool counted has no day to be held against: it is a line, until somebody says otherwise.
   const line = canLine && (style ? style === 'line' : Boolean(old));
   const flip = () => {
     const next = line ? 'columns' : 'line';
@@ -214,6 +243,7 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
     setStyle(next);
   };
 
+  // what went live in these dates, and the days around it (release.ts)
   const releases = pro && at === 'visitors' && series.data?.interval === 'day' ? series.data.releases : undefined;
   const dayOf = (t: number) => todayIn(site.timezone, new Date(t));
   const [picked, setPicked] = useState<string | null>(null);
@@ -237,6 +267,7 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
     );
   }, [went, series.data, since, site.timezone]);
 
+  // A phone's top line is for the dates: the other keys come out under it.
   const [tray, setTray] = useState(false);
   const [more, setMore] = useState(() => localStorage.getItem(MORE_KEY) === '1');
   const flipMore = () => {
@@ -300,6 +331,7 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
       );
     return (
       <Gains
+        // Another number or other dates are another picture: it grows again.
         key={`${at}:${qs}`}
         data={data}
         what={at === 'money' ? 'revenue' : at === 'views' ? 'pageviews' : 'visitors'}
@@ -398,6 +430,8 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
                 on={old}
                 onPick={(id) => {
                   chooseOld(site.id, id);
+                  // It was a line for the sake of the old numbers: taken off, the days stay a line, or its key
+                  // would go with it.
                   if (!style) {
                     keep(STYLE_KEY, 'line');
                     setStyle('line');
@@ -424,6 +458,7 @@ export function Hero({ children }: { children?: (at: HeroTile) => ReactNode }) {
   );
 }
 
+/** Nobody in these dates: a picture of nothing, and the way to dates that have somebody. */
 function Nothing({ h, again = false }: { h: number; again?: boolean }) {
   return (
     <div className="grid place-items-center text-faint" style={{ height: h }}>
@@ -447,9 +482,14 @@ function Nothing({ h, again = false }: { h: number; again?: boolean }) {
 const perVisit = (t: { pageviews: number; sessions: number }) =>
   t.sessions ? Math.round((t.pageviews / t.sessions) * 10) / 10 : 0;
 
+/**
+ * The numbers behind the five, for whoever asks for them, each with where it stands among the site's usual
+ * days.
+ */
 function Minis({ o, held, than, sells }: { o: Overview; held: boolean; than: string; sells: boolean }) {
   const { site, base, qs, route, isShare, canEdit } = useApp();
   const { current: c, previous: w } = o;
+  // Is today normal? Each number against the same one in the site's last comparable periods (api/normal.ts).
   const fits = stripsFit(route.period, route.from, route.to);
   const normal = useData<NormalAnswer>(fits ? `${base}/normal?${qs}` : null).data;
   const soFar = route.period === 'today' || route.period === '24h' || route.period === '7d';
@@ -459,6 +499,8 @@ function Minis({ o, held, than, sells }: { o: Overview; held: boolean; than: str
   const share = (now: number, before: number, k: 'visitors' | 'sessions') =>
     shareMove(now, c[k], before, w[k]) !== 'same';
   const average = (now: number, before: number) => averageMove(now, c.sessions, before, w.sessions) !== 'same';
+  // Under 20 visitors a share claims more than it knows (1 of 3 people is "33%"): the count instead, with no
+  // sign.
   const few = (n: number | undefined, of: number) => countWhenFew(n, of, c.visitors);
   const see = (go: () => void) => (isShare ? undefined : go);
   interface Mini {
@@ -471,6 +513,7 @@ function Minis({ o, held, than, sells }: { o: Overview; held: boolean; than: str
     hint?: string;
     text?: string;
     upIsGood?: boolean;
+    /** a share of people: it moves by points, or "+36%" of 2% would be read as 38% */
     points?: boolean;
     open?: () => void;
   }

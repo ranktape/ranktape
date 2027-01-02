@@ -6,6 +6,11 @@ import { cleanRecPatch } from '../rec/rec';
 import { cleanSettings } from '../sites/settings';
 import { cleanWidgetSettings, type WidgetPatch } from '../widget/widget';
 
+/**
+ * A website's settings as another server wrote them. Each goes through the same check as when its owner
+ * presses it here, and what a server can only say of itself stays out: the addresses it had before, who may
+ * look at it, what it is connected to.
+ */
 export function settingsFrom(given: Record<string, unknown>, site: Site): SiteSettings {
   const out: SiteSettings = {};
   const take = (name: string, work: () => void) => {

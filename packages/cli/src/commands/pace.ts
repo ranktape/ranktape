@@ -20,11 +20,13 @@ const git = (args: string[], cwd: string) =>
     maxBuffer: 64 * 1024 * 1024,
   });
 
+/** When each page file was first committed, from this folder's git history. Null when this isn't a git folder. */
 export function liveFromGit(cwd: string): { live: Date[]; files: number } | null {
   let out: string;
   try {
     out = git(['log', '--diff-filter=A', '--format=@%aI', '--name-only', '--no-renames'], cwd);
   } catch (e) {
+    // Not a git folder (or no commits yet) is a normal answer: the command then asks for --site.
     tell('[pace] reading git history', cwd, e);
     return null;
   }
@@ -37,6 +39,7 @@ export function liveFromGit(cwd: string): { live: Date[]; files: number } | null
   return { live: [...first.values()], files: first.size };
 }
 
+/** Page files that are new in the working folder: not yet committed, or added and staged. */
 export function plannedFromGit(cwd: string): string[] {
   try {
     return git(['status', '--porcelain', '--untracked-files=all'], cwd)
@@ -56,6 +59,11 @@ function print(r: PaceReport, source: string): void {
   say(dim(`  ${r.why}`));
 }
 
+/**
+ * ranktape pace [new pages…] [--site https://…] [--json] How many new pages may go live now. Reads when each
+ * page first went live from this folder's git history (or the sitemap with --site), counts the new page files
+ * waiting here, and says how many may go today and when the rest may.
+ */
 export async function paceCommand(a: Args, fetcher: Fetcher = defaultFetcher, cwd = process.cwd()): Promise<void> {
   const site = flag(a, 'site');
   let live: Date[];

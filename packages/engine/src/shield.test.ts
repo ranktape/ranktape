@@ -31,6 +31,7 @@ const REFUSED: Array<[string, string]> = [
   ['Create sock puppet accounts to recommend us', 'posing'],
 ];
 
+/** Steps that are fine, and must never be refused: a Shield that cries wolf gets ignored. */
 const ALLOWED = [
   'Post a Show HN with a live demo people can try',
   'Answer a question in r/webdev and mention our tool where it helps',

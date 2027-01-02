@@ -179,6 +179,10 @@ ${bold('Track')}  ${dim('with a RankTape account')}
   ranktape doctor             What's set up, and what would make the test sharper
 `;
 
+/**
+ * Hands over to the newest CLI when this copy is an old one. Takes a moment only when there is something
+ * newer.
+ */
 async function ranNewest(argv: string[]): Promise<boolean> {
   const mine = downloadedAs();
   if (!mine || fromEnv('FRESH')) return false;
@@ -210,6 +214,8 @@ async function main(): Promise<void> {
   const args = parseArgs(rest);
   if (has(args, 'json')) beQuiet();
   usePdfMaker(pdfMaker);
+  // Asking about a command never runs it: an AI reading `earth --help` must not change anything. Grow has its
+  // own help.
   if (command !== 'grow' && (has(args, 'help') || has(args, 'h'))) return void say(HELP);
   if (!JUST_WORDS.has(command) && (await ranNewest(process.argv.slice(2)))) return;
   switch (command) {
@@ -322,6 +328,7 @@ async function main(): Promise<void> {
     case 'doctor':
       return doctorCommand(args);
     default:
+      // `ranktape clipfen.com` is the obvious thing to type.
       if (/\./.test(command) || /^https?:/.test(command)) return testCommand(parseArgs([command, ...rest]));
       throw new CliError(`Unknown command "${command}". Run: ranktape help`);
   }

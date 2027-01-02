@@ -9,6 +9,7 @@ describe('the tape measure of the web', () => {
     expect([strengthAt(1, OF), Math.round(strengthAt(OF, OF))]).toEqual([100, 0]);
     const step = strengthAt(100_000, OF) - strengthAt(1_000_000, OF);
     expect(strengthAt(10, OF) - strengthAt(100, OF)).toBeCloseTo(step, 9);
+    // The same numbers the server says (linkmap/book.ts, strengthOf): Product Hunt, and a shop at 243,567.
     expect([strengthAt(776, OF).toFixed(1), strengthAt(243_567, OF).toFixed(1)]).toEqual(['64.3', '33.5']);
   });
   test('shows as much of itself as the ones on it need', () => {
@@ -30,6 +31,7 @@ describe('the tape measure of the web', () => {
       '10',
       '1',
     ]);
+    // 100M stands so near the start that its number would lie on the edge.
     expect(placeTicks(OF, 100, false).map((x) => x.label)).not.toContain('100M');
     expect([shortPlace(100_000), shortPlace(1), shortPlace(10_000_000)]).toEqual(['100k', '1', '10M']);
   });

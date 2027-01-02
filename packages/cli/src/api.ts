@@ -11,6 +11,7 @@ import {
 import { CliError, dim, note } from './ui';
 import { agentName } from './agent';
 
+/** Sent with every request, so the server can tell an old cached copy to update. */
 export const CLI_VERSION = '2';
 
 export class ApiFailure extends CliError {
@@ -30,13 +31,21 @@ export function needLink(site?: string): SiteLink {
 
 const slowedDown = (res: Response): boolean => res.status === 403 && res.headers.has('x-vercel-mitigated');
 
+/** How the CLI waits. Tests swap it for one that doesn't. */
 export const pause = { wait: (ms: number): Promise<unknown> => new Promise((r) => setTimeout(r, ms)) };
 
+/**
+ * A server can be briefly busy: restarting, or asking a computer that made many requests in a row to slow
+ * down. An AI shouldn't see that as a failure, so wait as asked and try again. These answers mean the request
+ * was never handled, so sending it again is safe. At most about a minute in all: an AI's command has a time
+ * limit.
+ */
 export async function patientFetch(
   url: string,
   init: RequestInit,
   wait: (ms: number) => Promise<unknown> = pause.wait,
 ): Promise<Response> {
+  // After a dropped connection, asking again is only safe when asking changes nothing.
   const reading = !init.method || /^(GET|HEAD)$/i.test(init.method);
   for (let attempt = 0; ; attempt++) {
     let res: Response;
@@ -64,6 +73,7 @@ export function refused(link: SiteLink): ApiFailure {
   );
 }
 
+/** The server moved to a new address and says so on every answer from the old one. */
 export function followMove(link: SiteLink, res: Response): void {
   const now = res.headers.get('x-ranktape-app') ?? '';
   if (!/^https:\/\/[a-z0-9.-]+$/.test(now) || now === link.app) return;

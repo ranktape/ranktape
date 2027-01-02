@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mondayOf, whoCameBack } from './whoback';
 
+/** Rows as the database gives them: only the weeks somebody came back in. */
 const row = (cohort: string, n: number, people: number) => ({ cohort, n, people });
 
 describe('who comes back', () => {
@@ -44,6 +45,7 @@ describe('who comes back', () => {
     expect(mondayOf(new Date('2026-12-20T23:30:00Z'), 'Asia/Kolkata')).toBe('2026-12-21');
     expect(mondayOf(new Date('2026-12-20T23:30:00Z'), 'Europe/London')).toBe('2026-12-14');
     expect(mondayOf(new Date('2027-01-03T12:00:00Z'), 'UTC')).toBe('2026-12-28');
+    // a clock change inside the weeks between moves no group by a week
     const r = whoCameBack([row('2026-10-26', 0, 1)], mondayOf(new Date('2026-11-09T05:30:00Z'), 'America/New_York'));
     expect(r.cohorts[0]!.counts).toEqual([1, 0, 0]);
   });

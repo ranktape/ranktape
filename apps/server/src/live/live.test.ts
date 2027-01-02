@@ -56,6 +56,7 @@ describe('live visitors', () => {
     ).toBe(202);
     expect(stats(site.id).online).toBe(1);
     const v = snapshot(site.id).visitors[0]!;
+    // Coordinates are rounded (about 11 km) so a dot on the globe never pinpoints a home.
     expect(v).toMatchObject({
       city: 'Pune',
       country: 'IN',
@@ -92,6 +93,7 @@ describe('live visitors', () => {
     const w = await widget();
     expect(w).toMatchObject({ enabled: true, show: true, online: 1 });
     expect(w.text).toContain('1');
+    // "Show only when 3+ are online": with 1 online it hides instead of inflating the number.
     const strict = await updateSite(site.id, {
       settings: { ...site.settings, widget: { ...WIDGET_DEFAULTS, enabled: true, minOnline: 3 } },
     });
@@ -109,6 +111,7 @@ describe('live visitors', () => {
       'cf-iplongitude': '76.26',
     });
     off();
+    // The very first word about them, before the list of people has caught up.
     const first = told.find((t) => t.event === 'feed')!.data[0];
     expect(first).toMatchObject({ kind: 'arrive', city: 'Kochi', lat: 9.9, lon: 76.3 });
   });
@@ -128,6 +131,7 @@ describe('live visitors', () => {
     expect(told.flatMap((t) => (t.event === 'visitors' ? t.data : [])).find((v) => v.city === 'Kochi')).toMatchObject({
       leaving: true,
     });
+    // Another page may be on its way: until then they still count.
     tick(Date.now() + 5_000);
     expect(snapshot(site.id).visitors.some((v) => v.city === 'Kochi')).toBe(true);
     tick(Date.now() + 9_000);
@@ -188,15 +192,19 @@ describe('live visitors', () => {
         },
       ];
     };
+    // A second ago their page view may not be in the database yet: nobody is asked about too early.
     await traceLive(site, ask, Date.now());
     expect(asked).toEqual([]);
     await traceLive(site, ask, Date.now() + 2000);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('a_visitor-back-1');
     expect(here().earlier).toMatchObject({ source: 'Google', channel: 'organic_search' });
+    // What goes to the screen never carries the real id.
     expect(JSON.stringify(here())).not.toContain('visitor-back-1');
+    // Asked once for a visit, however often a live screen is opened.
     await traceLive(site, ask, Date.now() + 5000);
     expect(asked).toHaveLength(1);
+    // Someone who came from somewhere is never asked about.
     expect(asked[0]).not.toContain('a_visitor-pune-1');
   });
 });
@@ -230,6 +238,7 @@ describe('site audit page reader', () => {
 });
 
 describe('a trial copy', () => {
+  // deploy.yml tries each new version next to the live app, on the same app database.
   test("never saves its live view over the live app's", async () => {
     const liveApps = { at: Date.now(), data: { 'the-live-app': { visitors: [], feed: [], clicks: [] } } };
     await kvSet('live', liveApps);
@@ -237,6 +246,7 @@ describe('a trial copy', () => {
     await stopTrial();
     expect(await kvGet('live')).toEqual(liveApps);
 
+    // The live app itself still saves it on the way out.
     const stopLive = startLive();
     await stopLive();
     expect(await kvGet('live')).not.toEqual(liveApps);

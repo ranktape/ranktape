@@ -3,14 +3,27 @@ import type { News } from './news';
 import { CLAIMS, claimOf, counts, type Claim } from './rulebook';
 import type { ComingUpdate, GoogleUpdate } from './updates';
 
+/**
+ * One week of the brain: what Google is doing, what it and Bing wrote, which of our rules still stand on
+ * their page, what we changed our mind about, and the eight things to look at on your own site.
+ *
+ * It is worked out from what was read, by these rules alone. No AI writes any of it, so it can't make
+ * anything up.
+ */
+
 export type LookId = 'google' | 'place' | 'named' | 'links' | 'old' | 'made' | 'after' | 'build';
 
 export interface Look {
   id: LookId;
+  /** the question, as a person would ask it */
   asks: string;
+  /** what to do about it, with nothing connected */
   free: string;
+  /** what RankTape adds once the site is connected */
   with: string;
+  /** the claims it rests on */
   because: string[];
+  /** why it comes first this week, when it does */
   now: string | null;
 }
 
@@ -19,24 +32,33 @@ export type GoogleState = 'moving' | 'settling' | 'quiet';
 export interface BrainWeek {
   v: 1;
   week: string;
+  /** YYYY-MM-DD, the day it was read */
   read: string;
   google: {
     state: GoogleState;
+    /** the one rolling out, or the last one that ended */
     update: GoogleUpdate | null;
+    /** the first day your numbers after it can be judged: a full week past its end */
     judgeFrom: string | null;
     coming: ComingUpdate | null;
   };
   rules: {
+    /** advice that counts today, and the myths beside it */
     counting: number;
     myths: number;
+    /** how many were looked for on their page, and what was found */
     read: number;
     found: number;
     unreachable: number;
     gone: Array<{ id: string; says: string; url: string }>;
   };
+  /** the last seven days, only what touches most websites */
   news: News[];
+  /** the newest that mattered, when this week had none */
   before: News | null;
+  /** the last 31 days */
   mind: MindChange[];
+  /** the ones this week points at come first */
   looks: Look[];
 }
 
@@ -49,6 +71,7 @@ const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const plus = (day: string, n: number) => iso(Date.parse(`${day}T00:00:00Z`) + n * DAY);
 
+/** The week as the calendar counts it: it starts on Monday, and week 1 holds the year's first Thursday. */
 export function weekOf(now: number): string {
   const d = new Date(now);
   const thursday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + (4 - (d.getUTCDay() || 7)) * DAY;
@@ -131,6 +154,7 @@ const LOOKS: Array<Omit<Look, 'now'>> = [
   },
 ];
 
+/** "improving how our systems evaluate content, including freshness, …" says which look it touches. */
 const TOUCHES: Array<[LookId, RegExp, string]> = [
   ['old', /fresh|up[- ]to[- ]date|outdated/i, 'fresh pages'],
   ['named', /longer|complex question|conversation/i, 'longer questions'],
@@ -156,6 +180,7 @@ function ordered(google: BrainWeek['google'], news: News[], updates: GoogleUpdat
       if (re.test(coming.about) && !now.has(id))
         now.set(id, `Google named ${what} when it announced the ${coming.name}.`);
   }
+  // A full week after a big update is the first honest moment to look at places again.
   if (state === 'quiet' && update?.end && /core/i.test(update.name) && google.judgeFrom! >= plus(read, -13)) {
     now.set(
       'place',
@@ -163,6 +188,7 @@ function ordered(google: BrainWeek['google'], news: News[], updates: GoogleUpdat
     );
   }
   const spam = updates.find((u) => /spam/i.test(u.name) && u.end && u.end >= plus(read, -31) && u.end <= read);
+  // "December 2022 link spam update": that one was about links, not pages.
   const about: LookId = spam && /link/i.test(spam.name) ? 'links' : 'made';
   if (spam && !now.has(about)) now.set(about, `Google's ${spam.name} ended on ${dayName(spam.end!)}.`);
   if (news.some((n) => n.topic === 'ai') && !now.has('named'))
@@ -185,6 +211,7 @@ export function brainWeek(input: {
   const started = updates.filter((u) => u.start <= read);
   const moving = started.find((u) => u.end === null || u.end > read) ?? null;
   const last = [...started].filter((u) => u.end).sort((a, b) => b.end!.localeCompare(a.end!))[0] ?? null;
+  // Judge a full week after the last update that ended, and never while one is running.
   const judgeFrom = moving || !last ? null : plus(last.end!, 7);
   const google: BrainWeek['google'] = {
     state: moving ? 'moving' : judgeFrom && judgeFrom > read ? 'settling' : 'quiet',
@@ -220,6 +247,7 @@ export function brainWeek(input: {
   };
 }
 
+/** Who says so: each name, or each number after it, is a link to the page that says it. */
 export function cite(ids: string[]): string {
   const by = new Map<string, Claim[]>();
   for (const c of ids.map((id) => claimOf(id)))
@@ -232,6 +260,7 @@ export function cite(ids: string[]): string {
     .join(', ');
 }
 
+/** What Google is doing, in one or two sentences. */
 export function googleLine(g: BrainWeek['google']): string {
   if (!g.update) return "We couldn't read Google's status page this week.";
   if (g.state === 'moving')
@@ -242,6 +271,10 @@ export function googleLine(g: BrainWeek['google']): string {
     : `Google is quiet. ${ended}`;
 }
 
+/**
+ * The week as a page, for people and for agents. `rules` is where the whole rulebook can be read, when it
+ * lies beside the page.
+ */
 export function weekPage(w: BrainWeek, opts: { rules?: string } = {}): string {
   const [year, week] = [w.week.slice(0, 4), Number(w.week.slice(6))];
   const out = [

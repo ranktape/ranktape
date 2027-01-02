@@ -6,13 +6,22 @@ import type { Block } from './catalogue';
 import { readFront, type Front } from './front';
 import { pageOf, type Page } from './kinds';
 
+/**
+ * One website's pages out of an old copy of the web, by small reads.
+ *
+ * Common Crawl is a free library for everybody, and blocks whoever asks too fast. So every read takes a turn
+ * here: a rush for one person who is waiting, then four a second however many people wait, and when it says
+ * "slow down" we all stop for a minute.
+ */
 const HOME = 'https://data.commoncrawl.org';
+/** Reads that may go out at once when nobody has asked for a while: enough for one whole rewind. */
 const RUSH = 60;
 const A_SECOND = 4;
 const AT_ONCE = 6;
 const REST_MS = 60_000;
 
 const gunzipped = promisify(gunzip);
+/** A block of the index is about 1.5 MB, a page at most 5: more than this is no file of theirs. */
 const unzip = (b: Uint8Array) => gunzipped(b, { maxOutputLength: 32e6 });
 
 export class ArchiveBusy extends Error {
@@ -27,6 +36,7 @@ let resting = 0;
 let out = 0;
 const line: Array<() => void> = [];
 
+/** Reads that could go out now. */
 function left(now: number): number {
   turns = Math.min(RUSH, turns + (Math.max(0, now - filled) / 1000) * A_SECOND);
   filled = now;
@@ -43,6 +53,7 @@ async function turn(signal?: AbortSignal): Promise<void> {
       out++;
       return;
     }
+    // Woken when a read ends, or when the next turn is due, whichever comes first.
     await new Promise<void>((go) => {
       const t = setTimeout(go, out < AT_ONCE ? Math.max(20, ((1 - turns) / A_SECOND) * 1000) : 1_000);
       line.push(() => {
@@ -60,6 +71,7 @@ function done(): void {
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 let ask: Fetcher = (url, init) => fetch(url, init);
 
+/** Tests bring a small library of their own, and start with a full allowance. */
 export function archiveForTests(f: Fetcher | null): void {
   ask = f ?? ((url, init) => fetch(url, init));
   turns = RUSH;
@@ -95,7 +107,9 @@ async function read(path: string, from: number, long: number, signal?: AbortSign
   }
 }
 
+/** "com,example" is example.com the way the index writes it. */
 export const turned = (site: string): string => site.toLowerCase().split('.').reverse().join(',');
+/** Every address of a site and of its parts (docs.example.com) sits between these two in the index. */
 export const span = (site: string): [string, string] => [`${turned(site)})`, `${turned(site)}-`];
 
 export interface Kept {
@@ -104,10 +118,13 @@ export interface Kept {
   long: number;
 }
 export interface Found {
+  /** pages that answered, once each */
   pages: Page[];
+  /** where its home page is kept in this copy */
   home: (Kept & { at: string }) | null;
 }
 
+/** This site's lines in these blocks. */
 export async function pagesIn(copy: string, blocks: Block[], site: string, signal?: AbortSignal): Promise<Found> {
   const me = turned(site);
   const pages = new Map<string, Page>();
@@ -147,8 +164,10 @@ export async function pagesIn(copy: string, blocks: Block[], site: string, signa
   return { pages: [...pages.values()], home };
 }
 
+/** The home page as this copy kept it, letter for letter. */
 async function homePage(k: Kept, signal?: AbortSignal): Promise<string> {
   const raw = Buffer.from(await unzip(await read(k.file, k.from, k.long, signal)));
+  // Two heads first, the archive's own and the website's, each closed by an empty line.
   const one = raw.indexOf('\r\n\r\n');
   const two = raw.indexOf('\r\n\r\n', one + 4);
   return raw.subarray(two + 4, two + 4 + 2_000_000).toString('utf8');

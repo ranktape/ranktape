@@ -1,114 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { atLeast, normOf, speaksForeign, swarmsIn, type Look } from './swarm';
+import { DAY, dice, people, PLACES, START, visit } from './swarm.sim';
 
-function dice(seed: number) {
-  let s = seed >>> 0;
-  const next = () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const pick = <T>(l: readonly T[]): T => l[Math.floor(next() * l.length)]!;
-  return { next, pick, chance: (p: number) => next() < p };
-}
-const DAY = 86_400_000;
-const START = Date.parse('2026-12-01T00:00:00Z');
-let id = 0;
-const visit = (v: Partial<Look>): Look => {
-  id++;
-  return {
-    sid: `s${id}`,
-    vid: `v${id}`,
-    at: START,
-    country: 'US',
-    lang: 'en',
-    device: 'desktop',
-    browser: 'Chrome',
-    os: 'Windows',
-    w: 1920,
-    entry: '/',
-    bare: true,
-    quiet: true,
-    ...v,
-  };
-};
-
-const PLACES: Array<[string, string]> = [
-  ['US', 'en'],
-  ['US', 'en'],
-  ['US', 'en'],
-  ['IN', 'en'],
-  ['IN', 'en'],
-  ['GB', 'en'],
-  ['DE', 'de'],
-  ['DE', 'en'],
-  ['FR', 'fr'],
-  ['BR', 'pt'],
-  ['ES', 'es'],
-  ['JP', 'ja'],
-  ['CA', 'en'],
-  ['NL', 'nl'],
-  ['NL', 'en'],
-  ['PL', 'pl'],
-  ['ID', 'id'],
-  ['TR', 'tr'],
-  ['HK', 'zh'],
-  ['SG', 'en'],
-];
-const SCREENS: Array<[string, string, string, number]> = [
-  ['desktop', 'Chrome', 'Windows', 1920],
-  ['desktop', 'Chrome', 'Windows', 1536],
-  ['desktop', 'Chrome', 'macOS', 1440],
-  ['desktop', 'Safari', 'macOS', 1512],
-  ['desktop', 'Firefox', 'Windows', 1920],
-  ['mobile', 'Safari', 'iOS', 390],
-  ['mobile', 'Safari', 'iOS', 393],
-  ['mobile', 'Chrome', 'Android', 412],
-  ['mobile', 'Chrome', 'Android', 360],
-];
-
-function people(
-  r: ReturnType<typeof dice>,
-  n: number,
-  {
-    days = 28,
-    quiet = 0.4,
-    bare = 0.45,
-    inner = 0.4,
-    pages = 30,
-    at,
-    from,
-    page,
-  }: {
-    days?: number;
-    quiet?: number;
-    bare?: number;
-    inner?: number;
-    pages?: number;
-    at?: () => number;
-    from?: Array<[string, string]>;
-    page?: string;
-  } = {},
-): Look[] {
-  return Array.from({ length: n }, () => {
-    const [country, lang] = r.pick(from ?? PLACES);
-    const [device, browser, os, w] = r.pick(SCREENS);
-    const entry = page ?? (r.chance(inner) ? `/p${1 + Math.floor(r.next() ** 2 * pages)}` : '/');
-    return visit({
-      at: at ? at() : START + r.next() * days * DAY,
-      country,
-      lang,
-      device,
-      browser,
-      os,
-      w,
-      entry,
-      bare: r.chance(bare),
-      quiet: r.chance(quiet),
-    });
-  });
-}
 const taken = (looks: Look[], days = 28) => swarmsIn(looks, days).flatMap((s) => s.visits);
 
 describe('one robot, many names', () => {
@@ -221,6 +114,7 @@ describe('people are never set aside', () => {
   });
   test('a browser that loses our last word makes its people look quiet, not like robots', () => {
     const r = dice(16);
+    // Every Firefox visit looks quiet, also those a search engine sent: it is the browser, not a robot.
     none(
       people(r, 4000, { bare: 0.88, inner: 0.7, quiet: 0.25 }).map((v) =>
         v.browser === 'Firefox' ? { ...v, quiet: true } : v,
@@ -263,6 +157,8 @@ describe('people are never set aside', () => {
     let all = 0;
     let wrong = 0;
     for (let i = 0; i < 1000; i++) {
+      // Every kind of audience: loyal or fleeting, from one country or all, a blog or a one-page shop, small
+      // or busy.
       const n = Math.round(10 ** (1 + r.next() * 2.2));
       const local = r.chance(0.3) ? [r.pick(PLACES)] : undefined;
       const looks = people(r, n, {
@@ -272,6 +168,8 @@ describe('people are never set aside', () => {
         pages: 1 + Math.floor(r.next() * 80),
         from: local,
       });
+      // And crowds differ: from some places nearly everybody leaves at once (a slow line, a page not in their
+      // language).
       const hasty = new Set(PLACES.map(([c]) => c).filter(() => r.chance(0.25)));
       for (const v of looks) if (hasty.has(v.country) && r.chance(0.4)) v.quiet = true;
       all += n;

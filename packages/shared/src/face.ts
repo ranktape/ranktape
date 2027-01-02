@@ -14,6 +14,7 @@ function rng(seed: string) {
   };
 }
 
+/** The same colour, darker (k < 1). Safari won't filter parts of an SVG, so shades are worked out here. */
 function shade(hex: string, k: number): string {
   const n = parseInt(hex.slice(1), 16);
   const c = (v: number) => Math.round(Math.max(0, Math.min(255, v * k)));
@@ -30,6 +31,7 @@ function weighted(r: number, weights: number[]): number {
   return weights.length - 1;
 }
 
+/** What is on the head: hair, or a hat over it. */
 type Head = 'crop' | 'quiff' | 'bun' | 'curls' | 'part' | 'long' | 'afro' | 'bob' | 'buzz' | 'beanie' | 'cap';
 const HEADS: Array<[Head, number]> = [
   ['crop', 5],
@@ -44,8 +46,10 @@ const HEADS: Array<[Head, number]> = [
   ['beanie', 3],
   ['cap', 3],
 ];
+/** Hats and clothes in a few good colours that sit well together, never one more random hue. */
 const CLOTH = ['#1F2937', '#F4F5F7', '#2F5DFF', '#E5484D', '#0F9D74', '#7A5AF8', '#F2994A', '#11A7B8'];
 
+/** The wall behind them, lit and in shadow: soft colours that let the face stand out, on the blue planet too. */
 const WALL: Array<[string, string]> = [
   ['#B4CCFF', '#6F8FF0'],
   ['#BDE6F4', '#5FB2D6'],
@@ -72,7 +76,7 @@ interface Parts {
 }
 
 export function faceParts(seed: string): Parts {
-  const r = rng(seed || 'omh');
+  const r = rng(seed || 'rt');
   const pick = <T>(of: Array<[T, number]>): T =>
     of[
       weighted(
@@ -115,6 +119,7 @@ export function faceParts(seed: string): Parts {
   };
 }
 
+/** Hair behind the head and shoulders. */
 function behind(p: Parts): string {
   const c = p.hair;
   if (p.head === 'long')
@@ -128,6 +133,7 @@ function behind(p: Parts): string {
   return '';
 }
 
+/** Hair over the forehead, or the hat. A light stroke on top is where the light falls. */
 function over(p: Parts): string {
   const c = p.hair;
   const light = (d: string) =>
@@ -168,11 +174,14 @@ function clothes(p: Parts): string {
   return `${body}<path d="M24 48.8c4.8 4.6 11.2 4.6 16 0" fill="none" stroke="${shade(c, 0.8)}" stroke-width="2" stroke-linecap="round"/>`;
 }
 
+/** What stands inside `<svg viewBox="0 0 64 64">`, to be shown round. */
 export function faceInner(seed: string): string {
   const p = faceParts(seed);
   const s = p.skin;
   const line = '#241c1b';
   const [lit, dim] = WALL[p.wall]!;
+  // Lit from the upper left, like a good portrait: the wall is brighter behind the head and falls into shadow
+  // below.
   const back = `<circle cx="32" cy="32" r="33" fill="${dim}"/><circle cx="18" cy="14" r="42" fill="${lit}" fill-opacity="0.5"/><circle cx="16" cy="12" r="28" fill="${lit}" fill-opacity="0.75"/>`;
   const neck = `<path fill="${s}" d="M26 38h12v9.4c0 6.6-12 6.6-12 0Z"/><path fill="${shade(s, 0.76)}" fill-opacity="0.9" d="M26 40.6c3.4 3.6 8.6 3.6 12 0v4.2c-3.6 3.2-8.4 3.2-12 0Z"/>`;
   const ears = `<ellipse cx="17.8" cy="29.8" rx="3" ry="3.8" fill="${s}"/><ellipse cx="46.2" cy="29.8" rx="3" ry="3.8" fill="${shade(s, 0.92)}"/><path d="M17 28.4c1.2.4 1.6 1.6 1 3M47 28.4c-1.2.4-1.6 1.6-1 3" fill="none" stroke="${shade(s, 0.74)}" stroke-width="0.9" stroke-linecap="round"/>`;

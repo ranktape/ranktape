@@ -13,6 +13,12 @@ import { IconButton, LiveDot, Seg, Select, Spinner, useEdgeFade } from '../compo
 import { NoVisits } from '../components/nothing';
 import { Panes } from '../components/Panes';
 
+/**
+ * The live page view. The customer's real page, with what people did on it drawn on top, and the reasons they
+ * leave beside it. Everything on the right can be pointed at: hover a reason or a button and the real page
+ * shows you exactly where. No recordings. Only clicks, how far people scroll, and when they leave.
+ */
+
 interface Page {
   path: string;
   views: number;
@@ -115,8 +121,13 @@ type Device = 'desktop' | 'mobile';
 type Mode = 'dots' | 'heat' | 'off';
 type How = 'probing' | 'real' | 'live' | 'copy' | 'blocked';
 
+/**
+ * How a site can be shown rarely changes from page to page, so it's only worked out once. Moving between
+ * pages stays instant.
+ */
 const shownAs = new Map<string, How>();
 
+/** The words for something on the page with no text of its own. Never a line of code. */
 const THING: Array<[RegExp, string]> = [
   [/^h[1-6]/, 'A headline'],
   [/^p\b/, 'Some text'],
@@ -177,6 +188,8 @@ function Glyph({ d }: { d: string }) {
 
 const secs = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${Math.round(ms / 100) / 10}s`);
 
+// the stage: the real page in a browser window
+
 const SIZES: Record<Device, number> = { desktop: 1280, mobile: 390 };
 
 function Stage({
@@ -227,6 +240,8 @@ function Stage({
     return () => ro.disconnect();
   }, []);
 
+  // How can this page be shown? The real page if the site allows frames. If not, the page running in a
+  // sandbox under our address, so images and animations still work. A sealed copy is the last resort.
   useEffect(() => {
     setReady(false);
     readyRef.current = false;
@@ -254,6 +269,7 @@ function Stage({
     };
   }, [base, baseUrl, path]);
 
+  // Our script on the page says hello. If it never does, this way of showing it doesn't work for this site.
   useEffect(() => {
     if (how !== 'real' && how !== 'live') return;
     if ('__TAPE__' in window) return;
@@ -270,6 +286,7 @@ function Stage({
     return () => clearTimeout(t);
   }, [how, path, baseUrl]);
 
+  // The last resort has nothing to fall back to: say so instead of showing a blank.
   useEffect(() => {
     if (how !== 'copy') return;
     const t = setTimeout(() => {
@@ -279,15 +296,15 @@ function Stage({
   }, [how, path]);
 
   const post = useCallback(
-    (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ omh: 'view', ...m }, '*'),
+    (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ rt: 'view', ...m }, '*'),
     [],
   );
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       if (ev.source !== frame.current?.contentWindow) return;
-      const m = ev.data as { omh?: string; t?: string; path?: string; s?: string; names?: Record<string, string> };
-      if (!m || m.omh !== 'view') return;
+      const m = ev.data as { rt?: string; t?: string; path?: string; s?: string; names?: Record<string, string> };
+      if (!m || m.rt !== 'view') return;
       if (m.t === 'ready') {
         readyRef.current = true;
         setReady(true);
@@ -300,6 +317,7 @@ function Stage({
     return () => window.removeEventListener('message', onMessage);
   }, [path, onNavigate, onHover, onNames]);
 
+  // Whatever is known goes to the page as soon as it can be drawn.
   useEffect(() => {
     if (ready && data && data.path === path)
       post({ t: 'data', data: { elements: data.elements, points: data.points, reached: data.reached } });
@@ -319,13 +337,13 @@ function Stage({
   const pageH = Math.max(320, size.h / scale);
   const src =
     how === 'real' && token
-      ? `${baseUrl}${path}#omh-view=${token}`
+      ? `${baseUrl}${path}#rt-view=${token}`
       : how === 'live'
         ? `${base}/watch/copy?live=1&path=${encodeURIComponent(path)}`
         : how === 'copy'
           ? `${base}/watch/copy?path=${encodeURIComponent(path)}`
           : undefined;
-  const openHref = token ? `${baseUrl}${path}#omh-view=${token}` : `${baseUrl}${path}`;
+  const openHref = token ? `${baseUrl}${path}#rt-view=${token}` : `${baseUrl}${path}`;
 
   return (
     <div
@@ -425,6 +443,12 @@ function Stage({
   );
 }
 
+// the right side
+
+/**
+ * The first thing an owner asks: are people staying? Small numbers stay counts, because "50%" of two people
+ * means nothing.
+ */
 function Summary({ why, reached }: { why: Why | null; reached: number[] }) {
   if (!why) return <div className="h-[92px]" />;
   if (!why.views) return <p className="px-1 pt-1 text-[16px] text-muted">No visits to this page in this period.</p>;
@@ -571,6 +595,10 @@ function ClickList({
   );
 }
 
+/**
+ * For each country: how many left, out of how many came. The bar is the share who left, so a long bar is a
+ * problem.
+ */
 function Countries({ rows, selected, onPick }: { rows: Country[]; selected: string; onPick: (code: string) => void }) {
   if (!rows.length) return null;
   return (
@@ -607,6 +635,8 @@ function Part({ label, children }: { label: string; children: ReactNode }) {
     </section>
   );
 }
+
+// live strip
 
 function LiveStrip({
   items,
@@ -646,6 +676,8 @@ function LiveStrip({
   );
 }
 
+// the page
+
 const PERIOD_LABELS: Array<[string, string]> = [
   ['today', 'Today'],
   ['7d', '7 days'],
@@ -656,6 +688,7 @@ export default function Watch() {
   const { base, site, route, isShare, canEdit } = useApp();
   const period = route.params.p ?? '30d';
   const phone = usePhone();
+  // On a phone the page opens as phones show it: a computer's page would be too small to read there.
   const device: Device = route.params.d === 'mobile' || (phone && route.params.d !== 'desktop') ? 'mobile' : 'desktop';
   const country = route.params.c ?? '';
   const [mode, setMode] = useState<Mode>('dots');
@@ -684,6 +717,7 @@ export default function Watch() {
   );
   const setPath = useCallback((p: string) => setParam({ page: p }), [setParam]);
 
+  // live
   const [last, setLast] = useState<LiveClick | null>(null);
   const [recent, setRecent] = useState<LiveClick[]>([]);
   const [online, setOnline] = useState<Record<string, number>>({});
@@ -696,6 +730,7 @@ export default function Watch() {
   useLiveEvent<{ stats: Totals }>(liveBase, 'snapshot', (m) => applyStats(m.stats));
   useEffect(() => {
     if (isShare) return;
+    // One click at a time, so a burst reads as people clicking, not a flash.
     const t = setInterval(() => {
       const c = queue.current.shift();
       if (!c) return;
@@ -712,6 +747,7 @@ export default function Watch() {
     return dev && (!country || last.country === country) ? last : null;
   }, [last, device, country]);
 
+  // pointing at the real page
   const [focus, setFocus] = useState<{ s: string; scroll: boolean } | null>(null);
   const [hoverFromPage, setHoverFromPage] = useState('');
   const point = useCallback((s: string, scroll = false) => setFocus(s ? { s, scroll } : null), []);
@@ -720,6 +756,7 @@ export default function Watch() {
     [],
   );
 
+  // what clicked things are called, read from the page itself
   const [named, setNamed] = useState<{ path: string; names: Record<string, string> }>({ path: '', names: {} });
   const onNames = useCallback(
     (names: Record<string, string>) =>
@@ -728,7 +765,10 @@ export default function Watch() {
   );
   const names = named.path === path ? named.names : {};
 
+  // "Open on your site": this page on the real site, with what visitors did drawn on it (the Owner Lens)
   const openLens = useCallback(async () => {
+    // The tab opens inside the click, so the browser lets it; it goes to the page once the short-lived link
+    // is made.
     const tab = window.open('', '_blank');
     if (tab) tab.opener = null;
     try {
@@ -767,6 +807,7 @@ export default function Watch() {
     );
   }
   const noData = list.data && !pages.length;
+  /** the real page, and what is pressed on it as it happens */
   const stage = (
     <>
       {noData ? (
@@ -923,6 +964,8 @@ export default function Watch() {
       </div>
 
       {phone && !noData ? (
+        // On a phone the page is one screen, and why people leave, what they press and who leaves are the
+        // next ones.
         <Panes
           id="watch"
           panes={[

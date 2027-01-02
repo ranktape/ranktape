@@ -6,6 +6,10 @@ import { buildServer } from './server';
 
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
+/**
+ * What an AI reads after a call that can't be run: a real call, through a real client, checked by our real
+ * tools.
+ */
 async function said(name: string, args: Record<string, unknown> = {}, shown = { all: true }): Promise<string> {
   const user = { kind: 'user', user: { id: 'u_errors', email: 'a@b.example' } } as unknown as Principal;
   const [here, there] = InMemoryTransport.createLinkedPair();
@@ -23,6 +27,7 @@ describe('an AI gets plain answers instead of protocol errors', () => {
     expect(await said('get_visitors')).toBe(
       'There is no tool called get_visitors. Ask for the list of tools (tools/list), or start with list_sites.',
     );
+    // A name every object has is not a tool either.
     expect(await said('constructor')).toStartWith('There is no tool called constructor.');
   });
 

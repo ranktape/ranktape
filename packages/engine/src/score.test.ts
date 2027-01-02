@@ -13,6 +13,7 @@ test('a page that never opened has no score, and a real one keeps its own, even 
       ],
     }),
   ).toBeNull();
+  // Bad is still a number: this one was opened, read, and scored 0.
   expect(
     scoreOf({
       score: 0,

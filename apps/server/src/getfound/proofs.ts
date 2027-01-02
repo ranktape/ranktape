@@ -3,8 +3,10 @@ import { busy } from '../lib/load';
 import { checkAndVerify, type CheckResult } from './getfound';
 import { GIVE_UP, nextLook, waiting } from './waiting';
 
+/** At most this many websites a minute: each look is three small questions to their site and one to its DNS. */
 const A_MINUTE = 40;
 
+/** After a restart: who was waiting for their proof to be seen. */
 export async function readWaiting(now = Date.now()): Promise<number> {
   const rows = await db.all<{ site_id: string; asked: string | null; looked: string | null }>(
     `SELECT site_id, config::jsonb->'found'->>'askedAt' AS asked, config::jsonb->'found'->'seen'->>'at' AS looked FROM integrations
@@ -23,6 +25,7 @@ interface LookDeps {
   tired?: () => boolean;
 }
 
+/** One minute's looks, those that waited longest first. Returns how many websites were looked at. */
 export async function lookAgain(now = Date.now(), deps: LookDeps = {}): Promise<number> {
   const due = [...waiting]
     .filter(([, w]) => nextLook(w) <= now)

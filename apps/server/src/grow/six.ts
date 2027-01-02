@@ -16,6 +16,12 @@ import { latestTest } from './store';
 import { briefWithOwner } from './interview';
 import { trafficView } from './traffic';
 
+/**
+ * The six main tools: next, check, places, draft, ship and prove. An AI chooses better from a short list than
+ * from 78, so these six are the front door for growing a site, and the rest stay one find_tools away. Each is
+ * the plain question an owner asks, answered from what RankTape already knows, in one call.
+ */
+
 const DAY = 86_400_000;
 
 addTools(({ tool, access }) => {
@@ -65,6 +71,7 @@ addTools(({ tool, access }) => {
           handed_by_owner: true,
         };
       if (weekly && week?.answer?.what === 'ai') return { ...weekly, handed_by_owner: true };
+      // What the night crew prepared and guarded, while the owner hasn't answered it.
       const ready = await waitingOffer(s.id);
       if (ready)
         return {
@@ -130,6 +137,7 @@ addTools(({ tool, access }) => {
       const shut = await shutOut(s.id);
       return {
         tested: new Date(latest.at).toISOString(),
+        // A page that never opened has no score: 0 would say "bad" about something nobody saw.
         score: scoreOf(r),
         ...(shut ? { could_not_open: { at: new Date(shut.at).toISOString(), why: shut.why } } : {}),
         sections: r.sections,
@@ -315,6 +323,8 @@ addTools(({ tool, access }) => {
           changes,
           next: 'Nothing went live in the last 90 days that RankTape knows of. After the owner approves going live, call ship with live: true.',
         };
+      // The results stand on their own: if the crawler log or the registry can't be read just now, they still
+      // come back.
       const r = await releasesOf(s).catch(
         (e) => (console.error('[prove] releases', s.domain, (e as Error).message), null),
       );

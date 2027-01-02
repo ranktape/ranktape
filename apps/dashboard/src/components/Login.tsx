@@ -9,10 +9,10 @@ import {
   type ReactNode,
 } from 'react';
 import { ApiError, getJSON, send, type Me } from '../api';
+import { inboxOf } from '../inbox';
 import {
   addPasskey,
   canOffer,
-  inboxOf,
   mustChoose,
   notNow,
   stopAsking,
@@ -38,11 +38,16 @@ const CAME_BACK: Record<string, string> = {
   failed: "Google didn't let us in. Try again, or use your email.",
   cancelled: 'Google was closed before it finished. Try again, or use your email.',
   unverified: "Google hasn't confirmed that address. Use your email instead.",
-  paused: "This account is paused. Write to us and we'll sort it out.",
+  paused: 'This account is paused. Ask whoever runs this server.',
 };
 
+/** A phone's keyboard would cover half of the page before it was seen: there the field waits to be touched. */
 const byMouse = () => matchMedia('(hover: hover) and (pointer: fine)').matches;
 
+/**
+ * One quiet place: the form in the sky, the mountain under it (door/Dawn.tsx). `kind`: somebody back, or
+ * somebody new.
+ */
 function Shell({ kind = 'back', children }: { kind?: 'back' | 'new'; children: ReactNode }) {
   return (
     <div className="door">
@@ -58,6 +63,7 @@ function Shell({ kind = 'back', children }: { kind?: 'back' | 'new'; children: R
   );
 }
 
+/** What this moment asks, and one line under it. Read out when it changes. */
 function Say({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div key={title} className="step-in" aria-live="polite">
@@ -86,6 +92,10 @@ const Quiet = ({ onClick, children, disabled }: { onClick: () => void; children:
   </button>
 );
 
+/**
+ * Where the mail is, as our mail service tells it. Waiting is only hard when nothing is said, and "check your
+ * inbox" is a lie to someone whose address has a typo.
+ */
 function useFate(email: string, on: boolean, again: number): { says: string; bad?: boolean } | null {
   const [state, setState] = useState<'delivered' | 'delayed' | 'bounced' | 'sent' | null>(null);
   useEffect(() => {
@@ -95,6 +105,8 @@ function useFate(email: string, on: boolean, again: number): { says: string; bad
     let n = 0;
     let t: ReturnType<typeof setTimeout>;
     const look = async () => {
+      // A mail lands in seconds or it takes minutes: often at first, then seldom, for as long as a code
+      // lives.
       const r = await getJSON<{ state: typeof state }>('/api/auth/code/mail').catch(() => null);
       if (gone) return;
       if (r?.state) setState(r.state);
@@ -126,6 +138,11 @@ type Step = 'email' | 'code' | 'password' | 'choose' | 'offer';
 
 const NEW_SAYS = 'We email you a code. No password to remember.';
 
+/**
+ * One door for everyone: an email, then the six numbers we send to it. New here or back again, it is the same
+ * question, so nobody has to remember whether they have an account. A password, Google and a passkey are
+ * other ways through the same door. After it, someone new is asked for their website and nothing else.
+ */
 export function Login({ features, onDone }: { features: Me['features']; onDone: () => void }) {
   const q = new URLSearchParams(window.location.search);
   const invite = q.get('invite');
@@ -157,10 +174,12 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
   const fate = useFate(email, step === 'code', sends);
   const [asked, setAsked] = useState<{ email: string; team: string; role: string; hasAccount: boolean } | null>(null);
   const [came, setCame] = useState<CameIn | null>(null);
+  // After sign-in, come back to where the person was going (but never to a one-time link).
   const next = (() => {
     const n = new URLSearchParams(window.location.search);
     for (const k of ['reset', 'auth', 'signup', 'in', 'notme']) n.delete(k);
     const s = n.toString();
+    // /login and /signup are this screen's own addresses, not a place in the dashboard.
     return (
       (/^\/(login|signup)\/?$/.test(window.location.pathname) ? '/' : window.location.pathname) + (s ? `?${s}` : '')
     );
@@ -175,6 +194,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
     setStep(features.email ? 'email' : 'password');
     setUp(to);
   };
+  /** Not open yet, and nobody invited them: this side saves a place instead. */
   const kind = up ? 'new' : 'back';
   useEffect(() => tell({ name: siteOf(email) }), [email]);
 
@@ -198,6 +218,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
 
   const leave = useCallback(
     (r?: CameIn) => {
+      // A code asked for on another page (an AI app's approval) goes back to that page.
       if (r?.next && new URL(r.next).pathname !== window.location.pathname) return void (window.location.href = r.next);
       window.history.replaceState(null, '', next);
       onDone();
@@ -205,6 +226,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
     [next, onDone],
   );
 
+  /** In. Someone back on a device that could open RankTape with a face or a finger is asked once if it may. */
   const inside = async (r: CameIn) => {
     stopAsking();
     tell({ won: true });
@@ -214,11 +236,13 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
       setStep('offer');
       return;
     }
+    // The sun comes out while the dashboard is on its way, so nobody waits for it.
     setTimeout(() => leave(r), 420);
   };
   const insideNow = useRef(inside);
   insideNow.current = inside;
 
+  // The email field offers this device's passkeys in its own list, beside the addresses it remembers.
   useEffect(() => {
     if (invite) return;
     let on = true;
@@ -250,6 +274,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
       try {
         await send('POST', `/api/auth/${way}`, { email, next, invite: invite ?? undefined });
       } catch (e) {
+        // They have a few in their inbox already: typing one of those is the way on.
         if (!(e instanceof ApiError && e.code === 'sent_already')) throw e;
         setMsg(e.message);
       }
@@ -266,6 +291,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
     try {
       const r = await send<CodeAnswer>('POST', '/api/auth/code', { code });
       setPaper('right');
+      // The paper turns green before the page moves on: long enough to be seen, short enough not to wait for.
       setTimeout(() => {
         if (mustChoose(r)) {
           setChoose(r.choose);
@@ -351,6 +377,8 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
     );
   }
 
+  // Where no mail can be sent there is no code to type: a new account is an address and a password. So is the
+  // first on a server.
   if (up && (!features.email || features.first))
     return (
       <Shell kind="new">
@@ -501,7 +529,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
               asks="who"
               wide
               href={`/api/auth/google?next=${encodeURIComponent(next)}${invite ? `&invite=${encodeURIComponent(invite)}` : ''}`}
-              className={`press inline-flex h-[58px] w-full items-center justify-center gap-2.5 door-pane text-[17px] font-semibold ${features.googleChecking ? 'is-resting' : ''}`}
+              className="press inline-flex h-[58px] w-full items-center justify-center gap-2.5 door-pane text-[17px] font-semibold"
             >
               <GoogleMark />
               Continue with Google
@@ -534,6 +562,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
   );
 }
 
+/** The one big field: an address, and the arrow that sends it. */
 function Ask({
   email,
   onEmail,
@@ -563,6 +592,7 @@ function Ask({
         <input
           autoFocus={byMouse()}
           type="email"
+          // "webauthn": this device's passkeys are offered in the field's own list.
           autoComplete={passkeys ? 'username webauthn' : 'email'}
           placeholder="you@company.com"
           aria-label="Your email"
@@ -661,6 +691,7 @@ function Choose({
   );
 }
 
+/** Once, to someone who just typed a code: this device could do it by itself. */
 function Offer({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -703,6 +734,10 @@ function Offer({ onDone }: { onDone: () => void }) {
   );
 }
 
+/**
+ * The button in a mail, opened. The browser that asked goes straight in. Any other is asked first: that is
+ * what keeps a virus scanner, or a link somebody else sent you, from signing you in as someone.
+ */
 export function FromMail({ link, features, onDone }: { link: string; features: Me['features']; onDone: () => void }) {
   const [seen, setSeen] = useState<{ email: string; purpose: 'sign_in' | 'reset'; here: boolean } | null>(null);
   const [choose, setChoose] = useState<{ choose: string; email: string } | null>(null);
@@ -778,6 +813,7 @@ export function FromMail({ link, features, onDone }: { link: string; features: M
   );
 }
 
+/** "It wasn't me", from a letter. */
 export function NotMe({ token, onDone }: { token: string; onDone: () => void }) {
   const [state, setState] = useState<'ask' | 'busy' | 'done'>('ask');
   const [msg, setMsg] = useState('');
@@ -831,8 +867,10 @@ export function NotMe({ token, onDone }: { token: string; onDone: () => void }) 
   );
 }
 
+/** The address people can write to, as the server knows it (main.tsx puts it here for every screen). */
 export const WriteTo = createContext<string | null>(null);
 
+/** Prices, terms, privacy and refunds: pages of their own, open to anyone. And how to reach us. */
 function AboutLinks({ className = 'mt-10 justify-center' }: { className?: string }) {
   const contact = useContext(WriteTo);
   return (
@@ -858,6 +896,7 @@ function AboutLinks({ className = 'mt-10 justify-center' }: { className?: string
   );
 }
 
+/** Signed in with an invite link: one click to join the workspace. */
 export function AcceptInvite({ token, onDone }: { token: string; onDone: () => void }) {
   const [info, setInfo] = useState<{ email: string; team: string; role: string } | null>(null);
   const [msg, setMsg] = useState('');

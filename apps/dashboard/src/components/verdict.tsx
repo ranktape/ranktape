@@ -46,10 +46,12 @@ export interface VisitFacts {
   buying_pages?: number;
 }
 
+/** The word alone and its picture, for a list of all of them (pages/Behaviour.tsx). */
 export const verdictLook = (v: Verdict): { word: string; icon: string } => WORDS[v];
 export const verdictWord = (s: VisitFacts) =>
   s.verdict === 'acted' && s.did ? s.did : WORDS[s.verdict ?? 'looked'].word;
 
+/** The word as a quiet chip. Only "Got stuck" is red; "here" has the live dot. */
 export function VerdictChip({ s, big = false }: { s: VisitFacts; big?: boolean }) {
   const w = WORDS[s.verdict ?? 'looked'];
   const tone =
@@ -74,9 +76,17 @@ export function VerdictChip({ s, big = false }: { s: VisitFacts; big?: boolean }
   );
 }
 
+/**
+ * Worth a word in a list: bought, close to buying, got stuck, here now. The rest (looked, read, left) are
+ * only a picture.
+ */
 export const matters = (s: VisitFacts) =>
   Boolean(WORDS[s.verdict ?? 'looked'].tone && WORDS[s.verdict ?? 'looked'].tone !== 'quiet');
 
+/**
+ * In a list: what matters says its word, everybody else is one quiet picture. `bare`: the picture alone, the
+ * word stands elsewhere.
+ */
 export function VerdictMark({ s, bare = false }: { s: VisitFacts; bare?: boolean }) {
   const w = WORDS[s.verdict ?? 'looked'];
   if (!bare && matters(s)) return <VerdictChip s={s} />;
@@ -93,9 +103,11 @@ export function VerdictMark({ s, bare = false }: { s: VisitFacts; bare?: boolean
   );
 }
 
+/** Time to show for a visit: time looking, not time the tab sat open. */
 export const lookingTime = (s: VisitFacts) =>
   s.looking_s ? duration(s.looking_s) : s.verdict === 'here' ? 'now' : '–';
 
+/** Open noticeably longer than looked at: worth saying, as "of 10m open". */
 export const openLonger = (s: VisitFacts) =>
   s.looking_s !== undefined && s.duration_s - s.looking_s >= 60 && s.looking_s < s.duration_s * 0.6;
 

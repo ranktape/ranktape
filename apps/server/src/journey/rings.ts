@@ -8,24 +8,48 @@ import { listDeploys } from '../grow/deploys';
 import { changeResults, groupByDay } from '../grow/results';
 import { orElse } from '../lib/fellback';
 
+/**
+ * Growth rings: the site's history as tree rings, one ring a month in the site's own time zone, the oldest at
+ * the centre. A ring's thickness is that month's people; around it, the time of the month runs clockwise from
+ * the top, so a release sits as a notch on its day and a sale as a dot on its day. This month's ring is still
+ * growing: it stops at today.
+ *
+ * Each ring's people, visits, sales and money come from `windowTotals`, the code that makes Home's numbers,
+ * over the month's own dates: a ring always equals Home with that month picked.
+ */
+
+/** At most two years of rings: past that they get too thin to point at. */
 export const MAX_RINGS = 24;
+/**
+ * Release days kept per ring (a site that deploys on every commit would otherwise fill the ring with
+ * notches).
+ */
 const MAX_NOTCHES = 12;
 
 interface MonthSpan extends Span {
+  /** 'YYYY-MM' */
   month: string;
+  /** the month's first and last local dates, both inclusive: the same dates as Home's custom period */
   first: string;
   last: string;
   days: number;
+  /** the first day of the month with the site (1, or the day of its first visit in its first month) */
   fromDay: number;
+  /** the last day of the month so far (the month's length, or today in this month) */
   toDay: number;
 }
 
+/**
+ * The months from the one with the first visit to this one, the newest last, at most MAX_RINGS. Pure. The
+ * last span ends now, as Home's custom period does when its end is today.
+ */
 export function monthSpans(firstVisit: number, now: number, tz: string, max = MAX_RINGS): MonthSpan[] {
   const start = localNow(new Date(Math.min(firstVisit, now)), tz);
   const today = localNow(new Date(now), tz);
   const count = Math.min(max, (today.y - start.y) * 12 + (today.m - start.m) + 1);
   const out: MonthSpan[] = [];
   for (let i = count - 1; i >= 0; i--) {
+    // The calendar month i months before this one (Date.UTC rolls the month and year over).
     const at = new Date(Date.UTC(today.y, today.m - 1 - i, 1));
     const y = at.getUTCFullYear();
     const m = at.getUTCMonth() + 1;
@@ -58,17 +82,22 @@ export interface Ring {
   days: number;
   fromDay: number;
   toDay: number;
+  /** Home's numbers for the month */
   people: number;
   visits: number;
   sales: number;
   revenue: number;
+  /** visits by where they came from (each visit has one source, so these add up to `visits`) */
   sources: Record<SourceGroup, number>;
+  /** release days: the day of the month, what went live, and what it did when that is known */
   releases: Array<{ day: number; what: string; said: string | null }>;
+  /** days with a sale: the day of the month and how many */
   saleDays: Array<{ day: number; n: number }>;
 }
 
 export interface Rings {
   currency: string;
+  /** null: no visit counted yet, so no ring */
   firstVisit: number | null;
   rings: Ring[];
 }
@@ -85,6 +114,8 @@ export async function growthRings(site: Site, now = Date.now()): Promise<Rings> 
   const day = `toDayOfMonth(ts, ${tzLiteral(tz)})`;
   const [totals, sources, sales, deploys, results] = await Promise.all([
     windowTotals(site, spans),
+    // Each visit once, then counted: exact on a site of any size, so the parts always add up to
+    // `windowTotals`.
     query<{ i: number; g: SourceGroup; n: number }>(
       `SELECT i, g, count() AS n FROM (SELECT ${w} AS i, ${GROUP} AS g, session_id FROM ${EVENTS} WHERE ${where} AND ${OPENED_PAGE} GROUP BY i, g, session_id) GROUP BY i, g`,
       params,
@@ -94,6 +125,8 @@ export async function growthRings(site: Site, now = Date.now()): Promise<Rings> 
       params,
     ),
     listDeploys(site.id, 2000),
+    // Release results are a bonus on a notch's tip: without them the ring still shows when each release went
+    // live.
     changeResults(site, now).catch(orElse([], '[rings] release results', site.domain)),
   ]);
   const said = new Map<string, string>();

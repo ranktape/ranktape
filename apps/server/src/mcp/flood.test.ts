@@ -3,12 +3,15 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-flood-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-flood-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
 const { createApiKey, createTeam, createUser } = await import('../auth/accounts');
 
+// One key used to be able to fill the server's memory: each call built a whole server with every tool before
+// it was counted, and 1,500 at once took it from 417 MB to 1,433 MB. Now a caller gets 16 at once and the
+// rest are told to wait, plainly, before anything is built.
 const made = { users: [] as string[], teams: [] as string[] };
 afterAll(async () => {
   for (const id of made.teams) {
@@ -55,6 +58,8 @@ test('a flood from one key: 16 at once, the rest told to wait, and the next call
       return { status: res.status, id: data.id as number, text: String(data.result?.content?.[0]?.text ?? '') };
     });
 
+  // One call first, so the key is known: then all 40 reach the count before any of them can finish, however
+  // fast the database is today.
   expect((await call(0)).text).toContain(`flood-${stamp}.example`);
   const all = await Promise.all(Array.from({ length: 40 }, (_, i) => call(i + 1)));
   const waited = all.filter((r) => /Too many calls at once/.test(r.text));
@@ -62,6 +67,7 @@ test('a flood from one key: 16 at once, the rest told to wait, and the next call
   expect(all.map((r) => r.id)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
   expect(40 - waited.length).toBe(16);
   expect(waited.length).toBe(24);
+  // Every call has finished, so the key is free again.
   const next = await call(41);
   expect(next.text).toContain(`flood-${stamp}.example`);
 });

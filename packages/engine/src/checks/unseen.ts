@@ -2,6 +2,14 @@ import type { Crawl } from '../crawl';
 import { copyKeeper } from '../plaincopy';
 import type { Check } from '../types';
 
+/**
+ * A page can arrive empty: its words come later, with JavaScript, and its host has no copy to give us. Then
+ * we haven't seen the page. "There's no clear button" about a page we never saw is not a finding, and "your
+ * first lines say something real" isn't either. So what rests on its words is left as not checked, like
+ * anything else we couldn't measure.
+ */
+
+/** What rests on the words and buttons a person sees, and what each one looks at. */
 const PEOPLE: Record<string, string> = {
   h1: 'your main heading',
   alts: 'your pictures’ descriptions',
@@ -21,6 +29,10 @@ const PEOPLE: Record<string, string> = {
   fresh: 'the date in your footer',
 };
 
+/**
+ * What rests on the words a machine gets. An empty page gives it none, unless the host hands robots a copy we
+ * can't see.
+ */
 const MACHINES: Record<string, string> = {
   answers: 'questions in your headings',
   facts: 'facts a machine can quote',
@@ -29,14 +41,17 @@ const MACHINES: Record<string, string> = {
   'page-schema': 'what kind of page it is, in a form machines read',
 };
 
+/** What a host's plain copy leaves out of a page. Found, it counts; not found, we can't tell. */
 const NOT_IN_A_COPY: Record<string, string> = {
   'one-button': PEOPLE['one-button']!,
   'org-schema': MACHINES['org-schema']!,
   'page-schema': MACHINES['page-schema']!,
 };
 
+/** The home page as we have it is an empty box: no words, and no copy of them. */
 export const neverSeen = (c: Pick<Crawl, 'home' | 'challenged'>): boolean => Boolean(c.home?.unseen) && !c.challenged;
 
+/** Checks about words we never saw, turned back into questions. Returns how many. */
 export function onlyWhatWeSaw(checks: Check[], crawl: Crawl): { checks: Check[]; left: number } {
   const blind = neverSeen(crawl);
   if (!blind && !crawl.home?.fromCopy) return { checks, left: 0 };

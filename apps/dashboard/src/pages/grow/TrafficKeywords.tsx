@@ -15,6 +15,8 @@ import { Unanswered } from './Unanswered';
 import type { Report } from './types';
 import type { LabKeyword, LabResult, TrafficView } from './trafficTypes';
 
+/** One idea in, every way people really type it out. Real numbers appear only when they're real. */
+
 type Lens = 'all' | 'questions' | 'compare' | 'buy' | 'problem' | 'long' | 'nopage' | 'following';
 
 const LENSES: Array<[Lens, string]> = [
@@ -55,6 +57,7 @@ function csv(rows: LabKeyword[]): string {
 const monthWord = (m: string) =>
   new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
+/** Where the monthly numbers in a table came from, each source once with its newest month. */
 function numbersFrom(keywords: LabKeyword[]): string | null {
   const by = new Map<string, string>();
   for (const k of keywords) {
@@ -115,9 +118,11 @@ function Lab({ v, canEdit, onChange }: { v: TrafficView; canEdit: boolean; onCha
     [base, onChange],
   );
 
+  // Coming back to the page: what you last looked up is still here, instantly.
   const last = v.labs[0]?.seed;
   useEffect(() => {
     if (last) void open(last, false);
+    // Only when the page opens. eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const rows = useMemo(() => {
@@ -325,14 +330,14 @@ function Lab({ v, canEdit, onChange }: { v: TrafficView; canEdit: boolean; onCha
                   value={include}
                   onChange={(e) => setInclude(e.target.value)}
                   placeholder="Has these words"
-                  className="omh-field h-11 min-w-0 flex-1 bg-hover px-4 text-[17px] sm:max-w-[220px]"
+                  className="rt-field h-11 min-w-0 flex-1 bg-hover px-4 text-[17px] sm:max-w-[220px]"
                 />
                 <input
                   aria-label="Without these words"
                   value={exclude}
                   onChange={(e) => setExclude(e.target.value)}
                   placeholder="Without these words"
-                  className="omh-field h-11 min-w-0 flex-1 bg-hover px-4 text-[17px] sm:max-w-[220px]"
+                  className="rt-field h-11 min-w-0 flex-1 bg-hover px-4 text-[17px] sm:max-w-[220px]"
                 />
               </div>
             )}
@@ -458,6 +463,7 @@ function Lab({ v, canEdit, onChange }: { v: TrafficView; canEdit: boolean; onCha
   );
 }
 
+/** Under the lab's table: where its monthly numbers came from, what is still on its way, or what stopped it. */
 function NumbersFrom({ v, lab }: { v: TrafficView; lab: LabResult }) {
   const from = numbersFrom(lab.keywords);
   const paused = v.bought?.stopped?.startsWith('Bought data is paused') ? v.bought.stopped : null;
@@ -469,6 +475,12 @@ function NumbersFrom({ v, lab }: { v: TrafficView; lab: LabResult }) {
   return <InfoTip>{[from, paused ?? waiting].filter(Boolean).join(' ')}</InfoTip>;
 }
 
+// the whole part
+
+/**
+ * What was found without a page, and what is followed (Rankings shows where each of those stands): a line
+ * each.
+ */
 function More({ v, report }: { v: TrafficView; report: Report | null }) {
   const [open, setOpen] = useState(false);
   const typed = report?.keywords.keywords.filter((k) => k.intent !== 'brand') ?? [];

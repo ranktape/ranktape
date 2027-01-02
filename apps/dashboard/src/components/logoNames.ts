@@ -1,3 +1,8 @@
+/**
+ * Logos we have but most screens never show. Their pictures are in logosRare.ts, which comes when one of them
+ * is first needed; the names stand here, so a screen knows at once that a logo is on its way. brands.test.ts
+ * keeps the two alike.
+ */
 export const RARE_NAMES = new Set([
   'Pinterest',
   'Threads',
@@ -136,6 +141,7 @@ export const RARE_NAMES = new Set([
   'Matomo',
 ]);
 
+/** The same for the companies behind bots and crawlers. */
 export const RARE_ORG_NAMES = new Set([
   'Anthropic',
   'You.com',

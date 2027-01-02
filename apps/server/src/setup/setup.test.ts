@@ -81,6 +81,7 @@ describe('learning from a home page', () => {
     expect(page('<html></html>', { server: 'Vercel', 'x-vercel-id': 'bom1::abc' }).hosting).toBe('Vercel');
     expect(page('<html></html>', { server: 'Netlify', 'x-nf-request-id': '01H' }).hosting).toBe('Netlify');
     expect(page('<html></html>', { server: 'GitHub.com' }).hosting).toBe('GitHub Pages');
+    // A site behind Cloudflare is still the host's own site underneath.
     expect(page('<html></html>', { server: 'cloudflare', 'cf-ray': '8a', 'x-vercel-id': 'sin1::x' }).hosting).toBe(
       'Vercel',
     );
@@ -163,13 +164,14 @@ describe('learning from a home page', () => {
   });
 
   test('sees our own tag, and only for this site', () => {
-    for (const file of ['tape.js', 'js/omh.js'])
+    for (const file of ['tape.js', 'js/rt.js'])
       expect(page(`<script src="https://x.com/${file}" data-site="clipfen.com"></script>`)).toMatchObject({
         hasTag: true,
         tagFrom: 'https://x.com',
       });
     expect(page('<script src="https://x.com/mixtape.js" data-site="clipfen.com"></script>').hasTag).toBe(false);
-    expect(page('<script src="https://x.com/js/omh.js" data-site="other.com"></script>').hasTag).toBe(false);
+    expect(page('<script src="https://x.com/js/rt.js" data-site="other.com"></script>').hasTag).toBe(false);
+    // through the site's own tracking domain
     expect(
       page(
         '<script defer src="https://t.clipfen.com/k3/s.js" data-api="https://t.clipfen.com/k3/e" data-site="clipfen.com"></script>',
@@ -180,7 +182,7 @@ describe('learning from a home page', () => {
 });
 
 describe('security headers that would block the tag', () => {
-  const o = 'https://omh.example.com';
+  const o = 'https://rt.example.com';
   test('no policy blocks nothing', () => expect(cspBlocks(undefined, o)).toEqual({ script: false, connect: false }));
   test("clipfen's kind of policy blocks both", () => {
     expect(
@@ -199,7 +201,7 @@ describe('security headers that would block the tag', () => {
       connect: false,
     });
     expect(cspBlocks('script-src *', o).script).toBe(false);
-    expect(cspBlocks('script-src http://omh.example.com', o).script).toBe(true);
+    expect(cspBlocks('script-src http://rt.example.com', o).script).toBe(true);
   });
   test('default-src is the fallback, and only limits what it covers', () => {
     expect(cspBlocks("default-src 'self'", o)).toEqual({ script: true, connect: true });
@@ -247,12 +249,14 @@ describe('who can add a domain', () => {
     const record = proofRecord(owner.team.id, d);
     expect(record.name).toBe(`_ranktape.${d}`);
 
+    // No record, or someone else's record: nothing moves.
     const none = async () => [] as string[][];
     await expect(claimDomain(owner.p, owner.team.id, d, {}, none)).rejects.toThrow(/don't see the record/);
     const wrong = async () => [[proofRecord(squatter.team.id, d).value]];
     expect(await hasProof(owner.team.id, d, wrong)).toBe(false);
     expect(getSite(d)!.id).toBe(old.id);
 
+    // The right record: the owner gets a new, empty site, and the old one keeps its data under another name.
     sentForTests.length = 0;
     const right = async () => [[record.value]];
     const fresh = await claimDomain(owner.p, owner.team.id, d, {}, right);
@@ -261,6 +265,7 @@ describe('who can add a domain', () => {
     expect(fresh.team_id).toBe(owner.team.id);
     expect(getSite(old.id)!.domain).toBe(`released-${old.id}.${d}`);
     expect(getSite(old.id)!.team_id).toBe(squatter.team.id);
+    // The account that lost it is told.
     expect((await listMembers(squatter.team.id)).length).toBe(1);
     expect(sentForTests.some((m) => /moved to another/.test(m.subject))).toBe(true);
   });
@@ -312,6 +317,8 @@ describe("what's left", () => {
     let s = await setupStatus(site);
     expect(s.todo.map((t) => t.key)).toEqual(['deploy', 'pay:dodo']);
     expect(s.next_steps[0]).toBe('Ask the owner before deploying.');
+    // Whatever older wording was saved, the owner finishes it in the dashboard: never a terminal, never a
+    // key.
     const pay = s.todo.find((t) => t.key === 'pay:dodo')!;
     expect(pay.text).toContain('one paste');
     expect(pay.action).toContain('view=settings&tab=payments&pay=dodo');
@@ -330,12 +337,14 @@ describe("what's left", () => {
   test('a payment company silent for two days is asked to prove itself once; the first event clears it', async () => {
     const site = await createSite({ domain: `quiet${Date.now()}.local` });
     const day = 86_400_000;
+    // Set up yesterday: too soon to worry anybody.
     await saveIntegration(site.id, 'dodo', { secret: 'whsec_quiet_0123456789abcdef' }, Date.now() - day);
     let s = await setupStatus(site);
     expect(s.todo.map((t) => t.key)).toEqual([]);
     expect(s.payments[0]!.receiving).toBe(false);
     expect(s.payments[0]!.connected).toBe(true);
 
+    // Set up three days ago and nothing since: said plainly, with since when, for the owner and for their AI.
     const since = Date.now() - 3 * day;
     const i = await saveIntegration(site.id, 'dodo', { secret: 'whsec_quiet_0123456789abcdef' }, since);
     s = await setupStatus(site);
@@ -361,7 +370,7 @@ describe("what's left", () => {
   test('nobody is asked to change their checkout, even if that was saved before sales matched by themselves', async () => {
     const site = await createSite({ domain: `sale${Date.now()}.local` });
     await setTodos(site, {
-      todo: { key: 'sale:dodo', who: 'ai', text: 'Add one line in checkout.', ai: 'Add omh_ref to dodo.js' },
+      todo: { key: 'sale:dodo', who: 'ai', text: 'Add one line in checkout.', ai: 'Add rt_ref to dodo.js' },
     });
     const s = await setupStatus(site);
     expect(s.todo).toEqual([]);
@@ -382,7 +391,7 @@ describe('the test visit, for the screen and for an AI', () => {
   test('every status carries the link that sends one', async () => {
     const site = await createSite({ domain: `tvlink${Date.now()}.local` });
     const s = await setupStatus(site);
-    expect(s.test_visit.url).toStartWith(`http://${site.domain}/#omh-check=${site.id}.`);
+    expect(s.test_visit.url).toStartWith(`http://${site.domain}/#rt-check=${site.id}.`);
     expect(s.test_visit.last).toBeNull();
   });
 
@@ -433,7 +442,7 @@ describe('the test visit, for the screen and for an AI', () => {
 });
 
 describe('how an AI is told to install, by platform', () => {
-  const tag = '<script defer src="https://omh.example.com/js/omh.js" data-site="clipfen.com"></script>';
+  const tag = '<script defer src="https://rt.example.com/js/rt.js" data-site="clipfen.com"></script>';
 
   test('own code: the old one line, unchanged', () => {
     expect(howToInstall(null, tag, 'clipfen.com')).toBe(

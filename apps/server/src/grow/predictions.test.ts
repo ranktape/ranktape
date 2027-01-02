@@ -22,6 +22,11 @@ const T = Date.parse('2026-12-01T10:00:00Z');
 const google: PredictionInput = { measure: 'google', direction: 'up', size: 10, page: '/pricing', days: 28 };
 
 describe('locking a prediction', () => {
+  test('a receipt handed out once is worked out the same for ever, and on every server', () => {
+    const said = { id: 'x', site_id: 's1', deploy_id: 'd1', ...google, author: 'owner' as const, at: T, prev: '' };
+    expect(predictionHash(said)).toBe('ac318859dbd21da85422add73730214cf1216f5019c1e44c2ebe64055585ae58');
+  });
+
   test('what is sent is checked, and said back plainly when it is wrong', () => {
     expect(
       cleanPrediction({ measure: 'google', direction: 'up', size: 10, page: 'https://shop.example/pricing/?ref=x' }),
@@ -57,6 +62,7 @@ describe('locking a prediction', () => {
     expect(second.prev).toBe(first.hash);
     const { hash, ...body } = first;
     expect(predictionHash(body)).toBe(hash);
+    // Any one thing different is a different hash: the time, the size, the page.
     expect(predictionHash({ ...body, at: body.at + 1 })).not.toBe(hash);
     expect(predictionHash({ ...body, size: 11 })).not.toBe(hash);
     expect(predictionHash({ ...body, page: '/pricing-old' })).not.toBe(hash);
@@ -79,6 +85,8 @@ describe('locking a prediction', () => {
     await expect(db.run('UPDATE predictions SET size = 2, hash = ? WHERE id = ?', 'x', p.id)).rejects.toThrow(/locked/);
     await expect(db.run('DELETE FROM predictions WHERE id = ?', p.id)).rejects.toThrow(/locked/);
     expect((await db.get<{ size: number }>('SELECT size FROM predictions WHERE id = ?', p.id))?.size).toBe(10);
+    // The lock is what stopped it: someone with the keys to the database who turns it off can change the row,
+    // and then the row no longer matches its own hash, so RankTape says so and doesn't grade it.
     await db.exec('ALTER TABLE predictions DISABLE TRIGGER predictions_locked');
     try {
       await db.run('UPDATE predictions SET size = 2 WHERE id = ?', p.id);
@@ -157,7 +165,7 @@ describe('POST /:site/grow/deploys with a prediction', () => {
     const site = await createSite({ domain: 'registry-http.example', teamId: team.id });
     const headers = {
       'content-type': 'application/json',
-      cookie: `omh_s=${await createSession(user.id)}`,
+      cookie: `rt_s=${await createSession(user.id)}`,
       origin: config.appOrigin,
     };
     const bad = await call(`/api/sites/${site.id}/grow/deploys`, {
@@ -188,8 +196,12 @@ describe('POST /:site/grow/deploys with a prediction', () => {
   });
 });
 
+// grading
+
 const totals = (t: Partial<Totals>): Totals => ({ visits: 1000, google: 0, ai: 0, money: 0, ...t });
 function change(cp: Partial<Checkpoint>, days: Checkpoint['days'] = 28): ChangeResult {
+  // The verdict's own fields (grow/proof.ts) don't change a grade; they are here because a checkpoint always
+  // has them.
   const verdictFields = {
     estimate: null,
     smallest: null,
@@ -275,6 +287,7 @@ describe('grading the one prediction', () => {
     expect(
       gradePrediction(google, change({ before: totals({ google: 12 }), after: totals({ google: 30 }) }), null),
     ).toMatchObject({ grade: 'cant_tell', why: 'Too few to tell: 12 before, 30 after (each side needs 20).' });
+    // Up 15% as said (10%), but this site's visits usually swing 20% either way: it could be nothing.
     const noisy = gradePrediction(
       google,
       change({
@@ -288,6 +301,7 @@ describe('grading the one prediction', () => {
       'cant_tell',
       "It went up 15%, as said, but this site's visits often move that much on their own.",
     ]);
+    // A site that grows by itself 12% a window: up 15% is no more than usual.
     expect(
       gradePrediction(
         google,
@@ -330,6 +344,7 @@ describe('grading the one prediction', () => {
       grade: 'cant_tell',
       why: 'No AI read the new /pricing in these days, so AI answers could not reflect it.',
     });
+    // Read only after the 28 days ended: the same.
     expect(gradePrediction(ai, flat, null, { at: Date.parse('2026-12-31T08:00:00Z') }).grade).toBe('cant_tell');
     expect(gradePrediction(ai, flat, null, { at: Date.parse('2026-12-04T08:00:00Z') }).grade).toBe('wrong');
     expect(

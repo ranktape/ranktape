@@ -56,6 +56,7 @@ describe('the catalogue: where a website sits in an old copy of the web', () => 
     ]);
     expect(blocks[1]).toEqual({ key: 'com,site00700)/', file: 'cdx-00000.gz', from: 70_000, long: 100 });
     expect(more).toBe(0);
+    // The second file's places start again from nothing.
     expect(find(db, 202451, 'com,site01000)', 'com,site01000-').blocks.at(-1)).toMatchObject({
       file: 'cdx-00001.gz',
       from: 0,
@@ -189,6 +190,7 @@ describe('the reader: small reads out of a free library, at a gentle pace', () =
         '<h1 aria-label="Where people find the time to meet"><span aria-hidden="true">Where people</span><div aria-hidden="true"><p>Intro call</p>30m</div> find the time to meet</h1>',
       ),
     ).toBe('Where people find the time to meet');
+    // The line twice, the second time letter by letter.
     expect(
       big(
         '<h1>Get paid <span>faster</span><span aria-hidden="true"><b>f</b><b>a</b><b>s</b><b>t</b><b>e</b><b>r</b></span></h1>',
@@ -279,6 +281,8 @@ describe('what a page is for, from its address', () => {
       '/logos/acme.png',
     ];
     expect(none.map((p) => [p, k(p)])).toEqual(none.map((p) => [p, null]));
+    // An article about a tool is an article, a page about a use is a use; one that lies elsewhere is there to
+    // be used.
     expect([
       k('/blog/how-we-built-a-calculator'),
       k('/use-cases/logo-generator'),
@@ -286,6 +290,8 @@ describe('what a page is for, from its address', () => {
       k('/products/roi-calculator'),
       k('/resources/roi-calculator'),
     ]).toEqual(['blog', 'uses', 'tools', 'tools', 'tools']);
+    // An article about making a tool, what a machine asks for, and one person of many. Each was counted once,
+    // on a real site.
     expect([
       k('/evening-project-a-crystal-based-visitor-counter'),
       k('/instagram-bio-generator'),
@@ -297,6 +303,7 @@ describe('what a page is for, from its address', () => {
       k('/story/five-books'),
       k('/story'),
     ]).toEqual([null, 'tools', null, null, 'api', null, 'about', null, 'about']);
+    // A name may start like a word everybody uses.
     expect([
       k('/pagerduty-alternative'),
       k('/appbot-vs-bolt'),
@@ -342,6 +349,7 @@ describe('what a page is for, from its address', () => {
       '<a href="#pricing">Prices</a><a href="/#faq">Questions</a><a href="#top">Up</a><a href="#">x</a><a href="/blog#new">Blog</a><a href="https://bolt.com/#pricing">Bolt</a>',
     );
     expect(f.links.map((l) => l.path)).toEqual(['/#pricing', '/#faq', '/blog']);
+    // It counts as something they had, and as no page of its own.
     const t = tapeOf('acme.com', [{ ...at('2024-01', ['/']), front: f }, at('2024-03', ['/', '/pricing', '/blog'])])!;
     expect(t.parts.map((p) => [p.name, p.age, p.grew, p.eg[0]])).toEqual([
       [
@@ -403,6 +411,8 @@ describe('what a page is for, from its address', () => {
       ['Our roadmap', 'wishes'],
     ] as const)
       expect([heading, says(heading)]).toEqual([heading, kind]);
+    // What they sell, what they boast of, and words that only begin like one. Each stands on a real front
+    // page.
     for (const heading of [
       'Pricing as code',
       'Support plans',
@@ -435,6 +445,7 @@ describe('what a page is for, from its address', () => {
       ['community', 'discord.gg/abc'],
       ['about', '“About”'],
     ]);
+    // A headline that was never closed ends where the next heading starts, as it does in a browser.
     expect(frontOf('<h1>Get paid<h2>Pricing</h2>')).toEqual({
       title: '',
       big: 'Get paid',
@@ -442,6 +453,7 @@ describe('what a page is for, from its address', () => {
       says: [['prices', 'Pricing']],
     });
   });
+  /** What a piece of a page answers, and by what. */
   const by = (html: string, site = 'acme.com') => Object.fromEntries(proofOf(frontOf(html, site), site));
   test('a price in the middle of a text is a price; money that isn’t one is not', () => {
     for (const [html, price] of [
@@ -473,6 +485,7 @@ describe('what a page is for, from its address', () => {
       '<!-- $9 a month --><script>"$9 a month"</script>',
     ])
       expect([html, by(html).prices]).toEqual([html, undefined]);
+    // Wherever the text was cut to be looked through, none is lost, and it is found once.
     for (let pad = 5_900; pad < 6_100; pad += 7)
       expect(by(`<p>${'x'.repeat(pad)} it costs $9 a month, or $90 a year</p>`).prices).toBe('“$9 a month”');
   });
@@ -503,7 +516,9 @@ describe('what a page is for, from its address', () => {
         '<details><summary>Can I cancel?</summary>Yes.</details><details><summary>What will it cost?</summary>Soon.</details><dl><dt>Do I need a card?<dd>No.</dl>',
       ),
     ).toEqual({ prices: '“What will it cost?”', docs: '“Can I cancel?”' });
+    // Shadcn's list of questions: a button in a heading. Each is one question, not two.
     expect(by('<h3><button>Can I cancel?</button></h3><h3><button>Do I need a card?</button></h3>')).toEqual({});
+    // Titles of articles ask too, and aren't there to answer a visitor.
     expect(
       by(
         '<h2><a href="/p/1">Why do cats purr?</a></h2><a href="/p/2"><h2>How does a clock work?</h2></a><h2><a href="/p/3">Is tea better?</a></h2>',
@@ -531,6 +546,7 @@ describe('what a page is for, from its address', () => {
       who('<p>Join over 1,000 founders</p>'),
       who('<a href="https://www.reddit.com/r/acme/">r/acme</a>'),
     ]).toEqual(['“Used by 900+ teams”', '“Join over 1,000 founders”', 'reddit.com/r/acme/']);
+    // A letter to subscribers, one talk on Reddit, a program that answers, and an app it works with.
     for (const html of [
       '<p>Join 5,000+ subscribers</p>',
       '<a href="https://reddit.com/r/cars/comments/abc/hello/">said</a>',
@@ -575,17 +591,20 @@ describe('what a page is for, from its address', () => {
       k('/guides/zoom-vs-meet'),
       k('/guides/zoom-alternatives'),
     ]).toEqual(['blog', 'docs', 'learn', 'learn']);
+    // An app it works with, a template by that name, a wish somebody wrote, and somebody's own page.
     expect([
       k('/integrations/vs-code'),
       k('/templates/linktree-alternative'),
       k('/p/a-backend-alternative', 'feedback'),
       k('/anna/rock-vs-jazz'),
     ]).toEqual(['connects', 'templates', 'wishes', null]);
+    // A short name counts only as a word of its own.
     expect([
       kindOf({ door: '', path: '/cal-vs-bolt' }, 'cal.com'),
       kindOf({ door: '', path: '/blog/calcom-vs-bolt' }, 'cal.com'),
       kindOf({ door: '', path: '/blog/local-vs-global' }, 'cal.com'),
     ]).toEqual(['compare', 'compare', 'blog']);
+    // The address often says a little more than the name does.
     expect(kindOf({ door: '', path: '/blog/bolt-vs-acme' }, 'getacme.com')).toBe('compare');
     expect(plain({ door: '', path: '/privacy-policy' })).toBe(true);
     expect(plain({ door: 'app', path: '/x' })).toBe(true);
@@ -632,6 +651,7 @@ describe('the story: how a website was built', () => {
       ['blog', '2024-07', 6, '2024-03'],
     ]);
     expect(t.parts.find((p) => p.kind === 'compare')!.eg).toEqual(['https://acme.com/acme-vs-bolt']);
+    // A smiley and an exclamation mark are no new words.
     expect(t.words.map((w) => [w.age, w.big])).toEqual([
       [0, 'Invoices in a minute'],
       [6, 'Get paid faster'],
@@ -641,6 +661,7 @@ describe('the story: how a website was built', () => {
       [2, 3],
       [6, 7],
     ]);
+    // Asked about an age, it says what there was then and what came after.
     expect(atAge(t, 3)).toMatchObject({ known: true, pages: 3, parts: [{ kind: 'prices' }, { kind: 'compare' }] });
     expect(atAge(t, 9).known).toBe(false);
     expect(
@@ -672,6 +693,7 @@ describe('the story: how a website was built', () => {
     expect(made.grew.at(-1)![1]).toBeGreaterThan(25);
     expect(made.eg).toEqual([]);
     expect(JSON.stringify(t)).not.toContain('person-');
+    // The makers' own pages don't grow because a user signed up.
     expect(t.size.at(-1)![1]).toBeLessThan(6);
   });
 
@@ -691,6 +713,7 @@ describe('the story: how a website was built', () => {
     )!;
     expect(t.parts.map((p) => p.name)).toContain('/method');
     expect(JSON.stringify(t.parts)).not.toContain('anna');
+    // On a site that isn't full of people, once is enough.
     expect(
       tapeOf('acme.com', [
         at('2024-01', ['/', ...many('method')], front('Acme', 'Write better', '/method')),
@@ -707,6 +730,7 @@ describe('the story: how a website was built', () => {
     ];
     expect(startOf(gone, 'acme.com')).toBe(2);
     expect(tapeOf('acme.com', gone)!.born).toBe('2024-01');
+    // Two years with nothing: another owner too.
     expect(tapeOf('acme.com', [at('2016-02', ['/', '/shoes']), at('2024-01', ['/'])])!.born).toBe('2024-01');
     expect(
       tapeOf('acme.com', [at('2016-02', ['/', '/pricing']), at('2017-03', ['/'], front('Buy this domain', ''))])!.born,
@@ -747,12 +771,14 @@ describe('the story: how a website was built', () => {
     ];
     expect(newOwner(sold, 'acme.com')).toBe(3);
     expect(tapeOf('acme.com', sold)!.born).toBe('2021-09');
+    // The same people, new pages and new words, but their own name in the title all along.
     expect(
       newOwner(
         [at('2019-05', ['/', '/aa', '/bb', '/cc', '/dd', '/ee'], front('Acme', 'Hosting')), mine('2022-01')],
         'acme.com',
       ),
     ).toBe(0);
+    // New words, but the old pages live on.
     expect(
       newOwner(
         [
@@ -766,6 +792,7 @@ describe('the story: how a website was built', () => {
         'acme.com',
       ),
     ).toBe(0);
+    // Too little on one side to say anything.
     expect(newOwner([at('2019-05', ['/', '/x'], front('Something', 'Else')), mine('2022-01')], 'acme.com')).toBe(0);
   });
 
@@ -784,6 +811,7 @@ describe('which copies are opened', () => {
     const asked: number[] = [];
     const nos = await copiesFor(all, async (no) => (asked.push(no), no >= 202320));
     expect(new Set(asked).size).toBeLessThan(24);
+    // One or two from before, to know since when it wasn't there.
     expect(nos.filter((no) => no < 202320).length).toBeGreaterThan(0);
     expect(nos.filter((no) => no < 202320).length).toBeLessThan(3);
     expect(nos).toContain(202320);
@@ -855,6 +883,8 @@ describe('a whole rewind, through a library written like the real one', () => {
         shop,
       ]),
     );
+    // Every month from 2022: after 30 months of the shop, a copy only every fifth month would have been
+    // opened.
     ['2022-05', '2022-10', '2022-14', '2022-18', '2022-23', '2022-27', '2022-31', '2022-36'].forEach(
       (c, i) => (years[`CC-MAIN-${c}`] = mine(`Words ${String.fromCharCode(97 + i).repeat(4)}`, `new${i}`)),
     );
@@ -925,6 +955,7 @@ describe('what they had at your age', () => {
       ['b.com', 4, 1],
       ['c.com', 30, 9],
     ]);
+    // What you have is last, and hiring is a fact about them, no advice for you.
     expect(moves.map((m) => m.kind)).toEqual(['compare', 'tools', 'blog', 'jobs', 'prices']);
   });
   test('of two as common, the page a stranger can find goes first; of a common and a rare one, the common one', () => {
@@ -958,6 +989,7 @@ describe('what they had at your age', () => {
       ),
     ).toBeNull();
     expect(firstMove(movesOf(4, new Map(), [], lines))).toBeNull();
+    // Three years later is no "had it at your age".
     expect(firstMove(movesOf(4, new Map([['prices', 0]]), [others[2]!], lines))).toBeNull();
   });
 });

@@ -1,9 +1,20 @@
+/**
+ * Notifications on this phone or computer. The person switches them on with one press; from then on every
+ * alert that is sent to them also arrives here, even when RankTape is closed.
+ *
+ * This file talks to the server by itself (not through api.ts) so that signing out can use it without a
+ * circle of imports.
+ */
 import { useCallback, useEffect, useState } from 'react';
 
+/**
+ * `needs-install`: an iPhone or iPad shows notifications only for a website kept on the Home Screen.
+ * `blocked`: the person said no to the browser's question; only the browser's own settings can undo that.
+ */
 type PushState = 'checking' | 'unsupported' | 'needs-install' | 'blocked' | 'off' | 'on';
 
-const WHO = 'omh_push_user';
-const SEEN = 'omh_push_seen';
+const WHO = 'rt_push_user';
+const SEEN = 'rt_push_seen';
 
 const store = {
   get: (k: string, s: Storage = localStorage): string | null => {
@@ -52,6 +63,7 @@ async function call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: u
   return j;
 }
 
+/** The worker that shows notifications. Asked for only when someone switches them on, or already has. */
 const worker = async (): Promise<ServiceWorkerRegistration> => {
   await navigator.serviceWorker.register('/sw.js', { scope: '/' });
   return navigator.serviceWorker.ready;
@@ -61,6 +73,7 @@ const current = async (): Promise<PushSubscription | null> => {
   return reg ? reg.pushManager.getSubscription() : null;
 };
 
+/** Where this browser stands, for the person signed in now. */
 export async function pushState(userId: string): Promise<PushState> {
   if (!canPush()) return isApple() && !onHomeScreen() ? 'needs-install' : 'unsupported';
   if (Notification.permission === 'denied') return 'blocked';
@@ -68,6 +81,10 @@ export async function pushState(userId: string): Promise<PushState> {
   return (await current().catch(() => null)) ? 'on' : 'off';
 }
 
+/**
+ * Switch on. Call it straight from a press: a browser only asks its question in answer to one, and Safari
+ * refuses if anything was waited for first.
+ */
 export async function turnOn(userId: string): Promise<PushState> {
   if (!canPush()) return isApple() && !onHomeScreen() ? 'needs-install' : 'unsupported';
   const answer = await Notification.requestPermission();
@@ -76,6 +93,7 @@ export async function turnOn(userId: string): Promise<PushState> {
   const [reg, { key }] = await Promise.all([worker(), call<{ key: string }>('GET', '/api/push')]);
   const want = bytes(key);
   let sub = await reg.pushManager.getSubscription();
+  // Made for another key (ours changed) or left by someone else who used this browser: start clean.
   if (sub && (!sameKey(sub.options.applicationServerKey, want) || store.get(WHO) !== userId)) {
     await sub.unsubscribe().catch(() => false);
     sub = null;
@@ -97,12 +115,17 @@ async function turnOff(): Promise<PushState> {
   return 'off';
 }
 
+/** One notification to this browser, so the person sees what an alert will look like. */
 export async function sendTest(): Promise<boolean> {
   const sub = await current();
   if (!sub) return false;
   return (await call<{ ok: boolean }>('POST', '/api/push/test', { endpoint: sub.endpoint })).ok;
 }
 
+/**
+ * Signing out of this browser switches its notifications off (the server forgets the device too). Never holds
+ * signing out up for more than a moment.
+ */
 export async function leaveThisBrowser(): Promise<void> {
   if (!canPush() || !store.get(WHO)) return;
   store.set(WHO, null);
@@ -112,6 +135,11 @@ export async function leaveThisBrowser(): Promise<void> {
   await Promise.race([going, new Promise((r) => setTimeout(r, 1200))]);
 }
 
+/**
+ * Once each time the dashboard is opened, for someone who has notifications on: tell the server this browser
+ * is still here, under the sign-in in use now. A device is tied to a sign-in, so without this a person who
+ * signed in again would quietly stop hearing from us when the older sign-in ran out.
+ */
 export async function keepOn(userId: string): Promise<void> {
   if (
     !canPush() ||
@@ -129,15 +157,17 @@ export async function keepOn(userId: string): Promise<void> {
       await sub.unsubscribe().catch(() => false);
       sub = null;
     }
+    // Permission is already given, so this asks the person nothing.
     sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
     await call('POST', '/api/push/devices', sub.toJSON());
   } catch {}
 }
 
+/** A pressed notification asks the dashboard that is already open to go to its page, without loading again. */
 export function listenForOpen(): void {
   if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.addEventListener('message', (e: MessageEvent<{ omhOpen?: unknown }>) => {
-    const to = e.data?.omhOpen;
+  navigator.serviceWorker.addEventListener('message', (e: MessageEvent<{ rtOpen?: unknown }>) => {
+    const to = e.data?.rtOpen;
     if (typeof to !== 'string') return;
     try {
       const u = new URL(to, location.origin);
@@ -148,6 +178,7 @@ export function listenForOpen(): void {
   });
 }
 
+/** The switch: where this browser stands, and the two presses. */
 export function usePush(userId: string | undefined): {
   state: PushState;
   busy: boolean;

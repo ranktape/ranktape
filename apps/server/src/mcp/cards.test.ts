@@ -9,6 +9,7 @@ import { overview } from '../api/stats';
 import { answer, CARD_DEFS, CARD_META, CARD_MIME, CARDS, withCard } from './cards';
 import { buildServer, FRONT } from './server';
 
+// Loading the app loads every route file, and each one adds its tools.
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
 const made = { users: [] as string[], teams: [] as string[] };
@@ -48,6 +49,8 @@ async function aSite() {
 const textOf = (r: unknown) => (r as { content: Array<{ type: string; text: string }> }).content[0]!.text;
 const card = (id: string) => CARDS.find((c) => c.id === id)!;
 
+// the protocol: cards listed, read, and named by their tools
+
 describe('the cards are MCP Apps resources, and their tools name them', () => {
   test('resources/list has every card, each a ui:// page of the MCP Apps type', async () => {
     const client = await connect(true);
@@ -56,6 +59,7 @@ describe('the cards are MCP Apps resources, and their tools name them', () => {
       const r = listed.find((x) => x.uri === c.uri);
       expect([c.id, r?.mimeType, r?.uri.startsWith('ui://ranktape/')]).toEqual([c.id, CARD_MIME, true]);
     }
+    // the glossary and the sites list are still there
     expect(listed.map((x) => x.uri)).toEqual(expect.arrayContaining(['ranktape://glossary', 'ranktape://sites']));
     await client.close();
   });
@@ -73,6 +77,8 @@ describe('the cards are MCP Apps resources, and their tools name them', () => {
       expect(got.mimeType).toBe('text/html;profile=mcp-app');
       expect(got.text).toBe(c.html);
       expect(got.text.startsWith('<!doctype html>')).toBe(true);
+      // No csp at all: the host must then use its strictest default (connect-src 'none'), spec "Host
+      // Behavior".
       expect(got._meta?.ui).toEqual({ prefersBorder: true });
     }
     await client.close();
@@ -111,6 +117,8 @@ describe('the cards are MCP Apps resources, and their tools name them', () => {
         const ui = (t._meta as { ui?: { resourceUri?: string } } | undefined)?.ui;
         expect([all, t.name, ui?.resourceUri]).toEqual([all, t.name, want[t.name]]);
       }
+      // Claude gets every tool by name; the short list (ChatGPT, Cursor…) still has Pulse and Release by
+      // name.
       const names = tools.map((t) => t.name);
       if (all) expect(names).toEqual(expect.arrayContaining(Object.keys(want)));
       else expect(names.filter((n) => want[n]).sort()).toEqual(['get_overview', 'prove', 'show_me_how']);
@@ -123,6 +131,8 @@ describe('the cards are MCP Apps resources, and their tools name them', () => {
     const { activityOf } = await import('../grow/activity');
     const { site, client } = await aSite();
     const { tools } = await client.listTools();
+    // The host leaves such a tool out of the AI's list and refuses it when the AI calls it (MCP Apps,
+    // "Visibility").
     for (const own of ['release_now', 'guide_picture'])
       expect([own, tools.find((x) => x.name === own)?._meta]).toEqual([own, { ui: { visibility: ['app'] } }]);
     await client.callTool({ name: 'release_now', arguments: { site: site.domain } });
@@ -141,6 +151,8 @@ describe('the cards are MCP Apps resources, and their tools name them', () => {
     await lean.close();
   });
 });
+
+// the same text for every app
 
 describe('an app without cards gets exactly the answer it got before', () => {
   test("a card's extras never reach the text: it is JSON.stringify of the same data, and they sit in _meta", () => {
@@ -229,6 +241,7 @@ describe('an app without cards gets exactly the answer it got before', () => {
   });
 });
 
+/** Rows a real ClickHouse would give, picked by what each query asks for. */
 function fakeRows(sql: string): unknown[] {
   if (sql.includes('AS bucket')) return [{ bucket: '2026-11-03', visitors: 4, pageviews: 9, revenue: 12.5 }];
   if (sql.includes('AS customers'))
@@ -238,11 +251,14 @@ function fakeRows(sql: string): unknown[] {
   return [];
 }
 
+// what is inside a card
+
 const scriptOf = (html: string) => /<script>\n([\s\S]*)\n<\/script>/.exec(html)![1]!;
 
 describe('a card asks nothing of the network and runs only its own code', () => {
   for (const c of CARDS) {
     test(`${c.id}: no address but the SVG name, no way to fetch, no markup from data, ${c.bytes} bytes`, () => {
+      // Every http(s) string in the page: only the SVG namespace, which is a name and is never fetched.
       expect([...c.html.matchAll(/https?:\/\/[^\s'"`)]+/g)].map((m) => m[0])).toEqual(['http://www.w3.org/2000/svg']);
       const forbidden =
         /\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon|\bimport\s*\(|importScripts|\beval\s*\(|new\s+Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|srcdoc|\.src\s*=|\.href\s*=|location\s*=|window\.open|localStorage|sessionStorage|indexedDB|document\.cookie|@import|url\(/;
@@ -254,11 +270,18 @@ describe('a card asks nothing of the network and runs only its own code', () => 
         `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; img-src data:;`,
       );
       expect(c.html).toContain("form-action 'none'; base-uri 'none'");
+      // Small: a card loads with the answer, on a phone too.
       expect(c.bytes).toBeLessThan(32_000);
     });
   }
 });
 
+// the card in a stand-in page
+
+/**
+ * Just enough of a browser page to run a card: elements keep their text as text and their attributes as
+ * given.
+ */
 class Txt {
   parent: El | null = null;
   constructor(public data: string) {}
@@ -349,12 +372,15 @@ interface Page {
   made: string[];
   deliver(msg: unknown, from?: unknown): void;
   answer(method: string, result: unknown): void;
+  /** runs what waits for this long or less, in milliseconds */
   flush(upTo?: number): void;
   find(pred: (e: El) => boolean): El | undefined;
 }
 
+/** The day it is for an opened card. */
 const TODAY = Date.parse('2026-12-20T12:00:00Z');
 const dateOn = (start: number) => {
+  // It goes on from there as the real one does: a card left open counts its minutes.
   const ahead = start - Date.now();
   const now = () => Date.now() + ahead;
   return class extends Date {
@@ -430,6 +456,7 @@ function openCard(id: string, now = TODAY): Page {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+/** Open a card, shake hands as a host would, and give it a tool's answer. */
 async function show(
   id: string,
   data: unknown,
@@ -488,6 +515,7 @@ const ALLOWED = new Set([
   'i',
 ]);
 
+/** Strangers' words show as words: no element they name is made, no attribute they carry is set. */
 function expectInert(p: Page) {
   expect(p.made.filter((t) => !ALLOWED.has(t))).toEqual([]);
   for (const el of p.root.all()) for (const [k] of el.attrs) expect(/^on/i.test(k)).toBe(false);
@@ -872,6 +900,7 @@ describe('First hours', () => {
     p.answer('ui/request-display-mode', { mode: 'pip' });
     await tick();
     expect(button(p, 'Keep it beside the chat')).toBeUndefined();
+    // A chat that says no leaves the card as it was.
     const no = await show('launch', launchData(), {
       ctx: { availableDisplayModes: ['inline', 'pip'], displayMode: 'inline' },
     });
@@ -892,6 +921,7 @@ describe('First hours', () => {
     );
     await tick();
     expect(p.root.texts()).toContain('1 sale, $29.00');
+    // And again after that.
     p.flush(30_000);
     expect(looks(p)).toHaveLength(2);
   });

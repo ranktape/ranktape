@@ -37,9 +37,11 @@ interface MilestoneDef {
   id: MilestoneId;
   stage: StageId;
   label: string;
+  /** one step that gets there, for when it hasn't happened */
   how: string;
 }
 
+/** In the order a site usually meets them. */
 export const MILESTONES: MilestoneDef[] = [
   { id: 'visit', stage: 'day', label: 'First visit counted', how: 'Add one line to your site: Settings → Install.' },
   { id: 'test', stage: 'day', label: 'First site test', how: 'Run the test on Grow → Fixes.' },
@@ -99,10 +101,12 @@ export const MILESTONES: MilestoneDef[] = [
 ];
 
 export interface Milestone extends MilestoneDef {
+  /** when it happened, or null */
   at: number | null;
 }
 
 export interface Journey {
+  /** when the journey started: the first visit counted, or when the site was added */
   startedAt: number;
   day: number;
   stage: StageId;
@@ -114,12 +118,18 @@ export interface Journey {
 
 const DAY = 86_400_000;
 
+/** Which stage a day falls in. */
 export function stageOf(day: number): StageId {
   let out: StageId = 'day';
   for (const s of STAGES) if (day >= s.fromDay) out = s.id;
   return out;
 }
 
+/**
+ * Puts it together from the dates found. Pure, so the rules are tested without a database. `next` is the
+ * first milestone not reached in the current stage or an earlier one; when those are all done, the first of
+ * the stages after.
+ */
 export function buildJourney(
   found: Partial<Record<MilestoneId, number | null>>,
   siteCreated: number,
@@ -133,6 +143,7 @@ export function buildJourney(
   const milestones: Milestone[] = MILESTONES.map((m) => ({ ...m, at: at[m.id] ?? null }));
   const stageIndex = STAGES.findIndex((s) => s.id === stage);
   const reachable = (m: Milestone) => STAGES.findIndex((s) => s.id === m.stage) <= stageIndex;
+  // A year comes only with time: it is next only when nothing else is left.
   const next =
     milestones.find((m) => !m.at && reachable(m) && m.id !== 'year') ??
     milestones.find((m) => !m.at && m.id !== 'year') ??
@@ -154,6 +165,7 @@ export function buildJourney(
   return { startedAt, day, stage, stages, milestones, next, sentence };
 }
 
+/** The first day the running total of visits reached each mark. */
 export function crossings(days: Array<{ d: string; v: number }>, marks: number[]): Map<number, number> {
   const out = new Map<number, number>();
   let total = 0;
@@ -164,6 +176,7 @@ export function crossings(days: Array<{ d: string; v: number }>, marks: number[]
   return out;
 }
 
+/** A ClickHouse min() over no rows is 1970: that means "never". */
 const when = (t: string | number | null | undefined): number | null => {
   if (t === null || t === undefined || t === '') return null;
   const ms = typeof t === 'number' ? t : Date.parse(String(t).replace(' ', 'T') + (String(t).includes('Z') ? '' : 'Z'));

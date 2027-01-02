@@ -16,7 +16,7 @@ interface EventOptions {
   props?: Props;
   revenue?: { amount: number; currency: string };
 }
-type OmhFn = ((name: string, opts?: EventOptions) => void) & {
+type RtFn = ((name: string, opts?: EventOptions) => void) & {
   q?: unknown[][];
   visitorId?: () => string | null;
   identify?: (id: string, traits?: Props) => void;
@@ -26,21 +26,27 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
 };
 
 (function () {
-  const w = window as unknown as Window & { omh?: OmhFn; ranktape?: OmhFn };
+  const w = window as unknown as Window & { rt?: RtFn; ranktape?: RtFn };
   const d = document;
   const loc = location;
+  // currentScript is missing under some script optimizers (Cloudflare Rocket Loader, Partytown): find our tag
+  // instead.
   const script =
     (d.currentScript as HTMLScriptElement | null) ||
     d.querySelector<HTMLScriptElement>(
-      'script[src*="/tape.js"],script[src*="/js/omh.js"],script[src*="/js/omh-"][integrity],script[data-api][data-site]',
+      'script[src*="/tape.js"],script[src*="/js/rt.js"],script[src*="/js/rt-"][integrity],script[data-api][data-site]',
     );
   if (!script) return;
 
-  const own = /[#&]omh-(view|lens)=([\w.-]{20,200})/.exec(loc.hash);
+  // The owner is looking at this page from their dashboard: draw on it, count nothing. #rt-view draws the
+  // clicks; #rt-lens is the Owner Lens (lens.ts), whose link says when it ends: once that has passed, this
+  // is a page like any other and nothing more is downloaded. The drawing code always comes from the same
+  // address as this script, never from the link.
+  const own = /[#&]rt-(view|lens)=([\w.-]{20,200})/.exec(loc.hash);
   if (own && (own[1] === 'view' || parseInt(own[2]!.split('.')[2]!, 36) * 1e3 > Date.now())) {
     const tag = d.createElement('script');
     tag.src = new URL(script.src).href
-      .replace(/\/(tape|js\/omh(-[0-9a-f]+)?)\.js.*$/, `/js/${own[1]}.js`)
+      .replace(/\/(tape|js\/rt(-[0-9a-f]+)?)\.js.*$/, `/js/${own[1]}.js`)
       .replace(/\/s\.js.*$/, `/${own[1]![0]}.js`);
     tag.setAttribute('data-api', script.getAttribute('data-api') || new URL(script.src).origin + '/api/event');
     tag.setAttribute('data-token', own[2]!);
@@ -48,30 +54,38 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     return;
   }
 
+  // The visitor's off switch: a site's "Stop counting my visits" link sets it (its privacy notice, settings →
+  // Privacy). Read before every hit, so nothing more leaves from the moment it is pressed, not only from the
+  // next page.
   const stopped = (): boolean => {
     try {
-      return localStorage.getItem('omh_ignore') === 'true';
+      return localStorage.getItem('rt_ignore') === 'true';
     } catch {
       return false;
     }
   };
   if (stopped()) return;
+  // A program driving the browser: its page view alone is sent, so the server can say it kept a robot out.
+  // Nothing else is watched. Weaker signs go along until a hand touches the page (posing.ts).
   let sign = signs();
 
   const site = script.getAttribute('data-site') || loc.hostname.replace(/^www\./, '');
   const api = script.getAttribute('data-api') || new URL(script.src).origin + '/api/event';
   const behaviorOn = script.getAttribute('data-behavior') !== 'false';
 
+  // visitor id (attribution mode only)
   let vid: string | null = null;
+  // A browser that says "don't sell or share my data" (Global Privacy Control) gets no lasting id: that
+  // visitor stays on the anonymous daily count, like on a site without attribution mode.
   if (
     script.getAttribute('data-attribution') === 'true' &&
     !(navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl
   ) {
     try {
-      vid = localStorage.getItem('omh_vid');
+      vid = localStorage.getItem('rt_vid');
       if (!vid) {
         vid = rid(20);
-        localStorage.setItem('omh_vid', vid);
+        localStorage.setItem('rt_vid', vid);
       }
     } catch {
       vid = null;
@@ -87,9 +101,13 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
   }
 
   const DAY = 864e5;
+  // False while the browser readies this page unseen (prerender). Chrome says analytics should wait for it to
+  // be shown.
   let shown = !(d as Document & { prerendering?: boolean }).prerendering;
   const held: Array<Omit<TrackPayload, 's'>> = [];
-  const mine = 'omh_q' + rid(6);
+  const mine = 'rt_q' + rid(6);
+  // Every hit this page load sends (pings aside) gets the next number, so the server can tell which never
+  // arrived.
   const load = rid(10);
   let numbered = 0;
   let waiting: TrackPayload[] = [];
@@ -114,8 +132,12 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       waiting.push(b);
       keep();
     }
+    // text/plain keeps this a "simple" request: no CORS preflight.
     fetch(api, { method: 'POST', body: json, keepalive: json.length < 6e4, headers: { 'Content-Type': 'text/plain' } })
       .then((r) => {
+        // Ours: taken, or refused for good (400: not a hit, 413: too big). Any other answer means it never
+        // reached us: we were busy, or something in between answered instead (a firewall's 403, a missing
+        // forward's 404).
         if (!r.ok && r.status !== 400 && r.status !== 413) throw 0;
         settle(b);
         const next = later.shift();
@@ -130,8 +152,11 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
 
   function send(p: Omit<TrackPayload, 's'>): void {
     if (stopped()) return;
+    // A password or an email standing in the address stays here: we only learn that it was there.
     p.u = hideTyped(p.u);
     if (p.r) p.r = hideTyped(p.r);
+    // Readied ahead and not shown yet (see "start"): nothing leaves; what matters waits for the page to be
+    // opened.
     if (!shown) {
       if (p.t !== 'ping' && held.length < 30) held.push(p);
       return;
@@ -152,6 +177,8 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     body.at = Date.now();
     body.ld = load;
     body.lq = ++numbered;
+    // The page is going away: the browser carries the last hits. Kept here too if it can't, for the next
+    // page.
     if (closing) {
       if (!beacon(JSON.stringify(body))) {
         waiting.push(body);
@@ -162,6 +189,8 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     post(body, 0);
     if (p.t === 'pageview') opened = body;
   }
+  // The page view a hand came after. The server may have turned it away: it goes again as itself, so it can't
+  // count twice.
   let opened: TrackPayload | null = null;
   let hand = false;
   if (sign !== DRIVEN)
@@ -172,11 +201,13 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       if (opened) post({ ...opened, h: sign }, 0);
     });
 
+  // Hits an earlier page (or another tab) couldn't hand over: they go after this page's own first hit gets
+  // through. A tab that is still open keeps its own and may send them too; the server drops the repeat.
   function resend(): void {
     try {
       for (let j = localStorage.length - 1; j >= 0; j--) {
         const k = localStorage.key(j);
-        if (!k || k.indexOf('omh_q') || k === mine) continue;
+        if (!k || k.indexOf('rt_q') || k === mine) continue;
         const list = JSON.parse(localStorage.getItem(k) || '[]') as TrackPayload[];
         localStorage.removeItem(k);
         for (const b of list) if (b && b.i && Date.now() - (b.at || 0) < DAY) later.push(b);
@@ -186,11 +217,14 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     } catch {}
   }
 
+  // page state
   let pid = '';
   let lastPath: string | null = null;
   let lastUrl = '';
   let visibleSince = d.visibilityState === 'visible' ? Date.now() : 0;
   let activeMs = 0;
+  // Time looking: the tab in front, and someone there. Two minutes without a move, scroll, tap or key and it
+  // stops counting (a page left open isn't being read); it starts again with the next one.
   const IDLE_MS = 2 * 60_000;
   const AWAY_MS = 30 * 60_000;
   let lastActive = Date.now();
@@ -203,6 +237,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
 
   function resetPage(): void {
     activeMs = 0;
+    // A page opened anew hasn't been left yet (a tab-away before it belongs to the page before).
     wasHidden = false;
     visibleSince = d.visibilityState === 'visible' ? Date.now() : 0;
     maxScroll = 0;
@@ -216,6 +251,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     if (signals.length < 30) signals.push({ k, s, l, v });
   }
 
+  /** x: 0 = still here, 1 = tab hidden, 2 = page closing (lets the live view drop people who left). */
   function flush(x: 0 | 1 | 2 = 0): void {
     if (!pid) return;
     sendClicks();
@@ -236,12 +272,18 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     const hasData = e.ms > 0 || signals.length > 0 || c.ta > 0;
     if (x) e.x = x;
     if (hand) e.hn = 1;
+    // Always say goodbye on close (a tiny payload) so the live view is accurate.
     if (hasData || x === 2) send({ t: 'engagement', u: lastUrl, pid, e });
+    // Counters are additive on the server, so reset after each flush.
     activeMs = 0;
     c.rc = c.dc = c.hz = c.ta = c.cp = c.er = 0;
     signals = [];
   }
 
+  /**
+   * A fingerprint of this site's own script and style files. Build tools give those files new names on every
+   * deploy, so a new fingerprint means the site was just redeployed. Other sites' files are ignored.
+   */
   function buildPrint(): string | undefined {
     const files: string[] = [];
     d.querySelectorAll('script[src],link[rel=stylesheet][href]').forEach((el) => {
@@ -257,6 +299,10 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     return (h >>> 0).toString(36);
   }
 
+  /**
+   * The words a link pointed at (#:~:text=…). Google's AI answers link that way. Browsers hide those words
+   * from location.hash, but the record of how this page loaded keeps the full address.
+   */
   function pointedAt(): string | undefined {
     try {
       const name = (performance.getEntriesByType('navigation')[0] as PerformanceEntry | undefined)?.name || '';
@@ -266,6 +312,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
         .split(',')
         .filter((part) => !/^-|-$/.test(part))
         .map((part) => decodeURIComponent(part))
+        // Plain dots: this file must read the same on a page in any character set.
         .join(' ... ');
       return words.slice(0, 120) || undefined;
     } catch {
@@ -273,6 +320,10 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
   }
 
+  /**
+   * 1 when this page was not newly arrived at: it was reloaded, brought back with Back or by the browser
+   * starting again, or dropped from memory and loaded again. A tab left open is not somebody arriving.
+   */
   function reopened(): 1 | undefined {
     try {
       const type = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type;
@@ -284,6 +335,11 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
   }
 
+  /**
+   * 1 when a link on another website opened this page without saying which (ChatGPT for work, Claude). The
+   * browser tells only the site's server; the small file on it (ranktape reads) hands that to the page in
+   * this header.
+   */
   function hidden(): 1 | undefined {
     try {
       const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
@@ -293,6 +349,10 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
   }
 
+  /**
+   * What this page answered, when that was "not found", "not allowed" or an error. Most pages answer 200 and
+   * send nothing.
+   */
   function answered(): number | undefined {
     try {
       const st = (
@@ -306,6 +366,11 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
   }
 
+  /**
+   * PostHog's own browser id when PostHog runs on this page (posthog-js keeps "$device_id" in
+   * "ph_<token>_posthog", in local storage or a cookie), so an owner who connected PostHog sees its sign-ups
+   * tied to this visit. The server drops it for every site that didn't connect PostHog.
+   */
   function posthogId(): string | undefined {
     const read = (raw: string | null, cookie?: boolean): string | undefined => {
       try {
@@ -331,6 +396,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     return undefined;
   }
 
+  /** again: the same page, opened anew (someone back after the server closed their visit). */
   function pageview(again = false): void {
     const path = loc.pathname + loc.search;
     if (path === lastPath && !again) return;
@@ -358,10 +424,12 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       st: first ? answered() : undefined,
       ph: posthogId(),
     });
-    if (/[?&]omh_c=/.test(loc.search)) {
+    // A tracked short link adds rt_c (click id). It was just sent; remove it from the address bar so a
+    // reload or a shared copy of this URL is not counted as another click.
+    if (/[?&]rt_c=/.test(loc.search)) {
       try {
         const u = new URL(loc.href);
-        u.searchParams.delete('omh_c');
+        u.searchParams.delete('rt_c');
         history.replaceState(history.state, '', u.toString());
         lastPath = loc.pathname + loc.search;
         lastUrl = loc.href;
@@ -369,10 +437,16 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
   }
 
+  // live presence: a tiny ping every 30 s while someone is actually here
   const markActive = () => {
     const now = Date.now();
+    // Half an hour with no sign of anyone, then someone: the server has closed that visit (its 30-minute
+    // timeout), so this is a new one. Without a fresh page view, what they do next would belong to no visit
+    // and be lost.
     const back = pid !== '' && now - lastActive > AWAY_MS && d.visibilityState === 'visible';
     if (visibleSince && now - lastActive > IDLE_MS) {
+      // Back after a while away from the keyboard: keep the time up to when they went quiet, count again from
+      // now.
       activeMs += lookedUntil(now);
       visibleSince = now;
     }
@@ -386,8 +460,9 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       send({ t: 'ping', u: loc.href, pid });
   }, 30_000);
 
-  const queued = [...new Set([w.omh, w.ranktape])].flatMap((f) => (f && f.q) || []);
-  const omh: OmhFn = function (name: string, opts?: EventOptions) {
+  // public API
+  const queued = [...new Set([w.rt, w.ranktape])].flatMap((f) => (f && f.q) || []);
+  const rt: RtFn = function (name: string, opts?: EventOptions) {
     if (!name) return;
     const p: Omit<TrackPayload, 's'> = { t: 'event', n: String(name).slice(0, 120), u: loc.href, pid };
     if (opts && opts.props) p.p = opts.props;
@@ -396,19 +471,29 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
     send(p);
   };
-  omh.track = (name: string, opts?: EventOptions) => omh(name, opts);
-  omh.visitorId = () => vid;
-  omh.identify = (id: string, traits?: Props) => {
+  // rt.track('Signup') works too: many tools spell it that way, and an AI often writes it from habit.
+  rt.track = (name: string, opts?: EventOptions) => rt(name, opts);
+  rt.visitorId = () => vid;
+  /**
+   * Your own user id and details. Call after login and on each page load while logged in. Sealed here before
+   * anything leaves this page (packages/shared/src/identity.ts): what goes out is a fingerprint of the id,
+   * the email's fingerprint, the roles, and, once the owner has a key, the id and details locked with it.
+   */
+  rt.identify = (id: string, traits?: Props) => {
     const uid = cleanUserId(id);
     if (uid) void identify(uid, cleanTraits(traits));
   };
+  // The owner's key, from the extras below (null when they have none): what a signed-in user's box is locked
+  // with.
   type Sealer = { src: string; key: string };
   type SealFn = (key: string, uk: string, plain: string) => Promise<string>;
   let haveSealer: (k: Sealer | null) => void = () => {};
   const sealer = new Promise<Sealer | null>((done) => (haveSealer = done));
   let sealing: Promise<SealFn | null> | null = null;
+  // The locking code is a separate script (22 KB), fetched only by a page that signs someone in on a site
+  // with a key.
   function sealScript(src: string): Promise<SealFn | null> {
-    const ready = () => (w as unknown as { __omhSeal?: SealFn }).__omhSeal ?? null;
+    const ready = () => (w as unknown as { __rtSeal?: SealFn }).__rtSeal ?? null;
     return (sealing ??= new Promise((done) => {
       if (ready()) return done(ready());
       const tag = d.createElement('script');
@@ -431,29 +516,33 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       ...(looksLikeEmail(traits.email) ? { eh: await emailKey(traits.email) } : {}),
     };
     send(who);
+    // The box is made once per tab for the same person and details: only a change needs a new one.
     const k = await sealer;
     if (!k) return;
-    const memo = 'omh_id' + (await userKey(k.key + '|' + uid + '|' + JSON.stringify(traits))).slice(0, 16);
+    const memo = 'rt_id' + (await userKey(k.key + '|' + uid + '|' + JSON.stringify(traits))).slice(0, 16);
     try {
-      if (sessionStorage.getItem('omh_id') === memo) return;
+      if (sessionStorage.getItem('rt_id') === memo) return;
     } catch {}
     const seal = await sealScript(k.src);
     if (!seal) return;
     send({ ...who, bx: await seal(k.key, uk, JSON.stringify({ id: uid, traits })) });
     try {
-      sessionStorage.setItem('omh_id', memo);
+      sessionStorage.setItem('rt_id', memo);
     } catch {}
   }
-  omh.ref = () => (vid ? 'v_' + vid : 'p_' + pid);
-  omh.reset = () => {
+  /** Pass this to your payment provider (metadata/notes) so the sale is matched to this visit. */
+  rt.ref = () => (vid ? 'v_' + vid : 'p_' + pid);
+  /** Forget this browser's visitor id (attribution mode), e.g. on logout from a shared computer. */
+  rt.reset = () => {
     if (!vid) return;
     vid = rid(20);
     try {
-      localStorage.setItem('omh_vid', vid);
+      localStorage.setItem('rt_vid', vid);
     } catch {}
   };
-  w.omh = w.ranktape = omh;
+  w.rt = w.ranktape = rt;
 
+  // navigation
   const push = history.pushState;
   history.pushState = function (this: History, ...args: Parameters<History['pushState']>) {
     push.apply(this, args);
@@ -480,13 +569,16 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     hiddenAt = Date.now();
     if (sentForm) {
       try {
-        sessionStorage.setItem('omh_f', JSON.stringify(sentForm));
+        sessionStorage.setItem('rt_f', JSON.stringify(sentForm));
       } catch {}
     }
+    // Hits still waiting: the browser carries them now, and they stay kept for the next page in case it
+    // couldn't.
     closing = true;
     for (const b of waiting) beacon(JSON.stringify({ ...b, rt: Math.max(1, b.rt || 0) }));
     flush(2);
   });
+  // Back/forward cache: the page comes back without reloading.
   w.addEventListener('pageshow', (ev) => {
     if (!(ev as PageTransitionEvent).persisted) return;
     closing = false;
@@ -498,16 +590,22 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
   });
 
+  // helpers for behavior
+  /** Class names that build tools generate change on every deploy, so they can't find the element later. */
   const UNSTABLE = /^(css|sc|jsx|svelte|emotion|chakra|mui|tw)-|^_|__[a-z0-9]{5,}$|[:[\]/@!.]|\d{3,}/i;
 
+  /**
+   * A short way to find this element again on the real page: stops at the first id, and tells look-alikes
+   * apart.
+   */
   function selector(el: Element | null): string {
     const parts: string[] = [];
     let node: Element | null = el;
     for (let i = 0; node && node.nodeType === 1 && i < 5 && node !== d.documentElement && node !== d.body; i++) {
       const tag = node.tagName.toLowerCase();
-      const named = node.getAttribute('data-testid') || node.getAttribute('data-omh-id');
+      const named = node.getAttribute('data-testid') || node.getAttribute('data-rt-id');
       if (named && named.length < 40) {
-        parts.unshift(`${tag}[${node.getAttribute('data-testid') ? 'data-testid' : 'data-omh-id'}="${named}"]`);
+        parts.unshift(`${tag}[${node.getAttribute('data-testid') ? 'data-testid' : 'data-rt-id'}="${named}"]`);
         break;
       }
       if (node.id && node.id.length < 40 && !UNSTABLE.test(node.id)) {
@@ -531,8 +629,12 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     return parts.join(' > ').slice(0, 200);
   }
 
-  const marked = (name: string) => `[data-ranktape-${name}],[data-omh-${name}]`;
+  const marked = (name: string) => `[data-ranktape-${name}],[data-rt-${name}]`;
 
+  /**
+   * The visible name of a link or button, or an image's alt. Never ordinary page text, and never anything
+   * hidden on purpose.
+   */
   function label(el: Element): string {
     if (el.closest(marked('mask'))) return '';
     const alt = el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title');
@@ -551,6 +653,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     marked('cta');
   const CTA = 'a[href],button,[role=button],input[type=submit],input[type=button],' + marked('cta');
 
+  // auto events + outbound links
   d.addEventListener(
     'click',
     (ev) => {
@@ -560,10 +663,10 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       if (tagged) {
         const props: Props = {};
         for (const a of Array.from(tagged.attributes)) {
-          const prop = /^data-(?:ranktape|omh)-prop-(.+)/.exec(a.name);
+          const prop = /^data-(?:ranktape|rt)-prop-(.+)/.exec(a.name);
           if (prop) props[prop[1]!] = a.value;
         }
-        omh(tagged.getAttribute('data-ranktape-event') || tagged.getAttribute('data-omh-event') || 'Click', { props });
+        rt(tagged.getAttribute('data-ranktape-event') || tagged.getAttribute('data-rt-event') || 'Click', { props });
       }
       const link = t.closest('a[href]') as HTMLAnchorElement | null;
       if (link) {
@@ -571,8 +674,10 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
         leaving(link.href);
       }
       if (link && link.host && link.host !== loc.host && /^https?:/.test(link.protocol)) {
-        omh('Outbound Link: Click', { props: { url: link.href.split('?')[0]!.slice(0, 200) } });
+        rt('Outbound Link: Click', { props: { url: link.href.split('?')[0]!.slice(0, 200) } });
       }
+      // Leaving via a link: send this page's behavior data now, while the page is still alive. (Data sent
+      // during page unload is sometimes dropped by browsers, especially on mobile.)
       const me = ev as MouseEvent;
       const sameTab = !link?.target || link.target === '_self';
       const otherPage = link && link.href.split('#')[0] !== loc.href.split('#')[0];
@@ -592,6 +697,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     true,
   );
 
+  // payment links: carry rt.ref() into the checkout, in the place each company keeps for it
   const tagLinks = script.getAttribute('data-payment-links') !== 'false';
   function withRef(href: string): string {
     if (!tagLinks || !pid) return href;
@@ -605,9 +711,9 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
             : /^(test\.)?checkout\.dodopayments\.com$/.test(u.hostname) && /^\/buy\//.test(u.pathname)
               ? 'metadata_ranktape_ref'
               : '';
-      if (at && !u.searchParams.has(at)) u.searchParams.set(at, omh.ref!());
+      if (at && !u.searchParams.has(at)) u.searchParams.set(at, rt.ref!());
       else if (/\.lemonsqueezy\.com$/.test(u.hostname) && /\/(checkout\/)?buy\//.test(u.pathname))
-        u.searchParams.set('checkout[custom][omh_ref]', omh.ref!());
+        u.searchParams.set('checkout[custom][rt_ref]', rt.ref!());
       else return href;
       return u.toString();
     } catch {
@@ -618,6 +724,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     const to = withRef(a.href);
     if (to !== a.href) a.href = to;
   }
+  // Middle-click / "open in new tab" read the link before the click event.
   d.addEventListener(
     'pointerdown',
     (ev) => {
@@ -628,6 +735,10 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     { passive: true, capture: true },
   );
 
+  // found by itself: leaving to pay, and signing in with a company The browser says where a page is going
+  // when it leaves (the Navigation API: Chrome, Safari from 26.2, Firefox from 147). A checkout's address
+  // holds the checkout's own number, and the payment company says that number again when the money arrives:
+  // the sale is tied to this visit with nothing added to the site's code, whether or not they come back.
   let left = '';
   let leftAt = 0;
   function leaving(to: unknown): void {
@@ -640,10 +751,13 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     }
     if (new URL(url).origin !== loc.origin) formWent();
     const l = leavingFor(url);
+    // Pressing a link and the browser's own word for it are one departure.
     if (!l || (url === left && Date.now() - leftAt < 3000)) return;
     left = url;
     leftAt = Date.now();
     if (l.kind === 'pay') {
+      // A payment link has no number of its own: `how` lets the server try the next best thing
+      // (revenue/attribution.ts).
       if (tagLinks)
         send({
           t: 'event',
@@ -653,13 +767,14 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
           p: l.id ? { with: l.who } : { with: l.who, how: 'link' },
           ck: l.id,
         });
-    } else if (behaviorOn) omh(CONTINUED + l.who);
+    } else if (behaviorOn) rt(CONTINUED + l.who);
   }
   const navigation = (w as Window & { navigation?: EventTarget }).navigation;
   if (navigation && navigation.addEventListener)
     navigation.addEventListener('navigate', (ev) =>
       leaving((ev as Event & { destination?: { url?: string } }).destination?.url),
     );
+  // Many AI-built sites open the checkout in a new tab.
   const openTab = w.open;
   if (openTab)
     w.open = function (...a: Parameters<Window['open']>) {
@@ -670,6 +785,9 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       return openTab.apply(w, a);
     };
 
+  // found by itself: a form that went through Which form it is comes from its fields and the words on its
+  // button, never from what is typed. It counts when the page moves on, or the form goes away or is empty
+  // again; one that is refused ("that email is taken") stays as it is.
   type SentForm = { k: Exclude<keyof typeof FOUND_EVENTS, 'checkout'>; p: string; at: number };
   let sentForm: SentForm | null = null;
   function formLook(f: HTMLFormElement, by?: Element | null): FormLook {
@@ -719,10 +837,14 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       },
       true,
     );
+  /**
+   * The page was left while a form was on its way. The next page knows how it went: the same form again means
+   * refused.
+   */
   function formFromLastPage(): void {
     try {
-      const s = JSON.parse(sessionStorage.getItem('omh_f') || 'null') as SentForm | null;
-      sessionStorage.removeItem('omh_f');
+      const s = JSON.parse(sessionStorage.getItem('rt_f') || 'null') as SentForm | null;
+      sessionStorage.removeItem('rt_f');
       if (!s || !FOUND_EVENTS[s.k] || Date.now() - s.at > 6e4) return;
       if (s.p === loc.pathname && Array.from(d.forms).some((f) => shownForm(f) && formKind(formLook(f)) === s.k))
         return;
@@ -730,18 +852,21 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     } catch {}
   }
 
+  // Shopify: each order names the visit it came from, with no theme code A hidden note on the cart, which
+  // Shopify copies onto the order. Only for someone who has something in their cart: asking on any page could
+  // start a cart (and a cookie) for a visitor who never wanted one.
   if ((w as Window & { Shopify?: unknown }).Shopify && tagLinks) {
     const noteCart = () => {
       if (!pid) return;
       fetch('/cart.js')
         .then((r) => r.json())
         .then((cart: { item_count?: number; attributes?: Record<string, string> }) => {
-          const ref = omh.ref!();
-          if (cart.item_count && cart.attributes?.omh_ref !== ref) {
+          const ref = rt.ref!();
+          if (cart.item_count && cart.attributes?.rt_ref !== ref) {
             return fetch('/cart/update.js', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ attributes: { omh_ref: ref } }),
+              body: JSON.stringify({ attributes: { rt_ref: ref } }),
               keepalive: true,
             });
           }
@@ -765,6 +890,8 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     );
   }
 
+  // clicks for the live page view Only which element and where on it. Sent in small groups, so nobody waits
+  // on us.
   let clickQueue: ClickHit[] = [];
   let clicksThisPage = 0;
   let clickTimer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -800,6 +927,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     else if (!clickTimer) clickTimer = setTimeout(sendClicks, 400);
   }
 
+  // behavior signals
   function measureScroll(): void {
     const h = Math.max(d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0);
     const seen = (w.scrollY || d.documentElement.scrollTop) + w.innerHeight;
@@ -822,13 +950,22 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       { passive: true },
     );
 
+    // Rage clicks: 3+ clicks within 800 ms, within ~30 px, that got no answer. Not anger: a triple-click that
+    // selects a paragraph, clicks in a text field, or quick taps the page answers each time (a + button, a
+    // game).
     let burst: Array<{ t: number; x: number; y: number }> = [];
     let rageCounted = false;
     let answered = 0;
     let burstWatch: ReturnType<typeof setTimeout> | undefined;
     const rmo = 'MutationObserver' in w ? new MutationObserver(() => (answered = Date.now())) : null;
+    // Dead clicks: something that looks clickable, but nothing happens within 1 s.
     let mutated = 0;
     const mo = 'MutationObserver' in w ? new MutationObserver(() => (mutated = Date.now())) : null;
+    // Hesitation: moving to something that asks for a decision, pausing on it for 1.5 s+, and moving away
+    // without a click. Longer than 15 s is a parked cursor, not doubt. And a resting cursor with the page
+    // scrolling under it is someone reading, so a scroll just before or during the pause rules it out, as
+    // does switching tabs. The page may also leave the cursor by itself, and then "the cursor left" comes
+    // before "scrolled": so the button must still be there.
     let hoverEl: Element | null = null;
     let hoverStart = 0;
     let hoverClicked = false;
@@ -836,6 +973,8 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     let hoverTop = 0;
     let scrolled = 0;
     w.addEventListener('scroll', () => (scrolled = Date.now()), { passive: true, capture: true });
+    // A link in a menu or a whole card that happens to be a link isn't a decision. A link that reads or looks
+    // like one is.
     const decides = (el: Element): boolean => {
       if (el.matches(marked('cta') + ',input')) return true;
       if (el.matches('[aria-expanded],[aria-haspopup],[aria-pressed],[role=tab]')) return false;
@@ -970,6 +1109,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       onError('Unhandled rejection: ' + (r && r.message ? r.message : String(r)));
     });
 
+    // Web vitals (simplified LCP / CLS / INP).
     try {
       new PerformanceObserver((l) => {
         const last = l.getEntries().pop();
@@ -988,6 +1128,9 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     } catch {}
   }
 
+  // what the owner switched on: the Earth, the live bubble Turned on in the dashboard, shown here: this
+  // script loads them, so there's no second tag to paste. Asked once a minute at most per tab, after the page
+  // has settled, and only what's on comes down.
   function extras(): void {
     if (w.top !== w || sign === DRIVEN) return haveSealer(null);
     const src = new URL(script!.src);
@@ -1012,7 +1155,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       }
     };
     try {
-      const saved = JSON.parse(sessionStorage.getItem('omh_x') || 'null') as {
+      const saved = JSON.parse(sessionStorage.getItem('rt_x') || 'null') as {
         at: number;
         x: { earth?: Extra; live?: Extra; rec?: Rec; id?: Extra };
       } | null;
@@ -1023,7 +1166,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
         .then((r) => (r.ok ? r.json() : {}))
         .then((x: { earth?: Extra; live?: Extra; rec?: Rec; id?: Extra }) => {
           try {
-            sessionStorage.setItem('omh_x', JSON.stringify({ at: Date.now(), x }));
+            sessionStorage.setItem('rt_x', JSON.stringify({ at: Date.now(), x }));
           } catch {}
           use(x);
         })
@@ -1035,6 +1178,7 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     ask(2);
   }
 
+  // sealed recordings: only when the owner turned them on, for the share of visits they chose
   function record(r?: { src: string; key: string; api: string; rate: number; text: string; areas?: unknown }): void {
     if (
       !r ||
@@ -1043,10 +1187,11 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
     )
       return;
     if (d.querySelector('script[src*="/js/rec.js"]')) return;
+    // One choice per visit, kept for its pages: a visit is recorded whole or not at all.
     let pick: string | null = null;
     try {
-      pick = sessionStorage.getItem('omh_rec');
-      if (pick !== '1' && pick !== '0') sessionStorage.setItem('omh_rec', (pick = Math.random() < r.rate ? '1' : '0'));
+      pick = sessionStorage.getItem('rt_rec');
+      if (pick !== '1' && pick !== '0') sessionStorage.setItem('rt_rec', (pick = Math.random() < r.rate ? '1' : '0'));
     } catch {
       return;
     }
@@ -1059,25 +1204,32 @@ type OmhFn = ((name: string, opts?: EventOptions) => void) & {
       tag.setAttribute('data-site', site);
       tag.setAttribute('data-text', r.text === 'hide' ? 'hide' : 'show');
       if (vid) tag.setAttribute('data-vid', vid);
+      // The parts of the app the owner chose not to record: the recorder pauses there.
       if (Array.isArray(r.areas)) tag.setAttribute('data-areas', JSON.stringify(r.areas));
       d.head.appendChild(tag);
     };
+    // After the page has settled, so a recorded visit is never a slower one.
     const idle = (w as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void })
       .requestIdleCallback;
     if (idle) idle(go, { timeout: 4000 });
     else setTimeout(go, 1500);
   }
 
+  // start
   const start = (): void => {
     shown = true;
     resend();
     pageview();
     formFromLastPage();
+    // What the site sent while the page waited unseen belongs to the page view just made.
     for (const p of held.splice(0)) send({ ...p, pid: p.pid || pid });
-    for (const args of queued) omh(...(args as [string, EventOptions?]));
+    for (const args of queued) rt(...(args as [string, EventOptions?]));
     if (d.readyState === 'complete') setTimeout(extras, 800);
     else w.addEventListener('load', () => setTimeout(extras, 800), { once: true });
   };
+  // A page Chrome readies ahead, in case it's opened next (from the address bar, or the site's speculation
+  // rules), runs this script before anyone sees it. Nobody has opened it yet: it counts when it is shown, and
+  // never if it isn't.
   if (!shown) d.addEventListener('prerenderingchange', start, { once: true });
   else start();
 })();

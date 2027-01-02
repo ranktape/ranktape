@@ -25,6 +25,13 @@ import {
 import { lookAgain, readWaiting } from './proofs';
 import { GIVE_UP, nextLook, waiting } from './waiting';
 
+/**
+ * Get found, against stand-ins for Google, the site and DNS that answer the way their references say:
+ * developers.google.com/site-verification/v1/invoking (token, webResource insert), .../webResource/getToken
+ * (FILE and META for SITE, DNS_TXT for INET_DOMAIN), developers.google.com/webmaster-tools/v1/sites/add (PUT
+ * sites/{siteUrl}). Nothing here reaches the real Google, a real site or a real DNS server.
+ */
+
 const page = (url: string, status: number, text = '', finalUrl = url): FetchResult => ({
   status,
   url: finalUrl,
@@ -34,6 +41,7 @@ const page = (url: string, status: number, text = '', finalUrl = url): FetchResu
   redirected: finalUrl !== url,
 });
 
+/** A site: each address answers what the map says, anything else is a 404, and every address asked is noted. */
 function siteAt(map: Record<string, { status: number; text?: string; finalUrl?: string }>) {
   const asked: string[] = [];
   const fetcher: Fetcher = async (url) => {
@@ -48,6 +56,7 @@ const FILE = 'google12cfc68677988bb4.html';
 const META = '-dhsoFQadgDKJR7BsB6bc1j5yfqjUpg_b-1pFjr7o3x';
 const DNS = 'google-site-verification=hW9e1nV4c0E1lbmEtJ3x2T9z';
 
+/** Google: the three tokens, the proof (webResource insert) and adding a property. Every call is written down. */
 function google(
   opts: {
     refuse?: Partial<Record<'FILE' | 'META' | 'DNS_TXT' | 'ANALYTICS' | 'TAG_MANAGER', number>>;
@@ -101,6 +110,7 @@ async function newSite(domain = `found-${Date.now().toString(36)}-${n++}.example
   return createSite({ domain });
 }
 
+/** A site that signed in to Google and was given its three ways to prove it. */
 async function asked(site: Site, extra: Partial<Proof> = {}) {
   const found: Proof = {
     site: `https://${site.domain}/`,
@@ -217,6 +227,7 @@ describe('the Google sign-in for a new site', () => {
     expect(i.config.via).toBe('oauth');
     expect(i.config.property).toBeNull();
     expect(i.config.canSubmit).toBe(true);
+    // The home page moves to www, so that is the address Google is asked about.
     expect(i.config.found).toEqual({
       site: `https://www.${site.domain}/`,
       domain: site.domain,
@@ -230,6 +241,7 @@ describe('the Google sign-in for a new site', () => {
       platform: null,
     });
     expect(after).toEqual([]);
+    // From here on we look for the proof by ourselves (proofs.ts).
     expect(waiting.get(site.id)).toEqual({ asked: 5, looked: 5 });
   });
 
@@ -519,6 +531,7 @@ describe('proving the site and adding it to Search Console', () => {
       false,
     ]);
     expect(after).toEqual([site.id]);
+    // Asked again: it is done, and Google isn't asked again.
     expect((await checkAndVerify(site, { google: g.fetcher, fetcher: live.fetcher, txt: noTxt })).state).toBe(
       'already',
     );
@@ -556,6 +569,7 @@ describe('proving the site and adding it to Search Console', () => {
       'The necessary verification token could not be found on your site.',
     );
     expect((await integrationFor(site.id, 'gsc'))!.config.property).toBeNull();
+    // With the tag in the head as well, the tag is tried after the file and it works.
     const both = siteAt({
       [`${proof.site}${FILE}`]: { status: 200, text: `google-site-verification: ${FILE}` },
       [proof.site]: { status: 200, text: `<head><meta name="google-site-verification" content="${META}"></head>` },
@@ -621,6 +635,7 @@ describe('no sitemap? make one from the real pages', () => {
     );
     expect([b.count, b.left]).toEqual([3, { broken: 1, moved: 1, hidden: 1, unchecked: 0, over: 0 }]);
     expect(b.robotsLine).toBe(`Sitemap: ${o}/sitemap.xml`);
+    // Never opened: what isn't a page of this site.
     expect(live.asked.some((u) => /checkout|settings|style\.css|evil|search/.test(u))).toBe(false);
   });
 
@@ -745,7 +760,9 @@ describe('the four steps', () => {
       line: 'We keep it for you: 38 pages. No file to add.',
     });
     expect(trackOf({ ...base, map: { pages: 1, sent: true } })[0]!.line).toBe('Google has our map of your 1 page.');
+    // An empty map helps nobody.
     expect(trackOf({ ...base, map: { pages: 0, sent: false } })[0]!.state).toBe('next');
+    // The site's own list comes first when it has one.
     expect(
       trackOf({ ...base, sitemap: { ...base.sitemap, found: true, total: 12 }, map: { pages: 38, sent: true } })[0]!
         .line,
@@ -812,6 +829,7 @@ describe('get_found, for the owner AI', () => {
       },
     );
 
+  // Google sign-in is switched on for these, the way a server with GOOGLE_CLIENT_ID has it.
   const had = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET };
   const put = (k: string, v: string | undefined) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
   beforeAll(() => {
@@ -832,6 +850,7 @@ describe('get_found, for the owner AI', () => {
       ['public/k123.txt', 'k123'],
     ]);
     expect(r.robots_txt_line).toBe(`Sitemap: https://${site.domain}/sitemap.xml`);
+    // Google's file comes after the sign-in, so the AI waits for it: one deploy, not two.
     expect(r.then).toContain('Send the owner the link');
   });
 
@@ -852,6 +871,7 @@ describe('get_found, for the owner AI', () => {
     });
     expect(r.files_to_add.map((f) => f.path)).toEqual(['public/k123.txt']);
     expect(r.robots_txt_line).toBeUndefined();
+    // Deployed: it doesn't go looking for a sitemap nobody was asked to add.
     expect((await plan(site, {}, true)).checked?.sitemap).toBeUndefined();
   });
 

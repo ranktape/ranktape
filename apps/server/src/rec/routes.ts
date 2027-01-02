@@ -6,6 +6,11 @@ import { HttpError, readJson } from '../lib/http';
 import { roomIsShort } from '../ops/room';
 import { boxesOf, cleanRecPatch, KEEP_DAYS, partsOf, recordedVisits, recUsage, REC_DEFAULTS } from './rec';
 
+/**
+ * The owner's side of sealed recordings. Only the team: a share link or a public dashboard never reaches
+ * these (auth/guest.ts lets guests read totals only). What comes back is still locked: the owner's browser
+ * opens it.
+ */
 export const recRoutes = new Hono<AppEnv>();
 
 const SESSION_RE = /^[A-Za-z0-9_-]{1,64}$/;

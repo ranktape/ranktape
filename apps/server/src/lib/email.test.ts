@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** What leaves the server when these people are written to, with email switched on and the way out watched. */
 function written(to: string[]): { sent: string[][]; kept: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'omh-email-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rt-email-'));
   const code = `
     const sent = [];
     globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body).to); return new Response('{}'); };

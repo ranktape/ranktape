@@ -3,6 +3,12 @@ import { shortDate as shortMs } from '../../format';
 
 const shortDate = (date: string) => shortMs(Date.parse(`${date}T12:00:00Z`));
 
+/**
+ * The AI shelf: who ChatGPT, Gemini and Google AI Mode named for the questions this site watches, day by day,
+ * as the share of answers that named each product. The site is always the green line, even at zero: that gap
+ * is the story. Others are greys, named at the end of their line, so no name relies on colour alone.
+ */
+
 export interface AiShelfData {
   on: boolean;
   max: number;
@@ -19,6 +25,10 @@ export interface AiShelfData {
 const OTHER_INKS = ['var(--c-mail)', 'var(--c-social)', 'var(--c-direct)', 'var(--prev)'];
 const DAY = 86_400_000;
 
+/**
+ * Every date from the first answer to the last, so a weekly question leaves a gap instead of squeezing the
+ * line.
+ */
 function dateRange(first: string, last: string): string[] {
   const out: string[] = [];
   for (let t = Date.parse(`${first}T00:00:00Z`); t <= Date.parse(`${last}T00:00:00Z`) && out.length < 120; t += DAY)
@@ -48,6 +58,7 @@ export function AiShelfChart({ shelf }: { shelf: AiShelfData }) {
       last: pts[pts.length - 1]?.share ?? 0,
     };
   });
+  // End labels can't sit on top of each other: nudge them apart, keeping their order.
   const labels = [...series].sort((a, b) => b.last - a.last).map((s) => ({ s, top: y(s.last) }));
   for (let i = 1; i < labels.length; i++) labels[i]!.top = Math.max(labels[i]!.top, labels[i - 1]!.top + 12);
   const hover = at !== null ? byDate.get(dates[at]!) : undefined;

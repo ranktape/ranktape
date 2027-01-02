@@ -1,19 +1,44 @@
 import { KEPT, NEVER } from './seen';
 
+/**
+ * A ready-made notice a site shows its visitors, for India's Digital Personal Data Protection Act 2023 and
+ * its Rules. What it must hold (Act s.5, Rule 3): on its own, in plain words, an itemised list of the
+ * personal data and the purpose of each, what the processing makes possible, how to withdraw consent as
+ * easily as it was given, how to use one's rights, and how to complain to the Data Protection Board.
+ *
+ * Every line about data comes from `KEPT` (seen.ts), the list the public "What we can see" page is drawn from
+ * and that seen.test.ts holds to the real tables: a kept thing without a sentence here fails notice.test.ts.
+ * So the notice can't say less, or other, than the code keeps. Retention comes from the same list.
+ *
+ * Not legal advice: the owner reads it once before publishing it (the screen says so).
+ */
+
+/** What changes the notice for one site. */
 interface NoticeFacts {
+  /** the site's address, e.g. shop.example.in */
   site: string;
+  /** who runs it, as the owner types it; the site's name until then */
   owner: string;
+  /** where visitors write for their rights and grievances, as the owner types it */
   contact: string;
+  /** recordings switched on (settings.rec.on) */
   recordings: boolean;
+  /** private pages set (settings.privatePaths) */
   privatePages: boolean;
+  /** a payment company connected */
   payments: boolean;
+  /** PostHog is connected (connect/posthog.ts): its browser id is kept with page views */
   posthog?: boolean;
-  hobby?: boolean;
+  /** the day it was made, e.g. */
   date: string;
 }
 
-type When = 'recordings' | 'private' | 'payments' | 'posthog' | 'hobby';
+type When = 'recordings' | 'private' | 'payments' | 'posthog';
 
+/**
+ * Each kept thing, said to the visitor. `when`: only on a site that has it. `null`: kept, but nothing about a
+ * person (it still has to be decided here, so a new kept thing is never silently left out).
+ */
 export const FOR_VISITORS: Record<string, { name: string; says: string; when?: When } | null> = {
   recordings: {
     name: 'recordings',
@@ -32,11 +57,6 @@ export const FOR_VISITORS: Record<string, { name: string; says: string; when?: W
   aside: {
     name: 'whether your visit was a robot',
     says: 'When many visits together turn out to be one robot, they are taken out of the numbers of {owner} and set aside as they were, so a mistake can be put right.',
-  },
-  waiting: {
-    name: 'visits past the plan of {owner}',
-    says: 'In a month with more visits than the plan of {owner} counts, the ones after that are kept apart, as they came, and out of the numbers.',
-    when: 'hobby',
   },
   arrival: {
     name: 'how your visit arrived',
@@ -94,6 +114,7 @@ export const FOR_VISITORS: Record<string, { name: string; says: string; when?: W
     says: 'If {site} also uses PostHog: the id PostHog gave your browser, kept with the pages you open, so the actions PostHog tells {owner} about (like a sign-up) join the visit that led to them.',
     when: 'posthog',
   },
+  // A number a day, counted in the owner's own database: nothing about any one person reaches us.
   accounts: null,
   payments: {
     name: 'purchases',
@@ -102,6 +123,7 @@ export const FOR_VISITORS: Record<string, { name: string; says: string; when?: W
   },
 };
 
+/** What is never kept, said to the visitor (seen.ts NEVER, in the same order). */
 const NEVER_SAID: Record<string, string> = {
   'IP addresses': 'your IP address',
   'the full browser string': 'the full description your browser sends of itself',
@@ -113,26 +135,30 @@ const NEVER_SAID: Record<string, string> = {
 export interface Notice {
   title: string;
   parts: Array<{ heading: string; lines: string[]; list?: boolean }>;
+  /** a button the site puts under the notice: "Stop counting my visits", and back */
   switchHtml: string;
 }
 
 const fill = (s: string, f: NoticeFacts) => s.replaceAll('{owner}', f.owner).replaceAll('{site}', f.site);
 const days = (n: number) => `${n} days`;
 
+/** The notice for one site, in English. */
 export function indiaNotice(f: NoticeFacts): Notice {
-  const has = (w?: When) =>
-    !w ||
-    (w === 'recordings'
-      ? f.recordings
-      : w === 'private'
-        ? f.privatePages
-        : w === 'posthog'
-          ? Boolean(f.posthog)
-          : w === 'hobby'
-            ? Boolean(f.hobby)
-            : f.payments);
+  const has = (w?: When) => {
+    return (
+      !w ||
+      (w === 'recordings'
+        ? f.recordings
+        : w === 'private'
+          ? f.privatePages
+          : w === 'posthog'
+            ? Boolean(f.posthog)
+            : f.payments)
+    );
+  };
   const kept = KEPT.filter((k) => FOR_VISITORS[k.id] && has(FOR_VISITORS[k.id]!.when));
   const collected = kept.map((k) => fill(FOR_VISITORS[k.id]!.says, f));
+  // How long: the kept things with their own clock, then the rest.
   const timed = new Map<number, string[]>();
   for (const k of kept)
     if (k.days) timed.set(k.days, [...(timed.get(k.days) ?? []), fill(FOR_VISITORS[k.id]!.name, f)]);
@@ -192,12 +218,14 @@ export function indiaNotice(f: NoticeFacts): Notice {
   };
 }
 
-export const SWITCH = `<button type="button" id="omh-off"></button>
-<script>(function(b){var k='omh_ignore';function off(){try{return localStorage.getItem(k)==='true'}catch(e){return false}}function say(){b.textContent=off()?'Count my visits again':'Stop counting my visits'}b.onclick=function(){try{off()?localStorage.removeItem(k):localStorage.setItem(k,'true')}catch(e){}say()};say()})(document.getElementById('omh-off'))</script>`;
+/** The off switch. */
+export const SWITCH = `<button type="button" id="rt-off"></button>
+<script>(function(b){var k='rt_ignore';function off(){try{return localStorage.getItem(k)==='true'}catch(e){return false}}function say(){b.textContent=off()?'Count my visits again':'Stop counting my visits'}b.onclick=function(){try{off()?localStorage.removeItem(k):localStorage.setItem(k,'true')}catch(e){}say()};say()})(document.getElementById('rt-off'))</script>`;
 
 const esc = (s: string): string =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
+/** As plain text, to paste anywhere. */
 export function noticeText(n: Notice): string {
   const out = [n.title, ''];
   for (const p of n.parts) {
@@ -208,6 +236,7 @@ export function noticeText(n: Notice): string {
   return out.join('\n').trim() + '\n';
 }
 
+/** As HTML for the site's own page, every word the owner typed escaped, with the off switch under it. */
 export function noticeHtml(n: Notice): string {
   const body = n.parts
     .map(

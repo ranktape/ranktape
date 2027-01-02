@@ -14,12 +14,13 @@ export const REFUSALS = [
   'unwatched',
   'wrong_site',
   'origin',
-  'plan',
   'error',
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
+/** What the door did with a hit that didn't become a row. */
 export type Outcome = Refusal | 'repeat' | 'ping';
 
+/** In plain words, for the receipt (receipt.ts). */
 export const REFUSAL_WORDS: Record<Refusal, string> = {
   too_big: 'too big to be a hit',
   bad_json: 'not readable',
@@ -36,7 +37,6 @@ export const REFUSAL_WORDS: Record<Refusal, string> = {
   unwatched: 'a part the owner does not watch',
   wrong_site: 'for another site',
   origin: "sent by another site's page",
-  plan: 'over the plan',
   error: 'our error',
 };
 
@@ -55,11 +55,14 @@ interface Book {
   carried: number;
   saved: number;
   lost: number;
+  /** rows this server wrote to the disk, and how many of them came back from it */
   written: number;
   delivered: number;
+  /** rows the disk said it kept, gone when the disk was found empty */
   gone: number;
 }
 
+/** One saved line of the ledger (ClickHouse table `ingest_ledger`, summed per site, hour and kind). */
 export interface LedgerRow {
   site_id: string;
   hour: string;
@@ -83,6 +86,7 @@ export interface Totals {
 }
 
 export interface Balance extends Totals {
+  /** the site-hours that don't add up, worst first (at most 20) */
   off: Array<{ site: string; hour: number; unbalanced: number }>;
 }
 
@@ -105,8 +109,11 @@ const chHour = (hour: number) => new Date(hour).toISOString().slice(0, 19).repla
 
 export class Ledger {
   private books = new Map<string, Book>();
+  /** what changed since the last save, per book key and kind */
   private todo = new Map<string, Map<string, number>>();
+  /** the hour each row in our hands arrived */
   private stamps = new WeakMap<object, number>();
+  /** books that were fully accounted for and folded away */
   private closed: Totals = empty();
 
   private book(site: string, hour: number): Book {
@@ -141,6 +148,7 @@ export class Ledger {
     t.set(kind, (t.get(kind) ?? 0) + n);
   }
 
+  /** A hit that didn't become a row: refused, a repeat, or a ping. */
   hit(site: string, outcome: Outcome, now: number): void {
     const b = this.book(site, hourOf(now));
     b.received++;
@@ -154,6 +162,7 @@ export class Ledger {
     }
   }
 
+  /** A hit the door took: its row goes to the save queue next, in the same moment. */
   taken(site: string, row: object, now: number): void {
     const hour = hourOf(now);
     const b = this.book(site, hour);
@@ -164,6 +173,10 @@ export class Ledger {
     this.stamps.set(row, hour);
   }
 
+  /**
+   * A row entering the save queue. One the door didn't take is the server's own (a sale from a payment
+   * company).
+   */
   rowIn(row: { site_id: string }, now: number): void {
     if (this.stamps.has(row)) return;
     const hour = hourOf(now);
@@ -173,6 +186,7 @@ export class Ledger {
     this.note(b, 'added');
   }
 
+  /** The hour a row in our hands arrived (rows from elsewhere count from now). */
   hourOfRow(row: { site_id: string }, now = Date.now()): number {
     let h = this.stamps.get(row);
     if (h === undefined) {
@@ -198,10 +212,16 @@ export class Ledger {
     this.each(rows, 'lost');
   }
 
+  /** The disk has these rows now. */
   written(rows: Iterable<{ site_id: string }>): void {
     this.each(rows, 'written');
   }
 
+  /**
+   * Rows sent from the disk to ClickHouse, each with the hour it first arrived (undefined: written by an
+   * older version). Rows this server wrote leave the disk's count; rows from before it started come in as
+   * `carried`.
+   */
   fromDisk(rows: Array<{ site_id: string }>, hours: Array<number | undefined>, now: number): void {
     rows.forEach((r, i) => {
       const h = hours[i];
@@ -213,6 +233,10 @@ export class Ledger {
     });
   }
 
+  /**
+   * Lines on the disk that couldn't be read (the machine died while writing them): lost, and they were never
+   * ours.
+   */
   unreadable(n: number, now: number): void {
     if (n <= 0) return;
     const b = this.book('', hourOf(now));
@@ -221,6 +245,7 @@ export class Ledger {
     this.note(b, 'lost', n);
   }
 
+  /** The disk holds nothing: rows it said it kept are not there. Each becomes unbalanced. */
   diskEmpty(): number {
     let gone = 0;
     for (const b of this.books.values()) {
@@ -233,10 +258,12 @@ export class Ledger {
     return gone;
   }
 
+  /** How many rows each book has in memory now, from the rows really held. */
   private inMemory(held: Iterable<{ site_id: string }>): Map<string, number> {
     const mem = new Map<string, number>();
     for (const r of held) {
       const h = this.stamps.get(r);
+      // A row in our hands that never entered the queue can't be: count it where it would be, so it shows.
       const key = r.site_id + '\u0001' + (h ?? -1);
       mem.set(key, (mem.get(key) ?? 0) + 1);
     }
@@ -262,6 +289,10 @@ export class Ledger {
     return unbalanced;
   }
 
+  /**
+   * Everything since this server started, with `held` the rows really in memory (in the queue or on their
+   * way).
+   */
   balance(held: Iterable<{ site_id: string }>): Balance {
     const mem = this.inMemory(held);
     const t: Totals = { ...this.closed, byReason: { ...this.closed.byReason } };
@@ -272,6 +303,7 @@ export class Ledger {
       const u = this.add(t, b, waiting);
       if (u !== 0) off.push({ site: b.site, hour: b.hour, unbalanced: u });
     }
+    // Rows held with no book: never counted in, so they show as below zero.
     for (const [key, n] of mem) {
       t.waiting += n;
       t.unbalanced -= n;
@@ -281,17 +313,20 @@ export class Ledger {
     return { ...t, off: off.slice(0, 20) };
   }
 
+  /** Folds away books from before the last hour whose rows are all saved or lost. Called once an hour. */
   prune(held: Iterable<{ site_id: string }>, now: number): void {
     const mem = this.inMemory(held);
     const before = hourOf(now) - HOUR;
     for (const [key, b] of this.books) {
       if (b.hour >= before || mem.has(key) || b.written - b.delivered - b.gone > 0 || this.todo.has(key)) continue;
+      // One that doesn't add up stays, so it can be found: which site, and which hour.
       if (b.taken + b.added + b.carried - b.saved - b.lost !== 0) continue;
       this.add(this.closed, b, 0);
       this.books.delete(key);
     }
   }
 
+  /** What changed since the last save, as rows to save (their save queue retries them; nothing is kept here). */
   drain(): LedgerRow[] {
     const rows: LedgerRow[] = [];
     for (const [key, kinds] of this.todo) {
@@ -302,6 +337,12 @@ export class Ledger {
     return rows;
   }
 
+  /**
+   * What this server wrote down for one site since its last save, by kind, for the hours in [from, to): a
+   * reader of the saved rows adds it, so a receipt for today is whole to the second. Only the last two days
+   * are looked at, one lookup an hour: the door writes in the current hour, and a save moves everything older
+   * out each hour.
+   */
   unsaved(site: string, from: number, to: number, now = Date.now()): Record<string, number> {
     const out: Record<string, number> = {};
     for (let h = Math.max(hourOf(from), hourOf(now) - 48 * HOUR); h < to && h <= now; h += HOUR) {
@@ -311,6 +352,7 @@ export class Ledger {
     return out;
   }
 
+  /** Tests: everything forgotten. */
   reset(): void {
     this.books.clear();
     this.todo.clear();
@@ -318,4 +360,5 @@ export class Ledger {
   }
 }
 
+/** Visits' rows (the events table) on this server. */
 export const ledger = new Ledger();

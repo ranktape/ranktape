@@ -24,5 +24,6 @@ test('the job for the owner’s AI: a redirect only where there is a page, a que
   expect(job).toContain('/careers (opened 2 times)');
   expect(job).toContain('wait for my answer');
   expect(job).toContain('before you deploy');
+  // Nothing to redirect: it never asks for redirects that don't exist.
   expect(jobFor('acme.com', [row('/careers', null)])).not.toContain('permanent redirect for each');
 });

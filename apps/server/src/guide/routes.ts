@@ -17,6 +17,7 @@ const DAY = 'public, max-age=300, s-maxage=3600';
 guideRoutes.get('/how', (c) => c.html(guidesPage(), 200, { 'Cache-Control': DAY }));
 guideRoutes.get('/how/pictures/:file', (c) => {
   const file = picture(c.req.param('file'));
+  // The name is the picture's own fingerprint, so a copy is good forever.
   return file
     ? c.body(file, 200, {
         'Content-Type': 'image/webp',
@@ -36,6 +37,7 @@ guideRoutes.get('/how/:id', (c) => {
   return g ? c.html(guidePage(g), 200, { 'Cache-Control': DAY }) : c.redirect('/how');
 });
 
+/** What this website already has, when the question is about connecting it. */
 async function already(site: Site, id: string): Promise<string | undefined> {
   if (!id.startsWith('connect-')) return undefined;
   const on = (await listIntegrations(site.id))
@@ -80,6 +82,8 @@ addTools(({ tool, access, sites }) => {
       ...toolArgs.siteArg,
     },
     async (a) => {
+      // On their own website when it is named, or when they have only one. A guide needs none, but a name
+      // that isn't theirs is refused.
       const list = a.site ? [] : await sites();
       const at = a.site || list.length === 1 ? await access(a.site) : null;
       const [g, ...also] = pick(a.question, a.guide);
@@ -103,6 +107,7 @@ addTools(({ tool, access, sites }) => {
           );
         withPicture(answer, data);
       }
+      // The first picture comes along, so the card opens with it; the card asks for the others itself.
       const first = shots.findIndex(Boolean);
       return withCard(answer, {
         says: g.steps.map((s) => s.do),

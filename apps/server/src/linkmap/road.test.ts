@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Link } from './book';
 import { findRoad, holds } from './road';
 
+/** A made-up web, and the shortest way worked out the slow way: every website, one step at a time. */
 class Web {
   out: Uint32Array[];
   constructor(sites: number, seed: number, per: number) {
@@ -64,6 +65,7 @@ describe('the shortest road', () => {
       if (found.sure) expect(found.road ? found.road.length - 1 : null).toBe(slow);
       else cut++;
       if (found.road) {
+        // Up to three links nothing shorter can have been missed: who links to the end was read whole.
         if (found.road.length <= 4) expect(found.sure).toBe(true);
         expect(found.road.length - 1).toBeGreaterThanOrEqual(slow!);
         for (let i = 1; i < found.road.length; i++)
@@ -73,6 +75,7 @@ describe('the shortest road', () => {
     expect(cut).toBeGreaterThan(10);
   });
   test('the website that gives most stands on it, and never one that is to be left out', async () => {
+    // 0 links to 1, 2 and 3; each of them to 9. 1 links to nobody else, so its link says most.
     const web = new Web(10, 1, 0);
     web.out[0] = Uint32Array.of(1, 2, 3);
     web.out[1] = Uint32Array.of(9);
@@ -81,6 +84,7 @@ describe('the shortest road', () => {
     const all = await findRoad(web, web.out[0], 0, 9);
     expect([all.road, all.ways, all.sure]).toEqual([[0, 1, 9], 3, true]);
     expect((await findRoad(web, web.out[0], 0, 9, { skip: async () => new Set([1]) })).road).toEqual([0, 2, 9]);
+    // Which of those who are as near is worth showing is asked for, strongest first.
     let asked: number[] = [];
     expect((await findRoad(web, web.out[0], 0, 9, { last: async (ids) => ((asked = ids), 3) })).road).toEqual([
       0, 3, 9,
@@ -97,6 +101,7 @@ describe('the shortest road', () => {
       sure: true,
       lists: true,
     });
+    // One of them may, and nobody links to that one: too far, and not because of lists.
     const far = await findRoad(web, web.out[0], 0, 5, { skip: async () => new Set([3]) });
     expect([far.road, far.lists]).toEqual([null, undefined]);
   });

@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { PULL_CSS, pullHtml, pullTape, type Pull } from './pull';
 
+/**
+ * Just enough of a page to pull a tape on: a track 360 wide with a hand of 60, and time that we move
+ * ourselves.
+ */
 type On = (e: Record<string, unknown>) => void;
 class Part {
   dataset: Record<string, string> = {};
@@ -54,6 +58,7 @@ function laid(make: typeof pullTape = pullTape, o?: { tap?: boolean }) {
   const at = () => Number.parseFloat(track.vars.get('--pull-out') ?? '0');
   const fire = (type: string, x: number, more: Record<string, unknown> = {}) =>
     hand.on.get(type)!({ type, clientX: x, timeStamp: clock, button: 0, pointerId: 1, detail: 1, ...more });
+  /** Press the hand and drag it to `to` in `ms`, then let go. */
   const drag = (to: number, ms: number, letGo = true) => {
     fire('pointerdown', 30);
     const steps = Math.max(1, Math.round(ms / 16));
@@ -85,6 +90,7 @@ describe('pull the tape to say yes', () => {
     run(1500);
     expect(t.times()).toBe(0);
     expect(t.at()).toBe(0);
+    // It was pulled, so no hint is needed.
     expect(t.press.hidden).toBe(true);
   });
 
@@ -163,6 +169,7 @@ describe('pull the tape to say yes', () => {
     run(1500);
     expect(t.times()).toBe(0);
     expect(t.at()).toBe(0);
+    // For the questions that matter, a press on the slot does nothing at all.
     expect(laid().track.on.has('click')).toBe(false);
   });
 

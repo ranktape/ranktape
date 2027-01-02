@@ -32,9 +32,21 @@ import { integrationFor } from '../revenue/integrations';
 import { addDays, FINAL_READ } from './fresh';
 import { googleWhy, liveSearches, normalizePage, valuePerVisit } from './gsc';
 
+/**
+ * The sieve over a site's own Search Console (packages/shared/src/sift.ts holds the questions). The searches
+ * are read once for the days asked, each is marked with every lens it passes, and after that a press is only
+ * counting.
+ *
+ * Final days only, so an answer doesn't change under the reader. A country or a kind of device isn't in what
+ * we keep, so those are asked of Google itself, there and then, with the owner's own connection.
+ */
+
+/** The most searches looked at for one site, those shown most. Past this each is shown a time or two. */
 export const MOST = 20_000;
+/** What the picture draws. */
 const DOTS = 1_200;
 const GROUPS = 200;
+/** Searches put together into questions: the ones shown most. Nobody reads past two hundred questions. */
 const GROUPED = 2_000;
 const WAYS = 12;
 const SPANS = [28, 90, 480] as const;
@@ -44,12 +56,15 @@ export const spanOf = (days: number | undefined): Span =>
 
 interface Loaded {
   rows: SiftRow[];
+  /** one bit for each lens a search passes, in the order of LENSES */
   bits: Int32Array;
   usual: Usual;
   from: string;
   to: string;
   more: boolean;
+  /** what Google showed in all, the searches it names and the ones it keeps to itself */
   all: { shown: number; clicks: number } | null;
+  /** money a visit from Google brings, by page: only when some of them paid */
   value: Map<string, number>;
   at: number;
 }
@@ -67,7 +82,10 @@ export function bitsOf(rows: SiftRow[], u: Usual): Int32Array {
   return out;
 }
 
+// reading
+
 const KEEP_MS = 10 * 60_000;
+/** Kept in memory over all sites: about 40 MB. */
 const KEEP_ROWS = 150_000;
 const kept = new Map<string, Loaded>();
 function keep(key: string, l: Loaded): Loaded {
@@ -104,6 +122,7 @@ async function fromKept(site: Site, days: Span): Promise<Loaded | null> {
   const key = `${site.id}:${days}:${span.last}`;
   const had = kept.get(key);
   if (had && Date.now() - had.at < KEEP_MS) return had;
+  // Never further back than what Google gave us: the days before the first would read as "not shown".
   const from = addDays(span.last, -(days - 1)) < span.first ? span.first : addDays(span.last, -(days - 1));
   const long = Math.round((Date.parse(span.last) - Date.parse(from)) / 86_400_000) + 1;
   const before = addDays(from, -long);
@@ -163,6 +182,7 @@ async function fromKept(site: Site, days: Span): Promise<Loaded | null> {
     to: span.last,
     more: rows.length > MOST,
     all: all[0] ? { shown: Number(all[0].w_shown), clicks: Number(all[0].w_clicks) } : null,
+    // Ten visits before a page's money says anything about a search.
     value: new Map(
       [...value].filter(([, v]) => v.visits >= 10 && v.revenue > 0).map(([page, v]) => [page, v.revenue / v.visits]),
     ),
@@ -170,6 +190,7 @@ async function fromKept(site: Site, days: Span): Promise<Loaded | null> {
   });
 }
 
+/** Numbers the owner's AI read in Search Console and sent us: one stretch of days, and no page fights to see. */
 async function fromSent(site: Site): Promise<Loaded | null> {
   const d = await searchFor(site);
   if (!d?.queries.length) return null;
@@ -214,6 +235,7 @@ async function fromSent(site: Site): Promise<Loaded | null> {
   };
 }
 
+/** Asked of Google itself: a country or a device. One question to Google each time, kept ten minutes. */
 async function fromGoogle(site: Site, s: Sift, days: Span): Promise<Loaded> {
   const span = await lastFinal(site);
   if (!span)
@@ -287,6 +309,10 @@ async function fromGoogle(site: Site, s: Sift, days: Span): Promise<Loaded> {
   });
 }
 
+/**
+ * The searches a pasted formula keeps. Run by the database, whose formulas are Google's own kind (RE2): the
+ * same yes, the same no, and never a hang.
+ */
 async function formulaKeeps(site: Site, s: Sift, l: Loaded): Promise<Set<string>> {
   const rows = await query<{ w_q: string }>(
     `SELECT DISTINCT query AS w_q FROM ${GSC} WHERE site_id = {site:String} AND query != '' AND date >= {from:Date} AND date <= {to:Date} AND match(query, {re:String}) LIMIT 200000`,
@@ -302,6 +328,8 @@ async function formulaKeeps(site: Site, s: Sift, l: Loaded): Promise<Set<string>
   return new Set(rows.map((r) => r.w_q));
 }
 
+// answering
+
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 async function load(site: Site, s: Sift): Promise<Loaded | null> {
@@ -310,6 +338,7 @@ async function load(site: Site, s: Sift): Promise<Loaded | null> {
   return (await fromKept(site, days)) ?? (await fromSent(site));
 }
 
+/** Which rows stay, by their number. */
 async function sifted(site: Site, s: Sift, l: Loaded): Promise<number[]> {
   const mask = s.lenses.reduce((a, id) => a | bitOf.get(id)!, 0);
   const formula = s.formula ? await formulaKeeps(site, s, l) : null;
@@ -323,6 +352,10 @@ async function sifted(site: Site, s: Sift, l: Loaded): Promise<number[]> {
   return out;
 }
 
+/**
+ * The searches Google named for a site in its last 90 final days, those shown most first; null when Search
+ * Console isn't there.
+ */
 export const searchesOf = async (site: Site): Promise<SiftRow[] | null> => (await fromKept(site, 90))?.rows ?? null;
 
 export async function siftSite(
@@ -422,6 +455,7 @@ export async function siftSite(
   };
 }
 
+/** Two or three searches picked by hand: what they have in common, asked of all the others. */
 export async function siftLike(site: Site, picked: string[], s: Sift = { lenses: [] }): Promise<Sift> {
   const l = await load(site, s);
   const like = l
@@ -444,6 +478,7 @@ export async function siftLike(site: Site, picked: string[], s: Sift = { lenses:
   };
 }
 
+/** What was asked, from an address or an AI: parts, plain words, a formula, or all of them together. */
 export function askedSift(q: { sift?: unknown; say?: string; formula?: string; days?: number }): Sift {
   let s = cleanSift(q.sift) ?? { lenses: [] };
   for (const text of [q.formula, q.say]) if (text?.trim()) s = joined(s, readWords(text).sift);
@@ -452,6 +487,7 @@ export function askedSift(q: { sift?: unknown; say?: string; formula?: string; d
 
 export async function siftAll(all: Site[], s: Sift): Promise<{ sites: SiftedSite[]; without: number }> {
   const out: SiftedSite[] = [];
+  // A workspace that must pay first is closed here too, as it is one website at a time.
   const sites = all;
   let without = 0;
   for (let i = 0; i < sites.length; i += 4)

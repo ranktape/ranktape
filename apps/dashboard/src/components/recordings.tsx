@@ -20,6 +20,7 @@ export interface RecordedVisit {
   path: string;
 }
 
+/** The keys this browser holds for the site, and a way to read them again after one is added. */
 export function useKeys(siteId: string): { keys: OwnerKey[] | null; reload: () => void } {
   const [keys, setKeys] = useState<OwnerKey[] | null>(null);
   const reload = useCallback(() => void keysHere(siteId).then(setKeys), [siteId]);
@@ -27,6 +28,10 @@ export function useKeys(siteId: string): { keys: OwnerKey[] | null; reload: () =
   return { keys, reload };
 }
 
+/**
+ * Paste the key once on a new device. Checked here: a code is turned into its key in this browser and never
+ * sent.
+ */
 export function KeyEntry({
   onAdded,
   expect,
@@ -48,6 +53,7 @@ export function KeyEntry({
       if (!key) return setNote('That isn’t a recording key. It has 13 groups of 4 letters and numbers.');
       await keepKey(site.id, key);
       rememberCode(site.id, code);
+      // An older key is fine: it opens what was recorded before the key changed.
       if (expect && key.publicKey !== expect)
         setNote('Saved. This is an older key: it opens recordings made before your newest key.');
       setCode('');
@@ -79,6 +85,7 @@ export function KeyEntry({
   );
 }
 
+/** One recorded visit: its pages, and the player once a key is here. */
 export function Watch({ session }: { session: string }) {
   const { base, site } = useApp();
   const { keys, reload } = useKeys(site.id);
@@ -116,6 +123,7 @@ export function Watch({ session }: { session: string }) {
   );
 }
 
+/** "Watch this visit", on a visit that was recorded. Nothing at all on one that wasn't. */
 export function WatchVisit({ session }: { session: string }) {
   const { base, site, isShare } = useApp();
   const [open, setOpen] = useState(false);

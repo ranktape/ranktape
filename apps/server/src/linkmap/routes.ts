@@ -19,6 +19,10 @@ import { proofOf } from './proof';
 import { ownRoad } from './roads';
 import { domainView, oneMore } from './watch';
 
+/**
+ * Who links to your rivals and not to you, and how strong that makes a domain, from the public link map
+ * (linkmap.ts, watch.ts).
+ */
 export const linkMapRoutes = new Hono<AppEnv>();
 
 linkMapRoutes.get('/:site/grow/domain', async (c) => {
@@ -26,11 +30,16 @@ linkMapRoutes.get('/:site/grow/domain', async (c) => {
   return c.json(await domainView(site));
 });
 
+/**
+ * The road from Hacker News to this website, as short as its newest link makes it, and which link would
+ * shorten it (roads.ts).
+ */
 linkMapRoutes.get('/:site/grow/domain/road', async (c) => {
   const { site } = await ctx(c);
   return c.json(await roadFor(site));
 });
 async function roadFor(site: Site): Promise<OwnRoad | null> {
+  // An address on nobody's map: the demo's road is kept with it.
   if (site.domain.endsWith('.local')) return library.read<OwnRoad | null>(site.id, 'road', null);
   const v = await domainView(site);
   const young = (v.domain?.found ?? []).filter((f) => f.state === 'there').map((f) => f.host);
@@ -42,11 +51,16 @@ async function roadFor(site: Site): Promise<OwnRoad | null> {
   );
 }
 
+/** The places that link to new websites first, and which of them link here already (first.ts). */
 linkMapRoutes.get('/:site/grow/first-links', async (c) => {
   const { site } = await ctx(c);
   return c.json(await firstFor(site));
 });
 
+/**
+ * Domain Performance: how many people the domain brings by itself, how far that grew, and by which way
+ * (analytics/performance.ts).
+ */
 linkMapRoutes.get('/:site/grow/performance', async (c) => {
   const { site } = await ctx(c);
   return c.json({ ...(await performance(site)), badge: badgeOf(site) });
@@ -78,6 +92,7 @@ async function oneMoreFor(site: Site, typed: string): Promise<OneLink> {
   if (!link) throw new Error(NO_MAP);
   return link;
 }
+/** One link in words for an AI. */
 const said = (l: OneLink) => ({
   one_link_from: {
     site: l.host,
@@ -95,6 +110,7 @@ const said = (l: OneLink) => ({
   },
 });
 
+/** Any website in words for an AI, with one link more when it asks. */
 async function anyFor(typed: string, linkFrom?: string) {
   const site = siteOf(typed);
   if (!site) throw new Error('website: that does not look like a website. Try something like lovable.dev.');

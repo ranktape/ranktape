@@ -2,10 +2,12 @@ import { patientFetch } from '../api';
 import { bareDomain, defaultApp, readProject } from '../project';
 import { bold, CliError, dim, flag, green, has, onOneLine, say, type Args } from '../ui';
 
+/** What GET /api/road and /api/road/closer answer: free, for anybody, without a key. */
 export interface Road {
   from: string;
   to: string;
   stops: Array<{ host: string; place: number | null; gives: number }> | null;
+  /** nothing shorter is on the map; else it is "at most" */
   sure: boolean;
   none?: 'from' | 'to' | 'nobody' | 'lists' | 'far';
   proof?: { url: string; says: string };
@@ -90,6 +92,11 @@ async function ask<T>(path: string): Promise<T> {
   return d;
 }
 
+/**
+ * ranktape road <site> [--from wikipedia.org] [--like rival.com] [--json] The shortest road of links from
+ * Hacker News, or any website, to yours, and who would make it shorter. Asks RankTape's free address: no
+ * account, no key.
+ */
 export async function roadCommand(a: Args): Promise<void> {
   const site = a._[0] ?? readProject().url;
   if (!site) throw new CliError('Which site? Run: ranktape road your-site.com');
@@ -100,6 +107,7 @@ export async function roadCommand(a: Args): Promise<void> {
     .filter(Boolean)
     .map(bareDomain);
   const road = await ask<Road>(`/api/road?${q}`);
+  // Two links is as near as somebody else's link can bring it.
   const near = !!road.stops && road.stops.length <= 3;
   const closer =
     near && !like.length

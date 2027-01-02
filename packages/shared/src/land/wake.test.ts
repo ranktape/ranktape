@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Wake, type Push } from './wake';
 
+/** The mountain's ground on a computer and on a phone (terrain.ts, `theMountain`). */
 const COMPUTER = [150, 118] as const;
 const PHONE = [96, 92] as const;
 const FRAME = 1 / 60;

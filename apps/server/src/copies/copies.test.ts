@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-copies-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-copies-'));
 
 const { createSite, db, getSite, hostAllowed, moveSite } = await import('../db/app');
 const { processHit } = await import('../ingest/collect');
@@ -15,7 +15,7 @@ const CHROME =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const NOW = Date.UTC(2026, 11, 21, 12);
 const tag = (site: string) =>
-  `<html><head><script defer src="https://ranktape.example/js/omh.js" data-site="${site}"></script></head><body>Shop</body></html>`;
+  `<html><head><script defer src="https://ranktape.example/js/rt.js" data-site="${site}"></script></head><body>Shop</body></html>`;
 
 describe('what can be a copy', () => {
   test('a real address can; translations, archives, caches, AMP viewers and local addresses cannot', () => {
@@ -39,8 +39,9 @@ describe('what can be a copy', () => {
     expect(carriesScript(tag('clipfen.com'), { id: 's1', domain: 'clipfen.com' })).toBe(true);
     expect(carriesScript(tag('www.clipfen.com'), { id: 's1', domain: 'clipfen.com' })).toBe(true);
     expect(
-      carriesScript('<script src="/js/omh.js" data-site=s1 defer></script>', { id: 's1', domain: 'clipfen.com' }),
+      carriesScript('<script src="/js/rt.js" data-site=s1 defer></script>', { id: 's1', domain: 'clipfen.com' }),
     ).toBe(true);
+    // A site that moved: its pages, and copies of them, still name the first address.
     expect(
       carriesScript(tag('clipfen.lovable.app'), {
         id: 's1',
@@ -114,6 +115,8 @@ describe('copies of a site', () => {
       if (url.startsWith('https://my-staging.example.dev/')) return { status: 200, text: tag('copysite-test.com') };
       return null;
     });
+    // The page without its query: a copy's address may carry someone's token. (The site's own front page is
+    // opened too, for each one that proved to carry the script: only the owner can make it lead there.)
     expect(opened.filter((u) => new URL(u).hostname !== site.domain).sort()).toEqual([
       'https://clone-shop.example.net/pricing',
       'https://gone.example.io/',
@@ -148,6 +151,7 @@ describe('copies of a site', () => {
   test("the owner's own test address is marked as theirs, and can be undone", async () => {
     expect(await markMine(site.id, 'my-staging.example.dev', true)).toBe(true);
     expect((await copiesOf(site.id)).find((c) => c.host === 'my-staging.example.dev')!.status).toBe('mine');
+    // A later check never turns the owner's own address back into a copy.
     await db.run(
       "UPDATE site_copies SET checked_at = 0, status = 'mine' WHERE site_id = ? AND host = 'my-staging.example.dev'",
       site.id,
@@ -164,6 +168,7 @@ describe('copies of a site', () => {
   });
 });
 
+/** An app made with AI: it starts at the address its host gave it, and its owner buys a domain later. */
 describe('the address changes', () => {
   const free = (n: string) => `${n}.lovable.app`;
   const at = (host: string, path = '/') => `https://${host}${path}`;
@@ -176,6 +181,7 @@ describe('the address changes', () => {
       type: 'pageview',
       ...more,
     });
+  /** Every page answers with this site's tag; `front` is what the site's own first address does. */
   const web =
     (site: Site, front: Partial<{ status: number; url: string; text: string }>, page = tag(site.domain)) =>
     async (url: string) =>
@@ -190,6 +196,7 @@ describe('the address changes', () => {
     const site = await createSite({ domain: free('two-ovens'), timezone: 'UTC' });
     expect(await counts(site, at('twoovens-one.com', '/menu'))).toBe(false);
     visit(site, at('www.twoovens-one.com', '/menu'));
+    // Lovable's own words: the free address redirects (301) to the domain its owner connected.
     await flushCopies(NOW, web(site, { url: at('twoovens-one.com') }));
     expect((await row(site, 'twoovens-one.com'))!.status).toBe('moved');
     expect(hostAllowed(getSite(site.id)!, 'www.twoovens-one.com')).toBe(true);
@@ -223,6 +230,7 @@ describe('the address changes', () => {
       'unverified',
     ]);
     expect(hostAllowed(getSite(site.id)!, 'sixovens.com')).toBe(true);
+    // The first address is asked once a round, however many others there are.
     expect(fronts).toBe(1);
   });
 
@@ -232,6 +240,7 @@ describe('the address changes', () => {
     await flushCopies(NOW, web(site, {}));
     expect((await row(site, 'twoovens-three.com'))!.status).toBe('maybe');
     expect(hostAllowed(getSite(site.id)!, 'twoovens-three.com')).toBe(false);
+    // "Yes, it's mine": its visits count from now on. "No": it is a copy, and stays one.
     expect(await markMine(site.id, 'twoovens-three.com', true)).toBe(true);
     expect(hostAllowed(getSite(site.id)!, 'twoovens-three.com')).toBe(true);
     expect(await markMine(site.id, 'twoovens-three.com', false)).toBe(true);
@@ -279,6 +288,7 @@ describe('the address changes', () => {
     await expect(createSite({ domain: free('six'), teamId: 'someone-else' })).rejects.toThrow('already added');
     await createSite({ domain: 'twoovens-taken.com', teamId: 'someone-else' });
     await expect(moveSite(site.id, 'twoovens-taken.com')).rejects.toThrow('already added');
+    // Moving back gives the first name again, and leaves no trace of itself in the list.
     expect((await moveSite(site.id, free('six'))).settings.movedFrom).toEqual(['twoovens-six.com']);
   });
 });

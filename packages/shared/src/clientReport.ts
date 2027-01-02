@@ -1,18 +1,23 @@
 import type { Racer } from './race';
 
+/** What a maker can leave out. "made" is the line at the foot that says it was made with RankTape. */
 export type ReportPart = 'money' | 'visits' | 'climb' | 'rivals' | 'ai' | 'work' | 'made';
 
 export interface ReportDay {
+  /** YYYY-MM-DD */
   day: string;
   n: number;
+  /** the same day of the period before */
   was: number;
 }
 
 export interface ReportClimb {
   q: string;
+  /** average place over the period before. null: hardly shown then */
   from: number | null;
   to: number;
   clicks: number;
+  /** people a month who search it, when known */
   volume: number | null;
 }
 
@@ -20,6 +25,7 @@ export interface ReportWork {
   id: string;
   day: string;
   what: string;
+  /** what it did, worked out against the site's own quiet days; null while it can't be told */
   verdict: 'helped' | 'hurt' | 'no_change' | 'too_early' | 'too_few';
   said: string;
 }
@@ -33,6 +39,7 @@ export interface ReportFacts {
   from: string;
   to: string;
   days: number;
+  /** clicks from Google. null: Search Console isn't connected. `to` is the last day Google calls final */
   google: {
     clicks: number;
     before: number;
@@ -47,6 +54,7 @@ export interface ReportFacts {
   money: { made: number; before: number; orders: number } | null;
   climb: ReportClimb[];
   rivals: Racer[] | null;
+  /** people who came from an AI's answer, and who AIs named when we asked them */
   ai: {
     people: number;
     before: number;
@@ -62,6 +70,7 @@ export interface ReportStep {
   why: string;
 }
 
+/** What a person wrote on it, and what they chose to leave out. */
 export interface ReportWords {
   note: string;
   by: { name: string; site: string };
@@ -69,16 +78,20 @@ export interface ReportWords {
   hide: ReportPart[];
 }
 
+/** What the client pressed and wrote. */
 export interface ReportReplies {
+  /** by step, when they said go ahead */
   yes: Record<string, number>;
   says: Array<{ at: number; text: string }>;
 }
 
+/** The page a client opens: hidden parts are gone from it, not only out of sight. */
 export interface ClientReport {
   facts: ReportFacts;
   words: Omit<ReportWords, 'hide'>;
   replies: ReportReplies;
   madeAt: number;
+  /** "Made with RankTape" stands at the foot */
   made?: boolean;
 }
 
@@ -106,6 +119,7 @@ export function periodWords(f: Pick<ReportFacts, 'period' | 'to' | 'days'>): str
 
 export type Mood = 'up' | 'down' | 'steady' | 'start';
 
+/** Under this many before, a percentage is noise: 2 to 4 clicks is not "100% more". */
 export const ENOUGH_TO_COMPARE = 30;
 
 export function moodOf(now: number, before: number): Mood {
@@ -114,6 +128,7 @@ export function moodOf(now: number, before: number): Mood {
   return change >= 0.05 ? 'up' : change <= -0.05 ? 'down' : 'steady';
 }
 
+/** The month in one line, and the sentence that proves it. It says a bad month is a bad month. */
 export function reportStory(f: ReportFacts): { mood: Mood; title: string; line: string } {
   const g = f.google;
   const now = g ? g.clicks : f.visits.people;

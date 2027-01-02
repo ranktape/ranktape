@@ -81,6 +81,7 @@ test('it says what was counted, and leaves out what could not be', () => {
 test('first the page you have and lose with, then the page nobody has written', () => {
   const next = nextOnMap(MAP);
   expect([next.rewrite?.question, next.write?.question]).toEqual(['b', 'c']);
+  // Used every time, but for a line, where another page writes half the answer: still something to win.
   expect(nextOnMap([row('a', '/', [1, 1, 1], 0.05, 0.5)]).rewrite?.question).toBe('a');
   expect(nextOnMap([row('a', '/', [1, 1, 1], 0.4)])).toEqual({ rewrite: null, write: null });
 });

@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { PULL_CSS, pullHtml, pullTape, type Pull } from '@ranktape/shared';
 
+/**
+ * Pull the tape to say yes (packages/shared/src/pull.ts): for the few answers that let someone in or can't be
+ * taken back lightly. `onPull` runs when the tape is out. If it returns false (or throws) the answer didn't
+ * go through, and the tape goes back in.
+ */
 export function PullTape({
   say,
   word,

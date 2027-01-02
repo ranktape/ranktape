@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { allowed, byCloudflare, geminiDoor, parseRobots, ruleMatches, trainingWish } from './robots';
 import { stopwatch } from './broken.testing';
 
+/** How the rule used to be matched: turned into a regular expression. Kept here only to compare answers. */
 const old = (rule: string, path: string) =>
   new RegExp(
     '^' +
@@ -48,6 +49,8 @@ describe('robots.txt rules', () => {
   });
 
   test('a rule written to waste our time is answered at once', () => {
+    // As a regular expression, ten stars took six seconds on this address, and every two more took thirty
+    // times longer.
     const rule = '/' + '*a'.repeat(40) + '*b$';
     const path = '/' + 'a'.repeat(400) + 'c';
     const robots = parseRobots(`User-agent: *\nDisallow: ${rule}\n`);
@@ -78,8 +81,10 @@ describe('AI training, and the Gemini app', () => {
     expect(wish('User-agent: usage_ai-training\nDisallow: /')).toBeNull();
     expect(wish('User-agent: __usage_ai-training-more\nDisallow: /')).toBeNull();
     expect(wish('User-agent: GPTBot\nDisallow: /')).toBeNull();
+    // The example in the draft itself: no, but for one folder.
     const draft = 'User-Agent: __usage_ai-training\nDisallow: /\nAllow: /press-kit/';
     expect([wish(draft), wish(draft, '/press-kit/logo')]).toEqual(['no', 'yes']);
+    // One group may name it beside a crawler.
     expect(wish('User-agent: GPTBot\nUser-agent: __usage_ai-training\nDisallow: /')).toBe('no');
   });
 

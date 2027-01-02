@@ -1,3 +1,7 @@
+/**
+ * Where each country sits on a globe, as [latitude, longitude] in whole degrees. Generated from the bundled
+ * outlines.
+ */
 export const COUNTRY_CENTERS: Record<string, [number, number]> = {
   AD: [43, 2],
   AE: [24, 54],

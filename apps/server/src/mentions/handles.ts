@@ -8,8 +8,28 @@ import { labelsOf, readPage } from './domains';
 import { hostLine, workLine } from './line';
 import { hiddenSources } from './hidden';
 
+/**
+ * Your name on platforms: is the site's name taken on GitHub, npm, Bluesky, YouTube and the hosts AI builders
+ * publish on (name.vercel.app…), and is the account there yours?
+ *
+ * Only places that answer clearly are asked, each through its own public door (an API where there is one),
+ * and each proves itself every day: an account we know exists must come back "taken" and a made-up name
+ * "free". A place that fails its own test says "couldn't tell" until it passes again; it never guesses.
+ * Places behind a login (Instagram, TikTok, LinkedIn, X without a paid key) are never guessed either: the
+ * card gives the exact link to open.
+ *
+ * "Yours" needs proof: the account links to the site (a GitHub profile's website, a package's homepage, a
+ * Mastodon link), the Bluesky handle is the site's own domain, or the page there sends people to the site or
+ * runs its script.
+ *
+ * What a name is on a platform doesn't depend on who asks, so each answer is kept once for everyone
+ * (handle_checks) for a week; checks run only when someone opens the card, one question at a time per
+ * platform with a pause.
+ */
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+/** A clear answer is good for a week; "couldn't tell" is tried again after 6 hours. */
 const FRESH_MS = 7 * DAY;
 const RETRY_MS = 6 * HOUR;
 const AT_ONCE = 6;
@@ -22,13 +42,17 @@ interface HandleCheck {
   platform: string;
   name: string;
   state: HandleState;
+  /** the account's own title (display name, package summary, page title) */
   title: string;
+  /** the sites it links to, comma-separated */
   links: string;
   created_at: number | null;
   checked_at: number;
 }
 
 type HandleKind = 'yours' | 'taken' | 'free' | 'unknown' | 'link' | 'checking';
+
+// the network, swappable in tests
 
 export interface Answer {
   status: number;
@@ -37,6 +61,7 @@ export interface Answer {
 }
 interface HandleNet {
   get(url: string, opts?: { headers?: Record<string, string>; maxBytes?: number }): Promise<Answer | null>;
+  /** true: the name exists in DNS; false: it doesn't; null: DNS didn't answer clearly */
   resolves(host: string): Promise<boolean | null>;
 }
 
@@ -70,23 +95,33 @@ const realNet: HandleNet = {
 
 let net: HandleNet = realNet;
 let gapForTests: number | null = null;
+/** Tests answer for the network, with a shorter pause between questions. */
 export function setHandleNet(n: HandleNet | null, gapMs: number | null = null): void {
   net = n ?? realNet;
   gapForTests = n ? gapMs : null;
   health.clear();
 }
 
+// the platforms
+
+/** What a platform said about a name; null when it didn't answer clearly. */
 export type Read = { state: 'taken' | 'free'; title?: string; links?: string[]; created_at?: number | null } | null;
 
 export interface Platform {
   id: string;
   label: string;
+  /** its own address, for the icon */
   home: string;
   group: 'code' | 'social' | 'host';
+  /** where people see the name there */
   page: (name: string) => string;
+  /** a name the platform allows */
   fits: (name: string) => boolean;
+  /** asked and read by us; a platform without it is only linked */
   check?: (name: string, net: HandleNet) => Promise<Read>;
+  /** an account that exists there, for the daily self-test */
   known?: string;
+  /** pause between two questions to it */
   gapMs?: () => number;
 }
 
@@ -94,12 +129,14 @@ const json = (text: string): Record<string, any> | null => {
   try {
     return JSON.parse(text) as Record<string, any>;
   } catch {
+    // A long answer cut at our size limit: the status already said what we need.
     return null;
   }
 };
 const time = (v: unknown): number | null =>
   typeof v === 'string' && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null;
 
+/** An API that answers 200 for a name in use and 404 for a free one. */
 async function byStatus(
   url: string,
   read: (j: Record<string, any>) => Omit<NonNullable<Read>, 'state'>,
@@ -121,15 +158,22 @@ const hostOf = (u: string): string => {
   }
 };
 
+/**
+ * A host that gives each name its own address (name.vercel.app): someone's page there, or the host's "not
+ * found".
+ */
 async function byPage(url: string, missing: (a: Answer) => boolean): Promise<Read> {
   const a = await net.get(url, { maxBytes: 200_000 });
   if (!a) return null;
+  // Only the host's own "not found", at the address asked: a name it sends elsewhere is in use, even when
+  // that other address says "not found" (api.netlify.app goes to Netlify's own API, which answers 404).
   if (missing(a) && hostOf(a.url) === hostOf(url)) return { state: 'free' };
   if (a.status >= 500) return null;
   const page = readPage(a.text);
   return { state: 'taken', title: page.title, links: [a.url, ...page.scripts.split(',')] };
 }
 
+/** A host whose free names don't exist in DNS. */
 async function byDns(host: string): Promise<Read> {
   const r = await net.resolves(host);
   if (r === null) return null;
@@ -154,6 +198,7 @@ export const PLATFORMS: Platform[] = [
     page: (n) => `https://github.com/${n}`,
     fits: (n) => /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/.test(n),
     known: 'torvalds',
+    // 60 an hour without a token, 5,000 with one (docs.github.com, rate limits).
     gapMs: () => (config.githubToken ? 1_000 : 61_000),
     check: (n) =>
       byStatus(
@@ -217,6 +262,7 @@ export const PLATFORMS: Platform[] = [
     page: (n) => `https://hub.docker.com/u/${n}`,
     fits: (n) => /^[a-z0-9]{4,30}$/.test(n),
     known: 'nginx',
+    // A team answers here too: the address moves to /v2/orgs/ (followed).
     check: (n) =>
       byStatus(`https://hub.docker.com/v2/users/${n}/`, (j) => ({
         title: j.full_name || j.orgname || j.username || '',
@@ -235,6 +281,7 @@ export const PLATFORMS: Platform[] = [
     async check(n) {
       const read = (j: Record<string, any>) => ({ title: j.fullname || '' });
       const user = await byStatus(`https://huggingface.co/api/users/${n}/overview`, read);
+      // People and teams are kept apart: a name is free only when neither has it.
       return user?.state === 'free' ? byStatus(`https://huggingface.co/api/organizations/${n}/overview`, read) : user;
     },
   },
@@ -244,6 +291,7 @@ export const PLATFORMS: Platform[] = [
     home: 'bsky.app',
     group: 'social',
     page: (n) => `https://bsky.app/profile/${n.includes('.') ? n : `${n}.bsky.social`}`,
+    // A bsky.social name has 3 to 18 characters; a domain of its own is checked as it is.
     fits: (n) => (n.includes('.') ? isPublicDomain(n) : /^[a-z0-9](?:[a-z0-9-]{1,16}[a-z0-9])$/.test(n)),
     known: 'atproto',
     async check(n) {
@@ -284,6 +332,7 @@ export const PLATFORMS: Platform[] = [
     fits: (n) => /^[a-z0-9._-]{3,30}$/.test(n),
     known: 'YouTube',
     async check(n) {
+      // The page of a channel is megabytes long: its start says enough.
       const a = await net.get(`https://www.youtube.com/@${n}`, { maxBytes: 80_000 });
       if (!a) return null;
       if (a.status === 404) return { state: 'free' };
@@ -367,6 +416,7 @@ export const PLATFORMS: Platform[] = [
     page: (n) => `https://${n}.lovable.app`,
     fits: label63,
     known: 'docs',
+    // An unfinished project also answers 404, with its own title: only "Project not found" is free.
     check: (n) =>
       byPage(
         `https://${n}.lovable.app/`,
@@ -406,9 +456,17 @@ export const PLATFORMS: Platform[] = [
 ];
 const BY_ID = new Map(PLATFORMS.map((p) => [p.id, p]));
 
+// each platform proves itself
+
+/** One question at a time to each platform, with its pause. */
 const inLine = hostLine((id) => gapForTests ?? BY_ID.get(id)?.gapMs?.() ?? 1_000);
 const ask = (p: Platform, name: string): Promise<Read> => inLine(p.id, () => p.check!(name, net));
 
+/**
+ * One question to one platform, in its line with its pause, without the daily self-test or the shared store:
+ * for the weekly accuracy job (accuracy.ts), which needs each platform's own answer, right or wrong. null: no
+ * clear answer.
+ */
 export async function askHandle(platform: string, name: string): Promise<Read> {
   const p = BY_ID.get(platform);
   if (!p?.check || !p.fits(name)) return null;
@@ -419,6 +477,10 @@ export async function askHandle(platform: string, name: string): Promise<Read> {
 
 const health = new Map<string, { ok: boolean; at: number; pending?: Promise<boolean> }>();
 
+/**
+ * Today's self-test: the known account comes back taken and a made-up name free. Passing holds a day, failing
+ * an hour.
+ */
 export async function healthy(p: Platform, now = Date.now()): Promise<boolean> {
   const h = health.get(p.id);
   if (h?.pending) return h.pending;
@@ -439,10 +501,13 @@ export async function healthy(p: Platform, now = Date.now()): Promise<boolean> {
   return pending;
 }
 
+/** Hosts the account links to, from its links and texts ("https://www.example.com/x", "example.com"). */
 export function hostsIn(values: unknown[]): string[] {
   const out = new Set<string>();
   for (const v of values) {
     if (typeof v !== 'string') continue;
+    // A host after "https://" or standing on its own: never a piece of a path (github.com/a/b.git) or an
+    // email.
     for (const m of v
       .toLowerCase()
       .matchAll(/(?:https?:\/\/|(?<![\w.@/-]))((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?![a-z0-9-])/g))
@@ -451,6 +516,7 @@ export function hostsIn(values: unknown[]): string[] {
   return [...out].slice(0, 12);
 }
 
+/** Asks one platform about one name. Never throws: "couldn't tell" is an answer. */
 export async function checkHandle(platform: string, name: string, now = Date.now()): Promise<HandleCheck> {
   const row: HandleCheck = {
     platform,
@@ -477,6 +543,8 @@ export async function checkHandle(platform: string, name: string, now = Date.now
   return row;
 }
 
+// the line of names to check
+
 async function save(r: HandleCheck): Promise<void> {
   await db.run(
     `INSERT INTO handle_checks (platform, name, state, title, links, created_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -501,7 +569,10 @@ const line = workLine({
     await save(await checkHandle(platform, name));
   },
 });
+/** Tests: wait until the line is empty. */
 export const drainHandles = line.drain;
+
+// one site's card
 
 export interface HandleRow {
   platform: string;
@@ -528,6 +599,10 @@ interface HandlesView {
   free: number;
 }
 
+/**
+ * The names a site's card looks at: each name once on every platform it fits, and the site's own domain on
+ * Bluesky.
+ */
 export function handleList(names: string[], domain: string): Array<{ platform: Platform; name: string }> {
   const labels = [...new Set(names.map((n) => labelsOf(n)[0]).filter((l): l is string => !!l))].slice(0, 2);
   const out = labels.flatMap((name) => PLATFORMS.filter((p) => p.fits(name)).map((platform) => ({ platform, name })));
@@ -538,6 +613,7 @@ export function handleList(names: string[], domain: string): Array<{ platform: P
 
 const NONE: ReadonlySet<string> = new Set();
 
+/** What one name on one platform is to this site. */
 export function kindFor(
   p: Platform,
   name: string,
@@ -547,10 +623,12 @@ export function kindFor(
   hidden: ReadonlySet<string> = NONE,
 ): HandleKind {
   if (mark === 'mine') return 'yours';
+  // Not asked, or under 95% right this week (accuracy.ts): only the link, to check by hand.
   if (!p.check || hidden.has(p.id)) return 'link';
   if (!c) return 'checking';
   if (c.state !== 'taken') return c.state;
   const host = siteHost(domain);
+  // A Bluesky handle that is the site's domain can only be set by whoever controls that domain.
   if (p.id === 'bluesky' && name === host) return 'yours';
   if (c.links.split(',').some((h) => h === host || h.endsWith(`.${host}`))) return 'yours';
   return 'taken';
@@ -567,6 +645,8 @@ export async function handlesView(site: Site, now = Date.now()): Promise<Handles
   const hidden = await hiddenSources(now);
   const asked = list.filter((l) => l.platform.check && !hidden.has(l.platform.id));
   const [checks, marks] = await Promise.all([
+    // By name (indexed): a few names, each on every platform; the rows of names not asked here are left out
+    // below.
     asked.length
       ? db.all<HandleCheck>('SELECT * FROM handle_checks WHERE name = ANY(?::text[])', [
           ...new Set(asked.map((l) => l.name)),
@@ -620,6 +700,7 @@ export async function handlesView(site: Site, now = Date.now()): Promise<Handles
   };
 }
 
+/** Every platform and name this site's card shows: the only ones a mark may name. */
 export async function siteHandles(site: Site): Promise<Array<{ platform: string; name: string }>> {
   return handleList(
     (await siteNames(site)).map((n) => n.name),

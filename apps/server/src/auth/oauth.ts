@@ -14,8 +14,14 @@ import { DEMO_EMAIL, roleIn, teamsForUser, type KeyScope } from './accounts';
 import type { AppEnv } from './middleware';
 import { issueTokens, revokeToken, rotateRefresh } from './oauth-store';
 
+/**
+ * An AI app checks that every answer names the address it started from. Apps added before the move started
+ * from the old one (lib/address.ts), so each of these takes the address: `base` is what the request came to,
+ * or what its `resource` says.
+ */
 export const MCP_RESOURCE = (base = config.appUrl) => `${base}/mcp`;
 export const RESOURCE_METADATA_URL = (base = config.appUrl) => `${base}/.well-known/oauth-protected-resource/mcp`;
+/** The address an app named in `resource`, when it's one of ours: now, or before the move. null: not ours. */
 function startedFrom(resource: string | undefined): string | null {
   if (!resource) return config.appUrl;
   const base = resource.replace(/\/+$/, '').replace(/\/mcp$/, '');
@@ -70,9 +76,11 @@ function validRedirect(uri: string): boolean {
   if (BLOCKED_SCHEMES.has(scheme)) return false;
   if (scheme === 'https') return true;
   if (scheme === 'http') return LOOPBACK.has(u.hostname);
+  // Native apps (cursor://, vscode://, com.example.app:/…).
   return /^[a-z][a-z0-9+.-]*$/.test(scheme);
 }
 
+/** Exact match, except that loopback redirects may use any port (RFC 8252 §7.3). */
 function redirectMatches(registered: string[], uri: string): boolean {
   if (registered.includes(uri)) return true;
   let u: URL;
@@ -109,6 +117,7 @@ function rowToClient(r: ClientRow): Client {
   };
 }
 
+/** Client ID metadata document: the client_id is an https URL that serves the client's details. */
 async function loadCimd(url: string): Promise<Client | null> {
   const row = await db.get<ClientRow>('SELECT * FROM oauth_clients WHERE client_id = ?', url);
   if (row && (row.fetched_at ?? 0) > Date.now() - 86_400_000) return rowToClient(row);
@@ -138,6 +147,7 @@ async function loadCimd(url: string): Promise<Client | null> {
     );
     return { client_id: url, name, redirect_uris: uris, kind: 'cimd', auth_method: 'none', secret_hash: null };
   } catch (e) {
+    // What we read the day before still stands in, if we have it.
     tell("[oauth] reading an app's sign-in details", url, e);
     return row ? rowToClient(row) : null;
   }
@@ -150,6 +160,7 @@ export async function loadClient(clientId: string): Promise<Client | null> {
   return row ? rowToClient(row) : null;
 }
 
+/** Dynamic client registration (RFC 7591). */
 async function registerClient(
   input: Record<string, unknown>,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -185,8 +196,8 @@ async function registerClient(
       },
     };
   }
-  const clientId = 'omhc_' + randomToken(16);
-  const secret = method === 'none' ? null : 'omhcs_' + randomToken(32);
+  const clientId = 'rtc_' + randomToken(16);
+  const secret = method === 'none' ? null : 'rtcs_' + randomToken(32);
   const name =
     String(input.client_name || 'AI app')
       .replace(/[\u0000-\u001f]/g, '')
@@ -222,6 +233,7 @@ function pkceS256(verifier: string): string {
   return new Bun.CryptoHasher('sha256').update(verifier).digest('base64url');
 }
 
+/** Purge expired codes and registered apps that were never used (called from the hourly cleanup). */
 export async function purgeOAuth(now = Date.now()): Promise<void> {
   await db.run('DELETE FROM oauth_codes WHERE expires_at < ?', now - 86_400_000);
   await db.run(
@@ -235,6 +247,8 @@ export async function purgeOAuth(now = Date.now()): Promise<void> {
     now - 7 * 86_400_000,
   );
 }
+
+// Metadata (public, CORS-open)
 
 function protectedResourceMetadata(base = config.appUrl) {
   return {
@@ -279,6 +293,8 @@ wellKnownRoutes.get('/oauth-protected-resource/mcp', (c) => c.json(protectedReso
 wellKnownRoutes.get('/oauth-authorization-server', (c) => c.json(authServerMetadata(cameTo(c)), 200, cors));
 wellKnownRoutes.get('/oauth-authorization-server/*', (c) => c.json(authServerMetadata(cameTo(c)), 200, cors));
 
+// Endpoints
+
 async function readParams(c: Context): Promise<Record<string, string>> {
   const ct = c.req.header('content-type') || '';
   const text = await c.req.text();
@@ -298,6 +314,7 @@ function tokenError(c: Context, error: string, description: string, status: 400 
   return c.json({ error, error_description: description }, status, { ...cors, 'Cache-Control': 'no-store' });
 }
 
+/** Client authentication at the token endpoint (public clients send only their client_id). */
 async function authClient(c: Context, p: Record<string, string>): Promise<Client | null> {
   let id = p.client_id;
   let secret = p.client_secret;
@@ -354,6 +371,7 @@ oauthRoutes.post('/token', async (c) => {
     }>('SELECT * FROM oauth_codes WHERE code_hash = ?', sha256Hex(p.code || ''));
     if (!row || row.client_id !== client.client_id) return tokenError(c, 'invalid_grant', 'Unknown authorization code');
     if (row.used_at) {
+      // A replayed code: revoke whatever it produced.
       if (row.family)
         await db.run(
           'UPDATE oauth_tokens SET revoked_at = ? WHERE family = ? AND revoked_at IS NULL',
@@ -400,6 +418,8 @@ oauthRoutes.post('/revoke', async (c) => {
   return c.body(null, 200, cors);
 });
 
+// authorize (consent screen)
+
 interface AuthRequest {
   client: Client;
   redirectUri: string;
@@ -407,6 +427,7 @@ interface AuthRequest {
   challenge: string;
   scope: KeyScope;
   resource: string;
+  /** the address the app started from, which the answer must name */
   issuer: string;
 }
 
@@ -490,6 +511,10 @@ function appLabel(client: Client): string {
   return `${esc(client.name)}`;
 }
 
+/**
+ * The app's own web address, when it proved it by publishing its details there. A name alone is only what it
+ * calls itself.
+ */
 const provenHost = (client: Client): string =>
   client.kind === 'cimd' ? `<p class="host">${esc(new URL(client.client_id).hostname)}</p>` : '';
 
@@ -522,6 +547,8 @@ oauthRoutes.get('/authorize', async (c) => {
   const next = here.pathname + here.search;
 
   if (!p || p.kind !== 'user') {
+    // Email first. Google after it, and while Google is still checking us (config.google.checked) the page
+    // says so before it does.
     const google = googleEnabled()
       ? `<div class="or">or</div><a class="btn quiet" href="/api/auth/google?next=${encodeURIComponent(next)}">Continue with Google</a>${config.google.checked ? '' : '<p class="foot">Google is still checking RankTape, so it may show a warning first. Your email works right away.</p>'}`
       : '';
@@ -570,6 +597,7 @@ six.addEventListener('input',async()=>{const v=six.value.replace(/\\D/g,'');if(v
   })
     .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
     .join('');
+  // One workspace: nothing to choose, so it is said, not asked.
   const team =
     teams.length === 1
       ? `<input type="hidden" name="team_id" value="${esc(teams[0]!.id)}"><div class="one">${esc(teams[0]!.name)}</div>`

@@ -7,6 +7,7 @@ import { GA4_MONTHS, ga4Properties, matchGa4, readGa4Span, syncGa4 } from './ga4
 const site = { id: 's1', domain: 'example.com' } as Site;
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
 
+/** Google Analytics, with one row per report for any month that has data. */
 function analytics(monthsWithData: (month: string) => boolean) {
   const asked: string[] = [];
   const ask: Ask = async (url, init) => {
@@ -110,6 +111,7 @@ describe('reading', () => {
     });
     expect(r.backfillDone).toBe(true);
     expect(r.backTo).toBe('2026-07');
+    // today's days, then Nov, Oct, Sep, and the two empty ones
     expect(asked).toEqual(['2026-11-03', '2026-11-01', '2026-10-01', '2026-09-01', '2026-08-01', '2026-07-01']);
     expect(done).toEqual([1, 2, 3, 4, 5]);
   });

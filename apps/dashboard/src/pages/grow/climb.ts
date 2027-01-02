@@ -1,3 +1,7 @@
+/**
+ * The way up: your icon hops from step to step until it stands on yours. It is a child of its own step, so it
+ * stands right without any of this, and stays right when the window changes.
+ */
 const HOP = 230;
 const OVER = 16;
 
@@ -11,6 +15,7 @@ export function climb(
   if (still || from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const blocks = [...stairs.querySelectorAll<HTMLElement>('.stair-block')];
   let moving: Animation | undefined;
+  // Not before somebody can see it.
   const seen = new IntersectionObserver(
     (e) => {
       if (!e.at(-1)!.isIntersecting) return;

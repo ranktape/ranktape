@@ -26,6 +26,12 @@ import { CopyPrompt } from './shared';
 import { Stairs } from './Stairs';
 import { BTN, BTN_QUIET, Chevron, MAPS_OFF, ShowAll } from './trafficKit';
 
+/**
+ * Rewind: what the ones you'd like to catch had when they were as old as you are now. Read from old public
+ * copies of the web, so it works for any website, from its first day. One line stands at your age; drag it
+ * and the years go by.
+ */
+
 interface Other {
   host: string;
   name: string;
@@ -74,6 +80,7 @@ function PageLink({ url }: { url: string }) {
   );
 }
 
+/** The month it started, when we got it wrong. */
 function StartMonth({ v, onDone }: { v: View; onDone: (v: View) => void }) {
   const { base, canEdit } = useApp();
   const [open, setOpen] = useState(false);
@@ -106,7 +113,7 @@ function StartMonth({ v, onDone }: { v: View; onDone: (v: View) => void }) {
             aria-label="Month"
             value={month}
             onChange={(e) => setMonth(e.target.value)}
-            className="omh-field h-12 w-full bg-hover px-4 text-[17px]"
+            className="rt-field h-12 w-full bg-hover px-4 text-[17px]"
           >
             {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((m) => (
               <option key={m} value={m}>
@@ -118,7 +125,7 @@ function StartMonth({ v, onDone }: { v: View; onDone: (v: View) => void }) {
             aria-label="Year"
             value={year}
             onChange={(e) => setYear(e.target.value)}
-            className="omh-field h-12 w-full bg-hover px-4 text-[17px]"
+            className="rt-field h-12 w-full bg-hover px-4 text-[17px]"
           >
             {Array.from({ length: 25 }, (_, i) => String(now.getFullYear() - i)).map((y) => (
               <option key={y}>{y}</option>
@@ -135,6 +142,7 @@ function StartMonth({ v, onDone }: { v: View; onDone: (v: View) => void }) {
   );
 }
 
+/** Any website, by typing its address. */
 function AddSite({ onDone, big }: { onDone: (v: View) => void; big?: boolean }) {
   const { base } = useApp();
   const [text, setText] = useState('');
@@ -184,6 +192,7 @@ function AddSite({ onDone, big }: { onDone: (v: View) => void; big?: boolean }) 
   );
 }
 
+/** Being read: the months go by while the old copies are opened. */
 function Reading({ list }: { list: Other[] }) {
   return (
     <ul className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
@@ -218,6 +227,7 @@ function Reading({ list }: { list: Other[] }) {
   );
 }
 
+/** One thing a site can build: who made it, and at what age. */
 function MoveRow({
   m,
   v,
@@ -236,6 +246,7 @@ function MoveRow({
   const { site } = useApp();
   const [open, setOpen] = useState(false);
   const had = m.who.filter((w) => w.age <= at).length;
+  // You among them, so nobody stands on anybody.
   const row = useMemo(
     () =>
       [
@@ -336,6 +347,7 @@ function MoveRow({
   );
 }
 
+/** Every thing they built, one track each, with one line standing at an age. */
 function Board({ v, at, setAt }: { v: View; at: number; setAt: (n: number) => void }) {
   const [all, setAll] = useState(false);
   if (v.off)
@@ -412,6 +424,7 @@ function Board({ v, at, setAt }: { v: View; at: number; setAt: (n: number) => vo
   );
 }
 
+/** One website's own story, at the age the line stands on. */
 function Story({ v, at, onDone }: { v: View; at: number; onDone: (v: View) => void }) {
   const { base, canEdit } = useApp();
   if (v.off)
@@ -438,6 +451,7 @@ function Story({ v, at, onDone }: { v: View; at: number; onDone: (v: View) => vo
   const said = then.words && saysOf(then.words, t.site);
   const parts = t.parts.filter((p) => p.kind !== 'about' && p.kind !== 'press');
   const cut = parts.findIndex((p) => p.age > at);
+  // All it had by then, and the few things it made next; the rest is a press away.
   const next = all ? parts.length : (cut < 0 ? parts.length : cut) + 5;
   const rows = parts.slice(0, next).map((p, i) => ({ p, here: i === cut }));
   return (
@@ -501,6 +515,7 @@ function Story({ v, at, onDone }: { v: View; at: number; onDone: (v: View) => vo
   );
 }
 
+/** How many of its pages were known by the age the line stands on, or when the first of them was seen. */
 function Pages({ p, at }: { p: RewindPart; at: number }) {
   const n = by(p.grew, Math.max(at, p.age)) ?? 1;
   return (
@@ -529,6 +544,7 @@ const Here = ({ at, you }: { at: number; you: boolean }) => (
   </div>
 );
 
+/** The one thing, said once and big. */
 function Answer({ v, onDone }: { v: View; onDone: (v: View) => void }) {
   const { site, canEdit } = useApp();
   const told = v.others.flatMap((o) => (o.tape ? [{ host: o.host, name: o.name, age: o.tape.age }] : []));
@@ -615,6 +631,7 @@ export function Rewind() {
   const [moved, setMoved] = useState<number | null>(null);
   useEffect(() => setGiven(null), [q.data]);
 
+  // Told while the copies are opened, many times a second: looked at once a second.
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const look = () => {
     soon.current ??= setTimeout(() => {
@@ -628,6 +645,7 @@ export function Rewind() {
   });
   const v = given ?? q.data;
   const reading = v ? v.front.is === 'reading' || v.others.some((o) => o.is === 'reading') : false;
+  // Without the live line (a proxy that keeps it back), it is still looked at.
   useEffect(() => {
     if (!reading) return;
     const t = setInterval(q.reload, 4000);

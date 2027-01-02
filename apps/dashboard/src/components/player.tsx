@@ -6,6 +6,13 @@ import { getJSON } from '../api';
 import { Icon } from './icons';
 import { Seg, Spinner } from './ui';
 
+/**
+ * Watching one recorded visit. Everything is opened here, in the owner's browser, with their key: the server
+ * sends locked boxes. The page is rebuilt in a frame that runs none of its scripts (rrweb's own sandbox,
+ * scripts never on). Each page load is its own recording; the row of pages under the picture moves between
+ * them.
+ */
+
 export interface RecordedPart {
   part: string;
   started: string;
@@ -21,6 +28,10 @@ type Opened = { events: Ev[]; missing: number } | { wrongKey: true };
 const FULL_SNAPSHOT = 2;
 const META = 4;
 
+/**
+ * Open a page load's boxes with any key kept here. A box that won't open is skipped; none opening means
+ * another key.
+ */
 async function openPart(
   base: string,
   session: string,
@@ -54,6 +65,7 @@ async function openPart(
   }
   if (!key) return { wrongKey: true };
   events.sort((a, b) => a.timestamp - b.timestamp);
+  // A replay starts from a full picture of the page: anything before the first one can't be drawn.
   const first = events.findIndex((e) => e.type === FULL_SNAPSHOT);
   if (first < 0) return { events: [], missing };
   const meta = events
@@ -96,6 +108,7 @@ export default function Player({
   const player = useRef<Replayer | null>(null);
   const part = parts[at];
 
+  // Open the page load that's chosen.
   useEffect(() => {
     if (!part) return;
     let live = true;
@@ -109,6 +122,7 @@ export default function Player({
     };
   }, [base, session, domain, part, keys]);
 
+  // Draw it.
   useEffect(() => {
     const root = stage.current;
     if (!root || !opened || 'wrongKey' in opened || opened.events.length < 2) return;
@@ -138,10 +152,13 @@ export default function Player({
       r.destroy();
       player.current = null;
     };
+    // speed and skip are changed on the running player below, without starting again eslint-disable-next-line
+    // react-hooks/exhaustive-deps
   }, [opened]);
 
   useEffect(() => player.current?.setConfig({ speed, skipInactive: skip }), [speed, skip]);
 
+  // The recorded screen, made to fit the room there is.
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -151,6 +168,8 @@ export default function Player({
     window.addEventListener('resize', measure);
     return () => (ro.disconnect(), window.removeEventListener('resize', measure));
   }, []);
+  // As wide as the room, and never so tall that the controls fall off the screen. The window keeps room for
+  // the title, the row of pages and the controls.
   const tallest = Math.max(
     200,
     Math.min(640, (typeof window === 'undefined' ? 900 : window.innerHeight) - (parts.length > 1 ? 440 : 390)),
@@ -173,6 +192,7 @@ export default function Player({
     else r.play(now >= total - 50 ? 0 : now);
     setPlaying(!playing);
   };
+  // Space plays and pauses, like any video, unless a field or button has the keys.
   const toggleNow = useRef(toggle);
   toggleNow.current = toggle;
   useEffect(() => {
@@ -222,7 +242,7 @@ export default function Player({
         className="relative cursor-pointer overflow-hidden rounded-2xl bg-hover"
         style={{ height: size ? Math.round(size.height * scale) : 360 }}
       >
-        <div ref={stage} className="omh-replay" />
+        <div ref={stage} className="rt-replay" />
         {(!opened || error || 'wrongKey' in opened || opened.events.length < 2) && (
           <div className="absolute inset-0 grid place-items-center px-6 text-center text-[16px] text-ink-2">
             {error ? (
@@ -259,7 +279,7 @@ export default function Player({
           value={Math.min(now, total)}
           onChange={(e) => seek(Number(e.target.value))}
           aria-label="Where in the recording"
-          className="omh-range min-w-[140px] flex-1"
+          className="rt-range min-w-[140px] flex-1"
           style={{ ['--at' as string]: `${total ? (Math.min(now, total) / total) * 100 : 0}%` }}
         />
         <Seg role="radiogroup" aria-label="Speed">

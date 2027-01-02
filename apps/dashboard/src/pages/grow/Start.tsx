@@ -20,6 +20,12 @@ import { RunCard } from './Run';
 import { WeekStrip } from './Week';
 import type { GrowData, GrowTab } from './types';
 
+/**
+ * Grow's first page: the one thing for today, the week's job, the loop, and what is left to set up. Every row
+ * is live and opens its place. The other places of Grow stand in the menu above it, so they aren't listed
+ * here a second time.
+ */
+
 type Where = { tab: GrowTab } | { view: 'audit' | 'seo' | 'crawls' };
 
 interface Platform {
@@ -50,6 +56,8 @@ export function StartTab({ d, onTest, testing = false }: { d: StartData; onTest?
   const stops = checkout.data?.check?.steps ?? [];
   const passed = stops.filter((s) => s.state === 'pass').length;
   const readsOn = Boolean(d.reads?.at && Date.now() - d.reads.at < 14 * 86_400_000) || d.reads?.tested === true;
+  // A site that didn't open for us is told so once, on its test. A zero on the other lines would say more
+  // than we know.
   const shut = Boolean(report) && scoreOf(report) === null;
   const map = d.sitemap?.state === 'done' ? d.sitemap : null;
   const listed = map?.google?.listed ?? 0;
@@ -100,6 +108,7 @@ export function StartTab({ d, onTest, testing = false }: { d: StartData; onTest?
       done: stops.length > 0 && passed === stops.length,
       where: { tab: 'checkout' },
     },
+    // No score either: zero would be a mark for something nobody has read.
     {
       key: 'test',
       label: 'Full test',
@@ -110,7 +119,11 @@ export function StartTab({ d, onTest, testing = false }: { d: StartData; onTest?
   ];
   const done = setup.filter((s) => s.done).length;
   const [all, setAll] = useState(false);
+  // What is done is folded away: what is left is the list.
   const shown = all ? setup : setup.filter((s) => !s.done);
+  // A road of empty stations says little to somebody who has just come: first what to set up, then the road.
+  // Decided as the page opens: a run ticks steps off by itself, and the cards must not change places
+  // meanwhile.
   const [young] = useState(done < setup.length / 2);
   const today = { key: 'today', label: 'Today', icon: 'moon', body: <NightCard /> };
   const loop = {
@@ -183,12 +196,19 @@ export function StartTab({ d, onTest, testing = false }: { d: StartData; onTest?
   );
 }
 
+/**
+ * The owner's AI, first on the page: everything else in Grow is work it can do. Not connected yet: pick the
+ * app, one press, and this card changes by itself the moment the AI signs in. Connected: one quiet line.
+ */
 function YourAi() {
   const { base, me, canEdit, isDemo, isShare } = useApp();
   const [app, setApp] = useState<AiApp>('claude');
+  // Looked at every 10 s only while nothing is connected, so the card flips the moment an AI signs in.
   const [every, setEvery] = useState<number | undefined>(10_000);
   const who = useData<{ agents?: Agent[] }>(canEdit && !isDemo && !isShare ? `${base}/agents` : null, every);
   const agents = who.data?.agents ?? [];
+  // What it did, live: the row says when the AI was last here and the last thing it did, not only that it is
+  // connected.
   const feed = useAiActivity();
   useEffect(() => {
     if (agents.length) setEvery(undefined);
@@ -199,6 +219,8 @@ function YourAi() {
     const { working, last } = aiStatus(feed.rows ?? [], Date.now());
     const did = [...(feed.rows ?? [])].reverse().find((r) => r.kind !== 'read' && r.ok);
     const title = last?.who ?? (names.length ? names.slice(0, 2).join(' and ') : 'Your AI');
+    // Nothing written down yet (calls are kept from 22 Nov): a command-line key still says when it was last
+    // used.
     const keyUsed = Math.max(0, ...agents.filter((a) => a.via === 'cli').map((a) => a.at));
     return (
       <button
@@ -242,6 +264,7 @@ function YourAi() {
   );
 }
 
+/** How much of setup is done: a ring that fills, and the count in the middle. */
 function Ring({ done, total }: { done: number; total: number }) {
   const r = 26;
   const c = 2 * Math.PI * r;

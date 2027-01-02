@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { opener } from './commands/connect';
 import { forShell } from './ui';
 
+/** `ranktape how "…"`, run as people run it, against a stand-in for the server. */
 let home = '';
 let server: ReturnType<typeof Bun.serve>;
 const asked: string[] = [];
@@ -29,7 +30,7 @@ beforeAll(() => {
     fetch(req) {
       const u = new URL(req.url);
       if (u.pathname === '/api/health') return Response.json({ ok: true });
-      if (req.headers.get('authorization') !== 'Bearer omh_test')
+      if (req.headers.get('authorization') !== 'Bearer rt_test')
         return Response.json({ error: 'Sign in first.' }, { status: 401 });
       asked.push(u.pathname + u.search);
       const q = u.searchParams.get('q');
@@ -46,7 +47,7 @@ beforeAll(() => {
   writeFileSync(
     join(home, 'linked', 'config.json'),
     JSON.stringify({
-      sites: { 'a.example': { id: 's1', domain: 'a.example', token: 'omh_test', app: server.url.origin } },
+      sites: { 'a.example': { id: 's1', domain: 'a.example', token: 'rt_test', app: server.url.origin } },
     }),
   );
 });

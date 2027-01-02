@@ -1,44 +1,92 @@
+/**
+ * Many sites made with AI come as an empty page and one file of code that draws it in the browser. People see
+ * a page there; a reader sees nothing. This turns the code back into the page, without running a line of it:
+ *
+ *   e.jsx("h2",{className:"text-3xl",children:"Simple pricing"})   is   <h2>Simple pricing</h2>
+ *
+ * The code holds every page of the site, and often the app behind the login too. So it starts where the
+ * drawing starts, at `render(`, and follows only what that uses, past the doors to other pages
+ * (`path:"/settings"`). What comes out is read by the reader of every other page (front.ts).
+ *
+ * It is a guess made of patterns, so what it can't follow is left out, never invented. One pass over the
+ * code, with others getting a turn in between; a file made to be hard costs what any other file of its size
+ * does.
+ */
+
 import { onePass } from '@ranktape/engine';
 
+/** Letters of code looked at before the others get a turn. */
 const A_BREATH = 60_000;
+/** No first page is made of more parts than this. */
 const MOST_PARTS = 600;
+/** Files of code opened for one page. */
 const FILES = 2;
+/** Letters of one text worth keeping. */
 const LONG = 400;
+/**
+ * Nobody writes code this deep, with this much in it, or with texts that never end. Such a file is not read
+ * any further.
+ */
 const DEEPEST = 3000;
 const BRACKETS = 700_000;
 const PIECES = 100_000;
 const NAMES = 400_000;
 const UNENDED = 4;
+/**
+ * Places where drawing may start; the site's own is the last one, the others are in the code it was made
+ * with.
+ */
 const STARTS = 30;
 
+/**
+ * Drawing goes by a name of its own, jsx("h2",{…}), or by whatever letter a packer gave it. Then the tag
+ * tells: I("h2",{…}). What stands behind the props is inside the element, except with jsx, where that is only
+ * its key.
+ */
 const DRAWS = /(?:^|[^\w$])(?:(jsxs?|jsxDEV)|createElement)\)?$/;
 const A_TAG =
   /^\(\s*["'`](h[1-6]|p|a|b|i|div|span|strong|em|small|button|ul|ol|li|dl|dt|dd|section|main|header|footer|nav|article|aside|details|summary|form|label|input|img|br|hr|table|thead|tbody|tr|td|th|blockquote|figure|figcaption|svg|video)["'`]\s*,/;
 const WHAT = /^\(\s*(?:["'`]([\w-]+)["'`]|([\w$.]+))/;
+/** Letters that draw, in one file: one for an element, one for an element with many inside. */
 const DRAWERS = 8;
 
 interface Frame {
+  /** "(", "[" or "{", and where it stands */
   is: number;
   at: number;
+  /** drawing an element: its tag, or '' for a part with a name of its own */
   tag?: string;
+  /** what stands behind its props is inside it */
   kids?: boolean;
+  /** the drawing starts here: `render(` */
   root?: true;
+  /** the props of the element drawn by the frame before this one */
   props?: boolean;
+  /** what stands in the tag: href, id, aria-label */
   attrs?: string;
   href?: boolean;
+  /** pressing it does something */
   press?: boolean;
+  /** its tag is written, and what follows is inside it */
   open?: boolean;
+  /** a door to a page of the site: where it leads */
   path?: string;
+  /** a thing with a name, in a list */
   named?: boolean;
+  /** a gap in a text, `${price} a month`: what that text is there for */
   gap?: string;
 }
 
+/** Round brackets that draw nothing: there are more of these than of all others, and nothing is known of any. */
 const ROUND: Frame = Object.freeze({ is: 40, at: 0 });
 
+/** Values that are never words on the page. */
 const NOT_WORDS =
   /^(class(Name)?|style|d|points|viewBox|fill|stroke\w*|xmlns|type|variant|size|key|ref|src\w*|rel|target|role|method|name|value|htmlFor|for|placeholder|alt|loading|decoding|as|side|align\w*|color|bg\w*|background\w*|icon|image|img|logo|avatar|gradient|accent|theme|mode|width|height|transition|ease|initial|animate|exit|data-[\w-]+|aria-(?!label$)[\w-]+|displayName|mutationKey|queryKey|storageKey|lang|dir|charset|content|property|crossOrigin|referrerPolicy|autoComplete|inputMode|from|table|schema|event\w*|status|code|slug|date|time|locale|currency|timeZone)$/;
+/** A line that stands by itself, wherever it is kept: a heading, a question, the name of a part. */
 const A_LINE = /^(title|heading|headline|question|q|label|name|text)$/;
 const A_DOOR = /^(href|to|url|link)$/;
+/** "/settings", "settings/:id" or "*", not the line of an icon: "M12 2v4". */
 const A_PATH = /^(?![Mm]-?[\d.])[\w./:*?()$@-]*$/;
 
 const unescaped = (s: string): string =>
@@ -57,6 +105,10 @@ const safe = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;
 
 const SRC = /(?:^|[\s"'/])src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 
+/**
+ * The files of code an empty page draws itself with: the site's own ones, not what it takes from others. A
+ * page built today names one, as a "module"; the older kind names a few, its own words in the last.
+ */
 export function codeOf(page: string, at: string): string[] {
   const home = new URL(at);
   const modules = new Set<string>();
@@ -74,12 +126,16 @@ export function codeOf(page: string, at: string): string[] {
 }
 
 export interface Drawn {
+  /** the first page, as far as the code tells */
   html: string;
+  /** words that surely stand on it, not only in a list somewhere */
   words: number;
+  /** files it loads the first page from, when that isn't in this one: "./Index-B7Prerlx.js" */
   later: string[];
 }
 
 export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
+  /** pieces of the page, each with the place in the code it comes from */
   const at: number[] = [];
   const said: string[] = [];
   const sure: number[] = [];
@@ -88,10 +144,13 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
     said.push(html);
     sure.push(words);
   };
+  /** what has a name at the top of the file: where it starts */
   const names = new Map<string, number>();
   const starts: number[] = [];
+  /** doors to other pages of the site */
   const elsewhere: Array<[from: number, to: number]> = [];
   const renders: Array<[from: number, to: number]> = [];
+  /** letters a packer gave to what draws */
   const drawers = new Set<string>();
   let unended = 0;
   let brackets = 0;
@@ -112,6 +171,10 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
     f.open = true;
     return `<${tag}${f.attrs ?? ''}>`;
   };
+  /**
+   * The end of a text that starts at i, or -1. Letter by letter, once: a search for each next mark took four
+   * times as long on a file of nothing but marks.
+   */
   const endOfText = (mark: string): number => {
     const end = mark.charCodeAt(0);
     for (let j = i + 1; j < code.length; j++) {
@@ -121,6 +184,10 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
     }
     return -1;
   };
+  /**
+   * A text with gaps in it, from i on: up to its next gap, or to its end. What is in a gap is code, with
+   * texts of its own.
+   */
   const stop = /[`\\]|\$\{/g;
   const upToGap = (key: string) => {
     const from = i;
@@ -141,6 +208,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
       return;
     }
   };
+  /** What a text is there for, told by the word before it: `href:"/pricing"`, `children:"Prices"`. */
   const keyBefore = (from: number): string =>
     /([\w$-]+)["'`]?\s*:\s*$/.exec(code.slice(Math.max(0, from - 40), from))?.[1] ?? '';
 
@@ -166,6 +234,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
         drawing.attrs = `${drawing.attrs ?? ''} ${key}="${safe(words)}"`;
         return;
       }
+      // The props of a part made by hand say things too: title:"Simple pricing". Those of a plain tag don't.
       if (drawing.tag) return;
     }
     if (f.is === 40) {
@@ -173,6 +242,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
       return void put(from, f.open ? ` ${safe(words)}` : `${openTag(f, true)}${safe(words)}`, many());
     }
     if (NOT_WORDS.test(key) && key !== 'name') return;
+    // In the middle of the code: typeof x=="string". Words on a page stand in a list, or have a name.
     if (!key && f.is === 123 && !f.props && f.gap === undefined) return;
     if (A_DOOR.test(key) && !f.props)
       return void (/^([/#]|https?:)/.test(words) && put(from, `<a href="${safe(words)}"></a>`));
@@ -223,6 +293,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
         !before ||
         /^[(,=:[!&|?{};+\-*%~^<>]$|^(return|typeof|case|in|of|delete|void|throw|new|do|else)$/.test(before)
       ) {
+        // A pattern, not a division: marks inside it are no texts.
         let j = i + 1;
         for (let inSet = false; j < code.length && j < i + 5000; j++) {
           const x = code[j];
@@ -306,6 +377,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
     }
   }
 
+  // what the first page uses
   const endOf = (from: number): number => {
     let [lo, hi] = [0, starts.length];
     while (lo < hi) {
@@ -324,6 +396,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
     }
     return lo;
   };
+  // Doors within doors are one, so a place is looked up at once however many there are.
   elsewhere.sort((a, b) => a[0] - b[0]);
   const doors: Array<[from: number, to: number]> = [];
   for (const [a, b] of elsewhere) {
@@ -342,10 +415,12 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
   };
   const seen = new Set<string>();
   const later = new Set<string>();
+  // Where it starts, then every part that uses.
   const line: Array<string | [from: number, to: number]> = renders.slice(-STARTS);
   const html: string[] = [];
   let words = 0;
   let n = 0;
+  // jsx(Hero,{…}), or handed over by name: {path:"/",component:Home}
   const used = new RegExp(
     `((?:\\bcomponent\\s*:\\s*|\\bComponent\\s*:\\s*)|(?:jsxs?|jsxDEV|createElement${[...drawers].map((d) => `|(?<![\\w$.])${d.replace(/\$/g, '\\$')}`).join('')})\\)?\\(\\s*)?(?<![\\w$.])([A-Za-z_$][\\w$]*)(?![\\w$]|\\s*:)`,
     'g',
@@ -363,6 +438,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
     }
     for (const m of own.matchAll(/\bimport\(\s*["'`](\.[^"'`]{1,200}\.js)["'`]/g))
       if (!isElsewhere(from + m.index)) later.add(m[1]!);
+    // Parts it draws, lists it reads from, and what it is only another name for.
     const small = !root && own.length < 400;
     for (const m of own.matchAll(used)) {
       if (++n > NAMES || seen.size >= MOST_PARTS) break;
@@ -376,6 +452,7 @@ export function* undraw(code: string): Generator<undefined, Drawn, undefined> {
       line.push(to);
     }
   }
+  // Nothing to follow (another way to pack the code): all of it, which may say a little too much.
   if (!seen.size && words < 20) {
     const all = at.map((p, j) => (isElsewhere(p) ? -1 : j)).filter((j) => j >= 0);
     return {

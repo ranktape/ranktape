@@ -18,8 +18,8 @@ export async function issueTokens(
   g: OAuthGrant,
   family = randomToken(12),
 ): Promise<{ access_token: string; refresh_token: string; expires_in: number; scope: string }> {
-  const access = 'omhat_' + randomToken(32);
-  const refresh = 'omhrt_' + randomToken(32);
+  const access = 'rtat_' + randomToken(32);
+  const refresh = 'rtrt_' + randomToken(32);
   const now = Date.now();
   const ins =
     'INSERT INTO oauth_tokens (token_hash, kind, family, client_id, user_id, team_id, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
@@ -61,8 +61,10 @@ interface TokenRow {
   revoked_at: number | null;
 }
 
+/** Validate an access token from an Authorization header. */
 export async function authOAuthToken(raw: string): Promise<OAuthGrant | null> {
-  if (!raw.startsWith('omhat_') || raw.length > 120) return null;
+  if (!raw.startsWith('rtat_') || raw.length > 120) return null;
+  // An AI connected by a paused person stops working until they're turned back on.
   const row = await db.get<TokenRow & { paused: number | null }>(
     'SELECT t.*, u.suspended_at AS paused FROM oauth_tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?',
     sha256Hex(raw),
@@ -73,11 +75,21 @@ export async function authOAuthToken(raw: string): Promise<OAuthGrant | null> {
   return { clientId: row.client_id, userId: row.user_id, teamId: row.team_id, scope: row.scope };
 }
 
+/**
+ * How long a spent refresh token still renews. An answer can get lost on the way (Claude waits 30 seconds for
+ * one, then asks again with the token it has), and an app can renew twice at once. Without this, both looked
+ * like theft and the owner was signed out of their AI for nothing.
+ */
 export const RENEW_AGAIN_MS = 60_000;
 
 const endFamily = (family: string) =>
   db.run('UPDATE oauth_tokens SET revoked_at = ? WHERE family = ? AND revoked_at IS NULL', Date.now(), family);
 
+/**
+ * Refresh-token rotation: each refresh token works once. If an old one is reused later than RENEW_AGAIN_MS (a
+ * sign of theft), the whole family of tokens is revoked. A disconnected app never comes back this way: a
+ * spent token renews only while the sign-in has another live one.
+ */
 export async function rotateRefresh(raw: string, clientId: string): Promise<ReturnType<typeof issueTokens> | null> {
   const hash = sha256Hex(raw);
   const row = await db.get<TokenRow>('SELECT * FROM oauth_tokens WHERE token_hash = ?', hash);
@@ -87,6 +99,8 @@ export async function rotateRefresh(raw: string, clientId: string): Promise<Retu
     return null;
   }
   if (row.expires_at < Date.now()) return null;
+  // The new pair first, then the old token is spent: whoever finds it spent also finds the live one that took
+  // its place.
   const fresh = await issueTokens(
     { clientId: row.client_id, userId: row.user_id, teamId: row.team_id, scope: row.scope },
     row.family,
@@ -112,6 +126,11 @@ export async function revokeToken(raw: string): Promise<void> {
   if (row) await endFamily(row.family);
 }
 
+/**
+ * Apps connected to a workspace (Settings → Connect AI). Each sign-in is one family of tokens; the refresh
+ * token rotates on each use, so the newest one says when the app last came back, and the oldest one in the
+ * family says when it was first connected.
+ */
 export async function listGrants(teamId: string) {
   const rows = await db.all<{
     family: string;

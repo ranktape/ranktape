@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PaymentEvent } from './providers';
 
-process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), 'omh-test-'));
+// The currency module opens the app database: use a throwaway one.
+process.env.DATA_DIR ??= mkdtempSync(join(tmpdir(), 'rt-test-'));
 const { isTestEvent, providerById } = await import('./providers');
 
 const NOW = Date.UTC(2026, 10, 2, 10, 0, 0);
@@ -26,6 +27,7 @@ describe('webhook signatures', () => {
     expect(p('stripe').verify(headers({ 'stripe-signature': ok }), raw, secret, NOW)).toBe(true);
     expect(p('stripe').verify(headers({ 'stripe-signature': ok }), raw + ' ', secret, NOW)).toBe(false);
     expect(p('stripe').verify(headers({ 'stripe-signature': ok }), raw, secret, NOW + 10 * 60_000)).toBe(false);
+    // During a secret roll Stripe signs with both the old and the new secret.
     const rolled = `t=${T},v1=${'0'.repeat(64)},v1=${hmac(secret, `${T}.${raw}`, 'hex')}`;
     expect(p('stripe').verify(headers({ 'stripe-signature': rolled }), raw, secret, NOW)).toBe(true);
     expect(p('stripe').verify(headers({}), raw, secret, NOW)).toBe(false);
@@ -195,7 +197,7 @@ describe('Stripe events', () => {
           id: 'pi_6',
           amount_received: 1500,
           currency: 'usd',
-          metadata: { omh_ref: 'p_page1' },
+          metadata: { rt_ref: 'p_page1' },
         }),
       )[0],
     ).toMatchObject({ txId: 'pi_6', amount: 15 });
@@ -238,12 +240,13 @@ describe('other providers', () => {
       id: 'pay_1',
       amount: 49900,
       currency: 'INR',
-      notes: { omh_ref: 'v_ref12345' },
+      notes: { rt_ref: 'v_ref12345' },
       ...extra,
     });
     expect(
       parse('razorpay', { event: 'payment.captured', created_at: T, payload: { payment: { entity: pay({}) } } })[0],
     ).toMatchObject({ kind: 'payment', txId: 'pay:pay_1', amount: 499, currency: 'INR', ref: 'v_ref12345' });
+    // Subscription payments arrive as payment.captured too, but are counted once via subscription.charged.
     expect(
       parse('razorpay', { event: 'payment.captured', payload: { payment: { entity: pay({ invoice_id: 'inv_1' }) } } }),
     ).toEqual([]);
@@ -296,7 +299,7 @@ describe('other providers', () => {
 
   test('Lemon Squeezy: orders, renewals, cumulative refunds, test mode', () => {
     const order = {
-      meta: { event_name: 'order_created', custom_data: { omh_ref: 'v_lemon123' } },
+      meta: { event_name: 'order_created', custom_data: { rt_ref: 'v_lemon123' } },
       data: {
         id: '77',
         attributes: {
@@ -338,7 +341,7 @@ describe('other providers', () => {
         origin: 'subscription_recurring',
         currency_code: 'EUR',
         details: { totals: { grand_total: '2400' } },
-        custom_data: { omh_ref: 'p_pg1' },
+        custom_data: { rt_ref: 'p_pg1' },
       },
     };
     expect(parse('paddle', txn)[0]).toMatchObject({
@@ -376,10 +379,12 @@ describe('other providers', () => {
           total_amount: 900,
           currency: 'usd',
           billing_reason: 'subscription_cycle',
-          metadata: { omh_ref: 'v_polar123' },
+          metadata: { rt_ref: 'v_polar123' },
         },
       })[0],
     ).toMatchObject({ kind: 'renewal', amount: 9, ref: 'v_polar123' });
+    // A checkout link the tag marked (reference_id), and the owner's own reference in the same place, which
+    // isn't a visit.
     expect(
       parse('polar', {
         type: 'order.paid',
@@ -419,7 +424,7 @@ describe('other providers', () => {
       type: 'PAYMENT_SUCCESS_WEBHOOK',
       data: {
         payment: { payment_status: 'SUCCESS', cf_payment_id: 123, payment_amount: 499.5, payment_currency: 'INR' },
-        order: { order_tags: { omh_ref: 'v_cash1234' } },
+        order: { order_tags: { rt_ref: 'v_cash1234' } },
       },
     });
     expect(ok[0]).toMatchObject({ txId: 'pay:123', amount: 499.5, ref: 'v_cash1234' });
@@ -458,13 +463,13 @@ describe('other providers', () => {
     expect(isTestEvent('shopify', { test: true })).toBe(true);
   });
 
-  test('WooCommerce: paid orders with omh_ref, refunds as positive amounts', () => {
+  test('WooCommerce: paid orders with rt_ref, refunds as positive amounts', () => {
     const order = {
       id: 55,
       status: 'processing',
       total: '30.00',
       currency: 'INR',
-      meta_data: [{ key: '_omh_ref', value: 'v_woo12345' }],
+      meta_data: [{ key: '_rt_ref', value: 'v_woo12345' }],
       date_paid_gmt: '2026-11-02T09:00:00',
       refunds: [{ id: 9, total: '-12.50' }],
     };

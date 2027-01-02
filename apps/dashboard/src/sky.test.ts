@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { clearSky } from './sky';
 
+/** Thirty days across 0 to 1160; `tall` days reach the top, the rest stay low. */
 const days = (...tall: number[]) =>
   Array.from({ length: 30 }, (_, i) => ({ x: i * 40, y: tall.includes(i) ? 60 : 250 }));
 const FLOOR = 130;

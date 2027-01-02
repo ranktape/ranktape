@@ -32,6 +32,7 @@ const HOW: Record<SourceKind, string> = {
   direct: 'no clue: typed in, a bookmark, or an app that hides itself',
 };
 
+/** "Direct" for an AI: the same three groups the owner sees, with what each one means. */
 export function directInWords(d: DirectSplit | null) {
   if (!d)
     return {

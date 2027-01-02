@@ -1,6 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { compact, money } from '../format';
 
+/**
+ * The traffic river: where visits came from (left) → how each visit ended (right). Ribbon width = visits.
+ * Visits that bought are drawn in dark slate, our colour for money, over soft blue (looked around) and grey
+ * (left), so the paths that pay stand out. Point at anything to follow it; click a source to see only that
+ * source.
+ */
 export type Outcome = 'Bought' | 'Looked around' | 'Left';
 export interface FlowData {
   visits: number;
@@ -10,6 +16,7 @@ export interface FlowData {
   outcomes: Array<{ name: Outcome; visits: number; revenue: number }>;
   in: Array<{ source: string; page: string; visits: number; revenue: number }>;
   out: Array<{ page: string; outcome: Outcome; visits: number; revenue: number }>;
+  /** source → how the visit ended */
   ends: Array<{ source: string; outcome: Outcome; visits: number; revenue: number }>;
 }
 
@@ -17,6 +24,10 @@ const ENDINGS: Outcome[] = ['Bought', 'Looked around', 'Left'];
 const NODE_W = 6;
 const MIN_H = 3;
 
+/**
+ * How strongly each ending's ribbons show: at rest, when they're the ones you point at, and when something
+ * else is.
+ */
 const INK: Record<Outcome, { rest: number; lit: number; dim: number; hue: string }> = {
   Bought: { rest: 0.9, lit: 1, dim: 0.2, hue: 'var(--bar-money)' },
   'Looked around': { rest: 0.17, lit: 0.42, dim: 0.05, hue: 'var(--d1)' },
@@ -37,6 +48,7 @@ interface Band {
   outcome: Outcome;
   visits: number;
   revenue: number;
+  /** top edge where the ribbon leaves its source and where it reaches its ending */
   ya: number;
   yb: number;
   w: number;
@@ -68,11 +80,13 @@ function layout(d: FlowData, height: number) {
   );
   const gapL = sources.length > 6 ? 7 : 9;
   const gapR = 18;
+  // One scale for both sides, so a ribbon is equally thick where it leaves and where it arrives.
   const room = (n: number, gap: number) => height - gap * Math.max(0, n - 1) - MIN_H * n;
   const k = Math.max(0, Math.min(room(sources.length, gapL), room(endings.length, gapR)) / total);
   const left = stack(sources, k, gapL, height, 'src');
   const right = stack(endings, k, gapR, height, 'end');
 
+  // Ribbons leave a source in ending order and reach an ending in source order, so none cross inside a node.
   const at = new Map(d.ends.map((e) => [`${e.source}\u0000${e.outcome}`, e]));
   const outY = new Map(left.map((n) => [n.name, n.y + (n.h - n.visits * k) / 2]));
   const inY = new Map(right.map((n) => [n.name, n.y + (n.h - n.visits * k) / 2]));
@@ -101,6 +115,7 @@ function layout(d: FlowData, height: number) {
   return { left, right, bands };
 }
 
+/** Label centres pushed apart just enough that two never overlap (small sources sit close together). */
 function spread(centres: number[], gap: number, height: number): number[] {
   const out = [...centres];
   for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i]!, out[i - 1]! + gap);
@@ -134,6 +149,7 @@ export function FlowRiver({
   currency: string;
   icon?: (source: string) => ReactNode;
   onPickSource?: (source: string) => void;
+  /** the colour of the way people came, as on every other screen */
   hue?: (source: string) => string;
   height?: number;
 }) {
@@ -144,7 +160,7 @@ export function FlowRiver({
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const measure = () => setWidth(Math.round(el.getBoundingClientRect().width));
+    const measure = () => el.clientWidth && setWidth(Math.round(el.getBoundingClientRect().width));
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -152,6 +168,7 @@ export function FlowRiver({
   }, []);
 
   const narrow = width < 640;
+  /** "Looked around" is wider than the room beside the river on a phone, so there it is one word everywhere. */
   const word = (o: string) => (narrow && o === 'Looked around' ? 'Browsed' : o);
   const padL = narrow ? 124 : 228;
   const padR = narrow ? 100 : 236;
@@ -177,6 +194,7 @@ export function FlowRiver({
     [right, narrow, height],
   );
 
+  // What's lit: a source or an ending lights its own ribbons and the nodes at their other ends.
   const lit = useMemo(() => {
     if (!focus) return null;
     const s = new Set<string>([focus]);
@@ -190,6 +208,7 @@ export function FlowRiver({
     return s;
   }, [focus, bands]);
   const on = (key: string) => !lit || lit.has(key);
+  // Ink ribbons on top of grey ones, and whatever you point at on top of everything.
   const drawn = useMemo(
     () =>
       [...bands].sort(
@@ -203,6 +222,8 @@ export function FlowRiver({
 
   const canPick = (name: string) => Boolean(onPickSource) && name !== 'Other';
   const pickSource = (key: string, name: string) => {
+    // Mouse: pointing shows the numbers, a click filters. Touch: the first tap shows them, a second one
+    // filters.
     if (touch.current && focus !== key) return setFocus(key);
     if (canPick(name)) onPickSource!(name);
   };
@@ -284,6 +305,7 @@ export function FlowRiver({
         </>
       );
     }
+    // Nothing pointed at: the one thing worth knowing. Which source turns visits into buyers best?
     const big = left.filter((n) => n.name !== 'Other' && n.visits >= Math.max(20, total * 0.03));
     if (bought && bought.visits > 0 && big.length > 1) {
       const rate = (n: Node) =>

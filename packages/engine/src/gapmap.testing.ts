@@ -1,6 +1,7 @@
 import { placeOf, stepOf, wordKey, writeMap } from './gapmap';
 import { pageKey, rootsOf } from './gapwords';
 
+/** A web of a dozen pages, so every number can be counted by hand: a page, and how many websites have made it. */
 export const MADE: Record<string, number> = {
   'invoicing app': 900,
   'invoicing app for freelancers': 130,
@@ -9,9 +10,11 @@ export const MADE: Record<string, number> = {
   'crm for dentists': 40,
   'meal planner': 2000,
 };
+/** Words it met on pages that fewer than three websites made. */
 const MET =
   'dentist dental practice without couple teen roofer watermark subscription client tax sole trader two dog groomer plumber';
 
+/** The file as it is downloaded. */
 export function tinyMap(): Uint8Array {
   const bits = 30;
   const all = new Map<number, number>();
@@ -28,6 +31,7 @@ export function tinyMap(): Uint8Array {
   });
 }
 
+/** Google's box, as far as the tests need it. */
 export const BOX: Record<string, string[]> = {
   'invoicing app for': [
     'invoicing app for freelancers',

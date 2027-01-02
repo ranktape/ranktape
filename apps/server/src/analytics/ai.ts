@@ -15,6 +15,11 @@ import { NET_REVENUE } from './money';
 import { ghosts } from './ghosts';
 import { hiddenAi } from './hidden';
 
+/**
+ * AI answers: who came to the site from an AI chat, where they landed and what they did, as it happens. Also
+ * which AI companies read the site. We can't see what someone asked the AI: no chat app shares that.
+ */
+
 interface AiVisit {
   at: number;
   engine: string;
@@ -24,11 +29,17 @@ interface AiVisit {
   pages: number;
   seconds: number;
   revenue: number;
+  /** the exact page of the AI app, when it shares one */
   referrer: string;
 }
 
+/**
+ * One time an AI app opened a page of the site because someone asked it something (ChatGPT-User,
+ * Claude-User…).
+ */
 export interface AnswerRead {
   at: number;
+  /** the AI app, named like the visits it sends (ChatGPT, Claude, Perplexity…) */
   app: string;
   org: string;
   bot: string;
@@ -63,11 +74,13 @@ async function aiReport(site: Site, p: Period) {
   return {
     period: { from: p.from.getTime(), to: p.to.getTime() },
     visitors: cur.visitors,
+    /** in the days these are held against; null when nobody was counting for all of them */
     visitorsBefore: ai.counted_before === false ? null : ai.previous.visitors,
     revenue: cur.revenue,
     converted: cur.converted,
     everyone: all.visitors,
     share: all.visitors ? Math.round((cur.visitors / all.visitors) * 1000) / 10 : 0,
+    /** how much likelier AI visitors are to buy than everyone else; null until we can be sure */
     timesBetter: confident && restRate > 0 && aiRate > restRate ? Math.round((aiRate / restRate) * 10) / 10 : null,
     engines: engines.map((e) => ({
       name: e.name,
@@ -86,6 +99,7 @@ async function aiReport(site: Site, p: Period) {
   };
 }
 
+/** Whether reads were being reported for all of the days these are held against. */
 async function readsHeld(site: Site, p: Period): Promise<boolean> {
   const [r] = await query<{ first: number }>(
     `SELECT toUnixTimestamp64Milli(min(ts)) AS first FROM ${BOT_HITS} WHERE site_id = {site:String}`,
@@ -95,6 +109,12 @@ async function readsHeld(site: Site, p: Period): Promise<boolean> {
   return first > 0 && first <= p.prevFrom.getTime();
 }
 
+/**
+ * Times an AI app opened a page here for someone asking it something, right then: the moment an answer about
+ * the site is being written, before anyone clicks. Likely fakes (an AI's name from an address that isn't the
+ * company's) are left out. ChatGPT's and Claude's readers never run scripts, so these only arrive once the
+ * site's own server reports reads.
+ */
 async function answerReads(site: Site, p: Period) {
   const [cur, before, held] = await Promise.all([
     scope(site, p.from, p.to),
@@ -115,6 +135,7 @@ async function answerReads(site: Site, p: Period) {
       { site: site.id },
     ),
   ]);
+  // Two readers can work for one app (ChatGPT-User and ChatGPT Agent): one line per app.
   const apps = new Map<string, { app: string; org: string; reads: number; pages: number; last: number }>();
   for (const r of byBot) {
     const app = readerApp(r.bot, r.org);
@@ -125,9 +146,11 @@ async function answerReads(site: Site, p: Period) {
     apps.set(app, a);
   }
   return {
+    /** times an AI app opened a page for someone asking, in the period */
     answerReads: [...apps.values()].reduce((t, a) => t + a.reads, 0),
     answerReadsBefore: held ? num(prev[0]?.n) : null,
     answerApps: [...apps.values()].sort((a, b) => b.reads - a.reads || b.last - a.last),
+    /** the latest of them, over the last 30 days, newest first */
     answerRecent: latest.map(
       (r): AnswerRead => ({ at: num(r.at), app: readerApp(r.bot, r.org), org: r.org, bot: r.bot, path: r.path }),
     ),
@@ -206,13 +229,20 @@ async function aiReadPages(site: Site, p: Period) {
   );
 }
 
+// AI crawls: every read by an AI or search company, page by page
+
 interface CrawlReport {
   reads: number;
+  /** in the days these are held against; null when nobody was reporting reads for all of them */
   readsBefore: number | null;
+  /** pages read at least once */
   pages: number;
   orgs: number;
+  /** reads from an address the company publishes as its own */
   verified: number;
+  /** reads claiming to be a company whose published addresses they don't come from */
   fake: number;
+  /** reads that hit a missing or broken page */
   missing: number;
   bots: Array<{
     org: string;
@@ -236,9 +266,15 @@ interface CrawlReport {
     status: number;
     verified: number;
   }>;
+  /** pages people visit that no AI read in this period */
   unread: Array<{ path: string; views: number }>;
 }
 
+/**
+ * What AI and search companies read, from the reads the site's server reports, bots that run the tag, and the
+ * tag's own files. Never counted as visits. Names here are never aliased to a column's own name: ClickHouse
+ * would read the column, not the alias (see the alias trap in docs).
+ */
 async function crawlReport(site: Site, p: Period): Promise<CrawlReport> {
   const [{ where, params }, before, held] = await Promise.all([
     scope(site, p.from, p.to),
@@ -330,6 +366,10 @@ async function crawlReport(site: Site, p: Period): Promise<CrawlReport> {
   };
 }
 
+/**
+ * Reads on each day these are held against, to draw then beside now. Null when nobody was reporting them for
+ * all of those days.
+ */
 async function readsPerDayBefore(site: Site, p: Period): Promise<Array<{ day: string; reads: number }> | null> {
   const [{ where, params }, held] = await Promise.all([scope(site, p.prevFrom, p.prevTo), readsHeld(site, p)]);
   if (!held) return null;
@@ -344,8 +384,17 @@ async function readsPerDayBefore(site: Site, p: Period): Promise<Array<{ day: st
   }));
 }
 
+/**
+ * How long one report from the site's own server says it is still reporting. The dashboard's "Reading live"
+ * uses the same.
+ */
 const REPORTS_FOR_MS = 14 * 86_400_000;
 
+/**
+ * ChatGPT's and Claude's readers never run scripts, so without the site's own server reporting them we can't
+ * see them. Then "no AI read this page" is something we don't know, and the list of unread pages is left out
+ * rather than guessed.
+ */
 export function onlyWhatWeSee<T extends { unread: unknown[] }>(
   report: T,
   capture: { edgeAt?: number },
@@ -355,6 +404,10 @@ export function onlyWhatWeSee<T extends { unread: unknown[] }>(
   return { ...report, unread: sees ? report.unread : [], sees_ai_readers: sees };
 }
 
+/**
+ * Every day of the dates, and when the site began: with only the days that had something, a chart draws two
+ * visits three weeks apart side by side.
+ */
 const daysOf = async (site: Site, p: Period) => ({
   days: bucketKeys({ ...p, interval: 'day' }),
   first_visit_at: (await firstVisitAt(site)) ?? null,
@@ -371,6 +424,7 @@ aiRoutes.get('/:site/ai', async (c) => {
   return c.json({ ...report, ...days, capture, reads_command: cliRun('reads') });
 });
 
+// People an AI sent whose visit names nobody: an estimate beside the counts, never in them (hidden.ts).
 aiRoutes.get('/:site/ai/hidden', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   if (!c.get('principal')) throw new HttpError(403, 'This is not part of shared dashboards.');
@@ -378,6 +432,7 @@ aiRoutes.get('/:site/ai/hidden', async (c) => {
   return c.json(await hiddenAi(site, resolvePeriod(q.period, site.timezone, new Date(), { from: q.from, to: q.to })));
 });
 
+// Addresses AI apps open for people that aren't there, and the page each was meant to be (ghosts.ts).
 aiRoutes.get('/:site/ai/ghosts', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'viewer');
   if (!c.get('principal')) throw new HttpError(403, 'This is not part of shared dashboards.');
@@ -399,6 +454,8 @@ aiRoutes.get('/:site/ai/crawls', async (c) => {
   return c.json({ ...onlyWhatWeSee(report, capture), ...days, daily_before, capture, reads_command: cliRun('reads') });
 });
 
+// Asks the site for a page as a bot would, and waits for its server to report it. Proves AI reads are being
+// captured.
 aiRoutes.post('/:site/ai/test', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'member');
   return c.json(await testCapture(site));

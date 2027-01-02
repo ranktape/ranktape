@@ -34,6 +34,7 @@ import { installUrl, vercelOn } from '../vercel/vercel';
 import { OWN, isProved } from './own';
 import { signInUrl } from './signin';
 
+/** Grow → Connect, for the screen and for your AI. */
 export const connectRoutes = new Hono<AppEnv>();
 
 function platform(id: string | undefined): Platform {
@@ -54,15 +55,21 @@ const runsServer = (c: Ctx): boolean => {
 };
 const seenBy = (c: Ctx, site: Site) => connections(site, runsServer(c));
 
+/**
+ * Grow → Connect, where the owner presses Connect on Vercel or Search Console (the address an AI hands out:
+ * it needs their own sign-in).
+ */
 const connectPage = (site: Site): string =>
   `${config.appUrl}/?site=${encodeURIComponent(site.domain)}&view=grow&tab=connect`;
 
+/** Where to send the owner to sign in. */
 connectRoutes.post('/:site/connect/:id', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   const p = platform(c.req.param('id'));
   if (p.id === 'vercel') {
     if (!vercelOn()) throw new HttpError(409, 'Vercel is not switched on for this server yet.');
     const who = c.get('principal');
+    // Only the person who pressed it can finish it, in their own browser (vercel/routes.ts checks it's them).
     if (who?.kind !== 'user') return c.json({ url: connectPage(site) });
     if (!limits.heavy.take(`connect:${site.id}`)) throw new HttpError(429, 'One moment. Try again in a few seconds.');
     const state = await createToken('oauth_state', 30 * 60_000, {
@@ -75,10 +82,13 @@ connectRoutes.post('/:site/connect/:id', async (c) => {
     if (!own.on() || (!isProved(p.id) && !runsServer(c)))
       throw new HttpError(409, `${p.name} is not switched on for this server yet.`);
     const who = c.get('principal');
+    // Only the person who pressed it can finish it, in their own browser (app-routes.ts checks it's them).
     if (who?.kind !== 'user') return c.json({ url: connectPage(site) });
     if (!limits.heavy.take(`connect:${site.id}`)) throw new HttpError(429, 'One moment. Try again in a few seconds.');
     return c.json({ url: await signInUrl(own.app, site.id, who.user.id) });
   }
+  // Google's own page, asked by us: the one yes "Get found" asks for (getfound/routes.ts), and it comes back
+  // here.
   if (byOurGoogle(p))
     return c.json({
       url:
@@ -98,6 +108,7 @@ connectRoutes.post('/:site/connect/:id', async (c) => {
   }
 });
 
+/** Google's own page, for somebody who pressed Google Analytics. The same one yes as Search Console. */
 connectRoutes.get('/:site/connect/ga4/google', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   if (!googleEnabled()) throw new HttpError(404, 'Google is not set up on this server (GOOGLE_CLIENT_ID).');
@@ -110,6 +121,7 @@ connectRoutes.get('/:site/connect/ga4/google', async (c) => {
   return c.redirect(googleAuthUrl({ state, challenge, scopes: ONE_YES, offline: true, loginHint: p.user.email }));
 });
 
+/** Back from it. Search Console was in the same yes, so a site without it gets that too. */
 googleModes.set('ga4', async (c, tokens, data) => {
   const site = getSite(String(data.siteId ?? ''));
   const p = c.get('principal');
@@ -135,6 +147,7 @@ googleModes.set('ga4', async (c, tokens, data) => {
   }
 });
 
+/** Search Console from the same yes, for a site that hasn't got it and is there under its own name. */
 async function searchesToo(site: Site, tokens: GoogleTokens, account: string | null, userId: string): Promise<void> {
   try {
     if (!hasScopes(tokens.scope) || (await integrationFor(site.id, 'gsc'))) return;
@@ -149,6 +162,7 @@ async function searchesToo(site: Site, tokens: GoogleTokens, account: string | n
   }
 }
 
+/** Back from signing in. Answers whether the platform agrees. */
 connectRoutes.post('/:site/connect/:id/check', async (c) => {
   const { site } = await siteAccess(c, c.req.param('site'), 'admin');
   const p = platform(c.req.param('id'));

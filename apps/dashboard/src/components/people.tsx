@@ -46,12 +46,21 @@ import {
 } from './visit';
 import { shortKey, useWho } from '../who';
 
+/**
+ * Who is behind anything on the dashboard, without going looking. Press a country, a source, a page or a face
+ * and this panel opens at the side: the people, each with their visit told in one sentence ("Found you on
+ * Google, looked at 3 pages for 2m 10s, then did “signup”"), and any one of them start to finish, with how
+ * they found you and what they did step by step. One of anything opens straight away.
+ */
+
 interface Profile {
   visitor: {
     name: string;
     hue: number;
     visitorIds: string[];
+    /** their user fingerprint, when the site signed them in */
     userId: string | null;
+    /** who they are, locked with the owner's key: opened in this browser */
     box: string;
     roles: string[];
     customer: boolean;
@@ -71,12 +80,16 @@ interface Profile {
   sessions: Visit[];
 }
 
+// one visit, start to finish
+
+/** One visit. `seed` is the row it was opened from: shown at once, while the steps load. */
 function VisitPanel({ token, live, seed }: { token?: string; live?: string; seed?: Visit }) {
   const { base } = useApp();
   const [id, at] = (token ?? '').split('~');
   const url = live
     ? `${base}/live/visit/${encodeURIComponent(live)}`
     : `${base}/sessions/${encodeURIComponent(id ?? '')}${at ? `?at=${at}` : ''}`;
+  // Someone on the site now: the visit grows while they browse.
   const d = useData<{ session: Visit; timeline: Step[]; now?: string }>(url, live ? 5000 : undefined);
   const s = d.data?.session ?? seed;
   if (!s)
@@ -125,6 +138,7 @@ function VisitBody({ s, steps, now }: { s: Visit; steps: Step[] | null; now?: st
   );
 }
 
+/** How they found the site, in words: never just "Direct". */
 function FoundYou({ s }: { s: Visit }) {
   const { base } = useApp();
   const src = s.source || 'Direct';
@@ -132,6 +146,8 @@ function FoundYou({ s }: { s: Visit }) {
   const post = useData<{ post: PostInfo | null }>(
     direct || !s.session_id ? null : `${base}/visit-post?session=${encodeURIComponent(s.session_id)}`,
   ).data?.post;
+  // The page that sent them, worth opening for a site or a post (not for Google's or ChatGPT's front door,
+  // nor an app's id).
   const opens = !direct && s.via !== 'app' && !['organic_search', 'ai_search', 'paid_search'].includes(s.channel);
   const page =
     s.referrer_host && opens
@@ -178,6 +194,7 @@ function FoundYou({ s }: { s: Visit }) {
         Campaign <b className="font-semibold text-ink">{s.utm_campaign}</b>
       </>,
     );
+  // The exact post, when found, says more than the address it came from.
   const showPage = page && !post;
   return (
     <section>
@@ -254,6 +271,7 @@ function stepWords(t: Step, currency: string): ReactNode {
   return capital(t.label);
 }
 
+/** What they did, step by step, with the time on each page. */
 function Steps({ steps, currency }: { steps: Step[]; currency: string }) {
   if (!steps.length) return null;
   return (
@@ -290,6 +308,7 @@ function Steps({ steps, currency }: { steps: Step[]; currency: string }) {
   );
 }
 
+/** Their other visits, so it's clear at once whether this is someone new or someone coming back. */
 function OtherVisits({ s }: { s: Visit }) {
   const { base, site } = useApp();
   const id = s.user_id ? `user:${s.user_id}` : s.visitor_id;
@@ -339,6 +358,9 @@ function OtherVisits({ s }: { s: Visit }) {
   );
 }
 
+// one person, every visit
+
+/** Where the owner's key is made, or added on another device. */
 const toKey = () => navigate({ view: 'settings', params: { tab: 'recordings' } });
 
 function SignedIn({ userKey, box, roles }: { userKey: string; box: string; roles: string[] }) {
@@ -478,14 +500,18 @@ function PersonPanel({ id }: { id: string }) {
   );
 }
 
+// the people behind a row
+
 const SHOWN = 30;
 
+/** The visits behind a number at the top of the dashboard (not a row): what to ask for, and what to call them. */
 const NUMBER_GROUPS: Record<string, { ask: Record<string, string>; title: string }> = {
   'has~bounced': { ask: { has: 'bounced' }, title: 'Left after one page' },
   'sort~duration': { ask: { sort: 'duration' }, title: 'The longest visits' },
   'sort~pages': { ask: { sort: 'pages' }, title: 'The most pages seen' },
 };
 
+/** What the row was, as a title: a flag and "Switzerland", a logo and "Google", a page… */
 function GroupTitle({ dim, value, goal }: { dim: string; value: string; goal?: string }) {
   const number = NUMBER_GROUPS[`${dim}~${value}`];
   if (number) return <span className="truncate">{number.title}</span>;
@@ -505,6 +531,11 @@ function GroupTitle({ dim, value, goal }: { dim: string; value: string; goal?: s
   );
 }
 
+/**
+ * What a row means, the way you'd explain it to a friend. "Direct" is the one everybody asks about: it isn't
+ * a place, it's every visit that arrived without saying where it was before. Only said where the name alone
+ * doesn't say it.
+ */
 function meaningOf(dim: string, value: string, channel: string | undefined): string | null {
   if (dim === 'entry_path') return 'Visits that started on this page.';
   if (dim === 'page') return 'Visits that looked at this page.';
@@ -535,16 +566,22 @@ function meaningOf(dim: string, value: string, channel: string | undefined): str
   return null;
 }
 
+/**
+ * What /direct answers: visits with no trail, split by what we do know about each (api/direct.ts on the
+ * server).
+ */
 interface DirectGroup {
   id: 'back' | 'link' | 'shared' | 'typed';
   visits: number;
   share: number;
   top: Array<{ name: string; visits: number }>;
   own?: number;
+  /** back: how many of them had the site still open in a tab */
   open?: number;
 }
 interface DirectAnswer {
   total: number;
+  /** false: this site forgets visitors overnight, so only same-day returns can be seen */
   remembers: boolean;
   groups: DirectGroup[];
 }
@@ -556,10 +593,16 @@ const DIRECT_SHADES: Record<DirectGroup['id'], string> = {
   typed: 'var(--q3)',
 };
 
+/**
+ * "Direct" is not a place, and no sentence makes it one. So instead of explaining the word, show who is in
+ * it: people who came back (and what first brought them), people somebody sent a link to, and people who
+ * typed the name.
+ */
 function DirectSplit({ d, filters }: { d: DirectAnswer; filters: Record<string, string> }) {
   const { canEdit } = useApp();
   const groups = d.groups.filter((g) => g.visits > 0);
   const first = d.remembers ? 'First visit, straight' : 'Straight';
+  /** `says`: with rows under it. `alone`: when there are none to show. */
   const words: Record<DirectGroup['id'], { title: string; says: string; alone: string }> = {
     back: {
       title: 'Came back',
@@ -692,6 +735,10 @@ function DirectSplit({ d, filters }: { d: DirectAnswer; filters: Record<string, 
   );
 }
 
+/**
+ * The answer before the list: how many people, how many stayed, what it earned, and the pages they arrived
+ * on.
+ */
 function GroupSummary({ dim, filters, direct }: { dim: string; filters: Record<string, string>; direct: boolean }) {
   const { base, route, site } = useApp();
   const o = useData<Overview>(`${base}/overview?${statsQuery({ ...route, filters })}`).data?.current;
@@ -700,6 +747,8 @@ function GroupSummary({ dim, filters, direct }: { dim: string; filters: Record<s
       ? null
       : `${base}/breakdown?${statsQuery({ ...route, filters }, { dim: 'entry_path', limit: '4' })}`,
   ).data;
+  // Direct explains itself by who is in it. Until that answer is here (or when the site is too big for it),
+  // nothing else takes its place and then jumps away.
   const split = useData<DirectAnswer | null>(direct ? `${base}/direct?${statsQuery({ ...route, filters })}` : null);
   const who = direct && split.data && split.data.total > 0 ? split.data : null;
   const asking = direct && !who && split.status === null && !split.error;
@@ -813,6 +862,7 @@ function GroupPanel({ dim, value }: { dim: string; value: string }) {
   const label = dim === 'goal' ? (goal ?? 'this goal') : typeof named === 'string' ? named : value;
   const meaning = number ? null : meaningOf(dim, value, rows[0]?.channel);
   const direct = (dim === 'source' && value === 'Direct') || (dim === 'channel' && value === 'direct');
+  // Leaving for a narrowed page closes every panel, the "Details" list it may have come from too.
   const narrow = () => {
     closePanels();
     navigate({ view: route.view === 'live' || route.view === 'watch' ? 'overview' : route.view, filters, params: {} });
@@ -834,6 +884,8 @@ function GroupPanel({ dim, value }: { dim: string; value: string }) {
         </h3>
       )}
       {!d.data ? (
+        // A lost connection keeps trying by itself (api.ts), so this says that instead of a browser's error
+        // words.
         d.error ? (
           <Empty title="Getting these visits again">This fills in by itself in a moment.</Empty>
         ) : (
@@ -842,6 +894,7 @@ function GroupPanel({ dim, value }: { dim: string; value: string }) {
       ) : total === 0 ? (
         <p className="text-[16px] text-muted">No visits {when}. Try a longer period at the top.</p>
       ) : total === 1 && rows[0] ? (
+        // One of anything: the visit itself, at once.
         <VisitPanel token={`${rows[0].session_id}~${parseTime(rows[0].started)}`} seed={rows[0]} />
       ) : (
         <ul className="-mx-2 space-y-0.5">
@@ -877,12 +930,16 @@ function GroupPanel({ dim, value }: { dim: string; value: string }) {
   );
 }
 
+// who paid
+
 interface PaymentDetail extends Payment {
   links: { payment?: string; customer?: string };
+  /** who they are (ranktape.identify), locked with the owner's key: opened in this browser */
   box: string;
   roles: string[];
 }
 
+/** The buyer's name and email when they were signed in, opened here with the owner's key. */
 function BuyerName({ userKey, box }: { userKey: string; box: string }) {
   const { site } = useApp();
   const who = useWho(site.id, userKey, box);
@@ -907,6 +964,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   client: 'your site',
 };
 
+/** How we know which visit a payment came from, in plain words. */
 const MATCHED: Record<string, string> = {
   return: 'They came back to your site from paying, so we know the visit.',
   timing: 'They paid moments after this visit.',
@@ -917,6 +975,7 @@ const MATCHED: Record<string, string> = {
   none: 'Not tied to a visit yet. Your AI can link your checkout, so every sale shows the visit it came from.',
 };
 
+/** One payment: who paid, where they came from, how we know, and everything they did before paying. */
 function PaymentPanel({ provider, tx }: { provider: string; tx: string }) {
   const { base, site, route, isAdmin } = useApp();
   const d = useData<PaymentDetail>(
@@ -1025,6 +1084,7 @@ function PaymentPanel({ provider, tx }: { provider: string; tx: string }) {
   );
 }
 
+/** A test purchase or a duplicate: gone from every report (the provider keeps it). */
 function RemovePayment({ p }: { p: Payment }) {
   const { base } = useApp();
   const [ask, setAsk] = useState(false);
@@ -1061,10 +1121,12 @@ function RemovePayment({ p }: { p: Payment }) {
   );
 }
 
+/** Their visits up to the payment, oldest first: how long it took, and which visit they paid in. */
 function BeforePaying({ person, at, paidIn }: { person: string; at: number; paidIn: string | null }) {
   const { base, site } = useApp();
   const d = useData<Profile>(`${base}/visitors/${encodeURIComponent(person)}`);
   if (!d.data) return d.error ? null : <Loading />;
+  // A little slack: the provider's clock and ours can differ by a few minutes.
   const all = d.data.sessions;
   const before = all.filter((x) => parseTime(x.started) <= at + 10 * 60_000).reverse();
   const after = all.length - before.length;
@@ -1118,6 +1180,7 @@ function BeforePaying({ person, at, paidIn }: { person: string; at: number; paid
   );
 }
 
+/** Who paid in these dates (only those one source brought, when given). */
 const PAID_NOUNS: Record<string, string> = {
   country: 'country',
   region: 'region',
@@ -1133,6 +1196,7 @@ const PAID_NOUNS: Record<string, string> = {
   link_id: 'tracked link',
 };
 
+/** What a list of payments is about, in words: "not tied to a visit", "Switzerland", "country unknown". */
 function paidSubject(dim: string, value: string): string {
   if ((dim === 'source' && value === 'Unattributed') || (dim === 'channel' && value === 'unattributed'))
     return 'not tied to a visit';
@@ -1205,6 +1269,8 @@ function PaymentsPanel({ dim, value }: { dim?: string; value?: string }) {
   );
 }
 
+// the panel
+
 function Loading() {
   return (
     <div className="grid h-40 place-items-center text-muted">
@@ -1213,6 +1279,7 @@ function Loading() {
   );
 }
 
+/** Back to the list a visit was opened from. */
 function Back({ label, onClick }: { label: ReactNode; onClick: () => void }) {
   return (
     <button
@@ -1233,11 +1300,17 @@ const split = (v?: string) => {
 
 interface Level {
   key: string;
+  /** what Back says when this level is under the one on top */
   name: ReactNode;
+  /** what closing this level removes from the address */
   clear: Record<string, null>;
   body: ReactNode;
 }
 
+/**
+ * Reads the address and shows the top of the stack: a list (who=, paid=), then a payment, a person and a
+ * visit, each one level deeper. Back returns to the level underneath; the cross closes them all.
+ */
 export default function PeopleLayer() {
   const { route } = useApp();
   const { who, paid, pay, visitor, session, live } = route.params;

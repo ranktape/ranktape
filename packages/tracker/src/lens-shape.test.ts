@@ -14,10 +14,10 @@ import {
 const TOKEN = `site1.user1.${(1_900_000_000).toString(36)}.${'a'.repeat(32)}`;
 
 test('the address gives the token and the dates; anything else gives nothing', () => {
-  expect(readLensHash(`#omh-lens=${TOKEN}&omh-p=7d`)).toEqual({ token: TOKEN, period: '7d' });
-  expect(readLensHash(`#omh-lens=${TOKEN}`)).toEqual({ token: TOKEN, period: '30d' });
-  expect(readLensHash(`#omh-lens=${TOKEN}&omh-p=forever`)!.period).toBe('30d');
-  expect(readLensHash('#omh-lens=short')).toBeNull();
+  expect(readLensHash(`#rt-lens=${TOKEN}&rt-p=7d`)).toEqual({ token: TOKEN, period: '7d' });
+  expect(readLensHash(`#rt-lens=${TOKEN}`)).toEqual({ token: TOKEN, period: '30d' });
+  expect(readLensHash(`#rt-lens=${TOKEN}&rt-p=forever`)!.period).toBe('30d');
+  expect(readLensHash('#rt-lens=short')).toBeNull();
   expect(readLensHash('#pricing')).toBeNull();
 });
 

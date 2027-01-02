@@ -12,10 +12,12 @@ const MIN = 60_000;
 const DAY = 86_400_000;
 const TARGET = 'proxy.ranktape.test';
 
+/** A pretend DNS: name → answer. Anything else has no records. */
 function fakeDns(records: Record<string, Partial<px.DnsAnswer>>) {
   return async (host: string): Promise<px.DnsAnswer> => ({ cname: '', a: [], ...(records[host] ?? {}) });
 }
 
+/** A pretend Cloudflare: remembers hostnames and every call. */
 function fakeCloudflare(state: { status?: string; ssl?: string; errors?: string[]; failAll?: boolean } = {}) {
   const hostnames = new Map<string, { id: string; hostname: string }>();
   const calls: Array<{ method: string; path: string; body?: any; auth?: string }> = [];
@@ -67,6 +69,7 @@ function setCloudflare(on: boolean) {
   config.proxy.cfToken = on ? 'secret-token' : '';
 }
 
+/** The message a setDomain/cleanHostname refusal shows. */
 async function refusal(run: () => unknown): Promise<string> {
   try {
     await run();
@@ -139,11 +142,12 @@ describe('which names can be used', () => {
       'ads',
       'tag',
       'plausible',
-      'omh',
+      'rt',
       'track.a',
     ]) {
       expect(await refusal(() => px.cleanHostname(site, name))).toContain('Ad blockers');
     }
+    // Only whole words count.
     expect(px.cleanHostname(site, 'adventure')).toBe('adventure.example.com');
     expect(px.cleanHostname(site, 'catalog')).toBe('catalog.example.com');
   });
@@ -327,6 +331,7 @@ describe('Cloudflare', () => {
     d = await px.checkDomain(d);
     expect(d.status).toBe('active');
     expect(d.detail).toBe('');
+    // One hostname, never created twice.
     expect(cf.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
@@ -530,7 +535,7 @@ describe("serving on the customer's name", () => {
       '/api/sites',
       '/api/auth/me',
       '/mcp',
-      '/js/omh.js',
+      '/js/rt.js',
       '/l/abc',
       '/share/x',
       '/assets/a.js',
@@ -580,7 +585,7 @@ describe("serving on the customer's name", () => {
   test('unknown names and our own address keep working as usual', async () => {
     const r = await req('localhost:3300', '/api/health');
     expect([200, 503]).toContain(r.status);
-    const unknown = await req('nobody.example.org', '/js/omh.js');
+    const unknown = await req('nobody.example.org', '/js/rt.js');
     expect(unknown.status).toBe(200);
     expect(await unknown.text()).toBe('/*tracker*/');
   });
@@ -597,7 +602,7 @@ describe("serving on the customer's name", () => {
     expect(tag).toContain(`https://${host}/${d.token}/s.js`);
     expect(tag).toContain(`data-api="https://${host}/${d.token}/e"`);
     expect(tag).toContain(`data-site="${site.domain}"`);
-    expect(tag).not.toMatch(/omh\.js|tape\.js/);
+    expect(tag).not.toMatch(/rt\.js|tape\.js/);
     expect(await snippet(site, true)).toContain('data-attribution="true"');
   });
 

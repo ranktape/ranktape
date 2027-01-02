@@ -31,6 +31,7 @@ const asItem = (p: Place): Recommend => ({
   state: p.state ?? 'open',
 });
 
+/** One small door for each place. A green one is open: that place links to you. */
 function Doors({ places }: { places: Place[] }) {
   return (
     <div
@@ -53,6 +54,11 @@ function Doors({ places }: { places: Place[] }) {
   );
 }
 
+/**
+ * The places that link to new websites first, counted on the map of the web, and the ones that don't link
+ * here yet. A place turns green by itself: the next map has the link, somebody comes from there, or the owner
+ * shows the page and we see it.
+ */
 export function FirstLinksCard() {
   const { base, site, canEdit } = useApp();
   const q = useData<FirstLinks | null>(`${base}/grow/first-links`);

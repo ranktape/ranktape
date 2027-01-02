@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-area-tools-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-area-tools-'));
 
 const { Client } = await import('@modelcontextprotocol/client');
 const { InMemoryTransport } = await import('@modelcontextprotocol/client');
@@ -12,6 +12,7 @@ const { createApp } = await import('../app');
 const { createTeam, createUser } = await import('../auth/accounts');
 const { buildServer } = await import('../mcp/server');
 
+// Loading the app loads every route file, and each one adds its tools.
 createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 
 const made = { users: [] as string[], teams: [] as string[] };

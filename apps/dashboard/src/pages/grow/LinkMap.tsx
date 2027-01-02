@@ -14,6 +14,13 @@ import { Item, type OnItem } from './TrafficOutside';
 import { BTN, MAPS_OFF, ShowAll } from './trafficKit';
 import type { TrafficView } from './trafficTypes';
 
+/**
+ * Who links to your rivals and not to you. The disc is every one of those sites: you are its coloured heart,
+ * and the crowd around you links only to them. Under it, the ones worth writing to first. One place done is
+ * one dot won over.
+ */
+
+/** What GET /:site/grow/linkmap answers (apps/server/src/linkmap/linkmap.ts). */
 interface LinkMapView {
   state: 'off' | 'no-rivals' | 'waiting' | 'reading' | 'ready';
   rivals: Array<{ name: string; host: string }>;
@@ -41,6 +48,7 @@ const HUE: Record<DotKind, string> = {
   both: 'color-mix(in srgb, var(--d1) 48%, var(--surface))',
   them: 'var(--c-direct)',
 };
+/** Before there is anything to draw: the same disc, still empty. */
 const EMPTY = { yours: 0, both: 0, theirs: 180 };
 
 function Disc({
@@ -57,6 +65,7 @@ function Disc({
   label: string;
 }) {
   const { dots, size } = useMemo(() => dotsOf({ yours, both, theirs }), [yours, both, theirs]);
+  // While the map is read, the dots fill from the heart outward, as far as the reading is.
   const upTo = share === undefined ? dots.length : Math.round(dots.length * (share ?? 0));
   return (
     <svg viewBox="-1 -1 2 2" role="img" aria-label={label} className="mx-auto block aspect-square w-full max-w-[250px]">
@@ -87,10 +96,12 @@ function Disc({
   );
 }
 
+/** "126 million" */
 const millions = (n: number) =>
   n >= 1e6 ? `${Math.round(n / 1e6).toLocaleString('en-US')} million` : n.toLocaleString('en-US');
 const count = (n: number | null | undefined) => (n === null || n === undefined ? '–' : compact(n));
 
+/** How many sites link to each, you first by colour and all by size. */
 function Linkers({ m }: { m: LinkMapView }) {
   const { site } = useApp();
   const read = m.read!;
@@ -119,6 +130,7 @@ function Linkers({ m }: { m: LinkMapView }) {
 const clock = (at: number) =>
   new Date(at).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' });
 
+/** The disc with its numbers, and the places worth writing to: two parts of Links. */
 export function useLinkMap({ v, canEdit, onItem }: { v: TrafficView; canEdit: boolean; onItem: OnItem }): {
   map: ReactNode;
   write: ReactNode;
@@ -262,6 +274,7 @@ export function useLinkMap({ v, canEdit, onItem }: { v: TrafficView; canEdit: bo
   };
 }
 
+/** Which of your rivals it links to, as their own marks. */
 function Faces({ names, m }: { names: string[]; m: LinkMapView }) {
   const host = (name: string) =>
     m.rivals.find((r) => r.name === name)?.host ??

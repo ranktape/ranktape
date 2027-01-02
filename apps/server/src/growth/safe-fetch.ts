@@ -3,7 +3,14 @@ import { isIP } from 'node:net';
 import { calm, fillFromCopy, type CopySeen } from '@ranktape/engine';
 import { config } from '../config';
 
+/**
+ * Fetch a customer's public website safely. Blocks private/internal addresses, follows at most 5 redirects
+ * (re-checking each hop), and caps time and size. Local development can allow localhost with
+ * ALLOW_PRIVATE_FETCH=1.
+ */
+/** The page our reader's name points to, served by this server. */
 export const BOT_INFO_URL = `${config.appUrl.replace(/\/+$/, '')}/bot`;
+/** The names a site's robots.txt can call our reader by. */
 export const ROBOT_NAMES = 'RankTapeBot';
 export const USER_AGENT = `Mozilla/5.0 (compatible; RankTapeBot/0.2; +${BOT_INFO_URL})`;
 
@@ -26,6 +33,7 @@ function privateV4(ip: string): boolean {
   );
 }
 
+/** The 16 bytes of an IPv6 address, however it was written (short form, hex, or with a dotted end). */
 function v6Bytes(ip: string): number[] | null {
   let s = ip.toLowerCase().replace(/%.*$/, '');
   const dotted = s.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
@@ -48,9 +56,12 @@ function v6Bytes(ip: string): number[] | null {
 export function isPrivateAddress(ip: string): boolean {
   if (isIP(ip) === 4) return privateV4(ip);
   const b = v6Bytes(ip);
+  // Something we can't read is never let through.
   if (!b) return true;
   const v4 = (i: number) => privateV4(b.slice(i, i + 4).join('.'));
   const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
+  // An IPv4 address written inside an IPv6 one reaches the same machine, so it gets the same answer:
+  // ::ffff:a.b.c.d (also in hex, ::ffff:7f00:1), the old ::a.b.c.d, 64:ff9b::/96 and 2002::/16.
   if (zeros(0, 10) && b[10] === 255 && b[11] === 255) return v4(12);
   if (zeros(0, 12)) return true;
   if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zeros(4, 12)) return v4(12);
@@ -69,11 +80,20 @@ export interface FetchResult {
   headers: Headers;
   text: string;
   ms: number;
+  /** the raw body (images and other binary files) */
   bytes?: Uint8Array;
+  /** true when the body was cut off at maxBytes, or where it breaks in a way that would hold up every reader */
   truncated?: boolean;
+  /** the page arrived empty, and its host gave a plain copy: `text` has the copy's words put in (openPage) */
   copy?: CopySeen;
 }
 
+/**
+ * Where to connect for a public address. The name is looked up once, every address it has must be public, and
+ * the request then goes to the address that was checked. Without that, a name could switch to a private
+ * address between the check and the fetch ("DNS rebinding"). HTTPS still checks the certificate against the
+ * real name.
+ */
 type Resolve = (host: string) => Promise<Array<{ address: string; family: number }>>;
 const systemResolve: Resolve = (host) => lookup(host, { all: true });
 
@@ -95,6 +115,11 @@ export async function pinPublic(
   return { href: connect.href, host: url.host, tls: url.protocol === 'https:' ? { serverName: host } : undefined };
 }
 
+/**
+ * Reads a body up to `maxBytes` and stops. A page arrives in pieces of any size, and the piece that crosses
+ * the limit is kept up to the limit: a 2 MB page whose first piece is 200 KB still gives its first
+ * `maxBytes`, where its title is, not nothing.
+ */
 export async function readCapped(
   body: ReadableStream<Uint8Array> | null | undefined,
   maxBytes: number,
@@ -120,6 +145,11 @@ export async function readCapped(
   return { bytes: new Uint8Array(Buffer.concat(chunks)), truncated };
 }
 
+/**
+ * Why a page couldn't be opened, in words for the person whose site it is. These reach the setup, the site
+ * check, Watch and their AI, so never the engine's own ("Unable to connect. Is the computer able to access
+ * the url?"). Its code stays on the error for our code, and the original is the cause.
+ */
 export function plainFetchError(e: unknown, host: string, timeoutMs: number): Error {
   const err = e as Error & { code?: unknown };
   const code = typeof err?.code === 'string' ? err.code : '';
@@ -151,10 +181,15 @@ export async function safeFetch(input: string, opts: FetchOptions = {}): Promise
   }
 }
 
+/**
+ * A page the way its readers get it. An app that draws itself in the browser arrives empty, and some hosts
+ * keep a plain copy for readers that can't wait: then the copy's words are put back into the page.
+ */
 export async function openPage(input: string, opts: FetchOptions = {}): Promise<FetchResult> {
   const page = await safeFetch(input, opts);
   return fillFromCopy(page, (accept) =>
     safeFetch(page.url, { ...opts, headers: { ...opts.headers, Accept: accept } }).catch((e: Error) => {
+      // The page itself opened, so it is read as it came.
       console.warn('[pages] a plain copy did not open:', e.message);
       return { status: 0, headers: new Headers(), text: '' };
     }),
@@ -194,6 +229,7 @@ async function fetchPage(input: string, opts: FetchOptions): Promise<FetchResult
       continue;
     }
     const { bytes, truncated } = await readCapped(res.body, maxBytes);
+    // One server answers everyone: a page that would keep a reader busy for minutes is cut where it breaks.
     const all = new TextDecoder().decode(bytes);
     const text = calm(all, res.headers.get('content-type') ?? undefined);
     return {
@@ -217,6 +253,10 @@ async function publicTarget(url: URL): Promise<Awaited<ReturnType<typeof pinPubl
   return pinPublic(url, 'This address is private');
 }
 
+/**
+ * POST JSON to a customer's webhook (alerts). Same private-address protection as safeFetch; redirects are not
+ * followed. Returns the status code.
+ */
 export async function safePost(
   input: string,
   body: string | Uint8Array,

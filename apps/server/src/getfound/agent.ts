@@ -15,11 +15,22 @@ import {
   type NsLookup,
 } from './getfound';
 
+/**
+ * get_found, for the owner's AI: everything it can do by itself, in one answer. The only thing it can't do is
+ * the Google sign-in, which is the owner's own account: that is one link. So the order it gives is: send the
+ * link, call again, add every file at once, deploy once, call with deployed: true.
+ */
+
+/**
+ * Past this, the sitemap is too long to hand over in one answer: the owner downloads it, or the framework
+ * makes it.
+ */
 const INLINE_MAX = 1_000;
 
 interface AgentFile {
   path: string;
   contents: string;
+  /** where it must answer once deployed */
   live_at: string;
   why: string;
 }
@@ -118,6 +129,8 @@ export async function agentPlan(
         ? "Google sign-in isn't switched on on this RankTape server yet, so the site can't be added to Google from here. Nothing to do on your side."
         : null;
   const done = s.steps.every((x) => x.state === 'done');
+  // One deploy for everything: while the Google sign-in is still to come, its file is too, so the AI waits
+  // for it.
   const then = done
     ? 'Everything is done. Google and Bing hear about new pages by themselves.'
     : google.state === 'next'
@@ -133,6 +146,8 @@ export async function agentPlan(
     files_to_add: files,
     ...(robotsLine ? { robots_txt_line: robotsLine } : {}),
     ...(sitemapNote ? { sitemap_note: sitemapNote } : {}),
+    // Other ways to prove the site, when a file can't be added: a tag in the home page's head, or a DNS
+    // record.
     ...(proof?.meta || proof?.dns
       ? {
           or_instead_of_google_file: {
@@ -150,6 +165,10 @@ export async function agentPlan(
   };
 }
 
+/**
+ * Where each page is in Google, for the owner's AI: how many got in, what holds the others back, and which
+ * ones left.
+ */
 export async function pagesInGoogle(site: Site, now = Date.now()) {
   const m = await mapView(site, now);
   if (!m?.count)
@@ -207,6 +226,7 @@ export async function pagesInGoogle(site: Site, now = Date.now()) {
       gone_by: day(l.at),
       why: l.why || 'Google did not say',
       ...(l.fix ? { fix: l.fix } : {}),
+      // Said as what it is: the release that came between, not proof that it did it.
       ...(l.release ? { release_in_between: { what: l.release.says, on: day(l.release.at) } } : {}),
     })),
     note: asked

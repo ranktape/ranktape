@@ -1,3 +1,4 @@
+/** What the card of unanswered questions knows and says, without the screen (Unanswered.tsx). */
 export interface HoleNeed {
   ask: string;
   by: Array<{ url: string; words: string }>;
@@ -11,13 +12,18 @@ export interface HoleView {
   pages: string[];
   missed: number;
   place: number | null;
+  /** needs nobody meets */
   open: number;
+  /** most who type it mean something else */
   other: boolean;
 }
 
+/** Worth a page: something nobody says, and people mean by it what this site means. */
 export const worth = (holes: HoleView[]): HoleView[] => holes.filter((h) => h.open > 0 && !h.other);
 
+/** What the owner hands to their AI: to look, or to write the page for one question. */
 export const holePrompt = (domain: string, cli: string, h?: HoleView): string => {
+  // It goes into a command line: nothing in it may end the quotes or start another command.
   const asked = h?.question.replace(/["`$\\]/g, '');
   return h
     ? [

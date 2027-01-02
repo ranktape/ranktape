@@ -8,6 +8,12 @@ import type { Period } from '../api/period';
 import { LENS_TTL_MS, lensReads, lensSite, lensToken, lensUrl, readLensToken } from './lens';
 import { readViewToken, viewToken, type PageFilters } from './watch';
 
+/**
+ * The Owner Lens's two doors: the button that makes a short-lived link (signed in, members and up), and the
+ * reads the customer's page makes with it (the token is the only key). Real accounts and sites in the test
+ * database; the ClickHouse readers are stand-ins (tests never reach a real ClickHouse), which also lets each
+ * test see exactly what was asked for, and that nothing was asked for at all when the token was refused.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '', lensJs: '/*lens*/' });
 const stamp = Date.now().toString(36);
 let n = 0;
@@ -26,14 +32,15 @@ async function workspace(tag = 'lens') {
       role,
       Date.now(),
     );
-    return { user: u, cookie: `omh_s=${await createSession(u.id)}` };
+    return { user: u, cookie: `rt_s=${await createSession(u.id)}` };
   };
-  return { owner, team, site, cookie: `omh_s=${await createSession(owner.id)}`, person };
+  return { owner, team, site, cookie: `rt_s=${await createSession(owner.id)}`, person };
 }
 
 const get = (path: string, headers: Record<string, string> = {}) =>
   app.request(path, { headers: { Origin: config.appOrigin, ...headers } });
 
+/** Stand-in readers that write down every question. */
 type Asked = { what: string; site: string; path: string; period: string; f?: PageFilters };
 function standIns() {
   const asked: Asked[] = [];
@@ -114,6 +121,8 @@ describe('a lens token', () => {
     const { token } = lensToken('site1', 'user1', now);
     const [site, user, end, sig] = token.split('.') as [string, string, string, string];
     const later = (parseInt(end, 36) + 86_400).toString(36);
+    // Always another character: one signature in 16 already ends in 0, and "changing" it to 0 changed
+    // nothing.
     const forged = `${sig.slice(0, -1)}${sig.endsWith('0') ? '1' : '0'}`;
     for (const bad of [
       `site2.${user}.${end}.${sig}`,
@@ -273,7 +282,7 @@ describe('"Open on your site" (/watch/lens)', () => {
       const { url, expiresAt } = (await r.json()) as { url: string; expiresAt: number };
       const u = new URL(url);
       expect(`${u.origin}${u.pathname}`).toBe(`https://${w.site.domain}/pricing`);
-      const hash = /^#omh-lens=([\w.-]+)&omh-p=7d$/.exec(u.hash);
+      const hash = /^#rt-lens=([\w.-]+)&rt-p=7d$/.exec(u.hash);
       expect(hash).not.toBeNull();
       expect(readLensToken(hash![1]!)).toEqual({ siteId: w.site.id, userId: who.id, expiresAt });
       expect(expiresAt).toBeGreaterThan(before);
@@ -295,6 +304,8 @@ describe('"Open on your site" (/watch/lens)', () => {
 
   test('the link can only lead to the site itself', () => {
     const { token } = lensToken('site1', 'user1');
+    // Browsers read "\" as "/" and drop tabs and line breaks, so the last four would otherwise name another
+    // website.
     for (const path of [
       '//evil.example/x',
       'https://evil.example/',
@@ -307,7 +318,7 @@ describe('"Open on your site" (/watch/lens)', () => {
       expect(new URL(lensUrl('https://shop.example', path, token, '30d')).origin).toBe('https://shop.example');
     }
     expect(lensUrl('https://shop.example', '/a b', token, 'forever')).toBe(
-      `https://shop.example/a%20b#omh-lens=${token}&omh-p=30d`,
+      `https://shop.example/a%20b#rt-lens=${token}&rt-p=30d`,
     );
   });
 });

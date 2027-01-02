@@ -38,6 +38,7 @@ const fetcher: Fetcher = async (url) =>
     ms: 1,
   }) as Awaited<ReturnType<Fetcher>>;
 
+/** Uses the notes that hold a dollar sign, as an AI asked about a cost would; `takes` says which words win. */
 function pretend(takes: RegExp, paragraph = ''): Taster & { asked: string[] } {
   const asked: string[] = [];
   return {
@@ -72,6 +73,7 @@ const home = process.env.RANKTAPE_HOME;
 const from = process.cwd();
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'rt-blind-'));
+  // Never the links of whoever runs the tests.
   process.env.RANKTAPE_HOME = join(dir, 'home');
   process.chdir(dir);
 });
@@ -106,6 +108,7 @@ test('nothing but an address: it finds the question and the pages, counts, and s
   expect(out).toContain('Most couples pay $2,900 for a wedding photographer for eight hours.”');
   expect(out).toContain('“seamless”');
   expect(out).toContain('ranktape blind mine.example/ "how much does a wedding photographer cost" --rewrite');
+  // The AI was never told whose lines are whose, and your own site didn't come in twice.
   for (const p of taster.asked.slice(1)) {
     expect(p).not.toMatch(/mine|knot|zola|\.example/i);
     expect(p.match(/^\[[A-Z]\]/gm)).toHaveLength(3);
@@ -140,6 +143,7 @@ test('a rewrite with a number that is not on the page is thrown away, and never 
   const r = JSON.parse(out) as { after: unknown; rewrite: { invented: string[] } };
   expect(r.after).toBeNull();
   expect(r.rewrite.invented).toEqual(['999', '500']);
+  // Sent back once, with what was wrong.
   expect(taster.asked.filter((p) => p.includes('nowhere on the page'))).toHaveLength(1);
 });
 
@@ -260,10 +264,12 @@ test('each AI is asked its own way, from an empty folder, with the page on stand
     expect(s.input).toContain(words);
     expect(s.cwd).toContain('ranktape-blind-');
   }
+  // No tools for the one that reads strangers' words.
   expect(seen[0]!.args[seen[0]!.args.indexOf('--tools') + 1]).toBe('');
   expect(seen[1]!.args).toContain('read-only');
   expect(seen[1]!.args).toContain('--ignore-user-config');
   expect(seen[1]!.args).toContain('web_search="disabled"');
+  // The search is another question, and the only one that may look at the web.
   expect(await codex(runner).search!('wedding photographer cost')).toEqual([]);
   expect(seen[3]!.args).toContain('web_search="live"');
 });
@@ -368,9 +374,11 @@ test('the whole site: its questions, the page for each, who is used, and what to
     return out;
   };
   const out = await map();
+  // What strangers don't look for stays out: the small print, and a page that asks not to be found.
   expect(list).toContain('What a wedding photographer costs');
   expect(list).not.toMatch(/Privacy|Hidden/);
   expect(out).toMatch(/●●● {2}how much does a wedding photographer cost +100% {2}\/prices\n/);
+  // The pretend AI names the first note when it likes none, and yours stood first once.
   expect(out).toMatch(/○○● {2}how to choose a wedding photographer +33% {2}\/\n/);
   expect(out).toMatch(/– {4}wedding drone rules in the uk +no page of yours answers it/);
   expect(out).not.toContain('cost of a wedding photographer');
@@ -383,6 +391,7 @@ test('the whole site: its questions, the page for each, who is used, and what to
   };
   expect([saved.rows.length, saved.next.rewrite]).toEqual([3, 'how to choose a wedding photographer']);
 
+  // Again, after the prices moved to the home page: the same questions, and what it was last time.
   site['https://shop.example/'] = site['https://shop.example/']!.replace(
     '</h1>',
     '</h1><p>Eight hours with a wedding photographer cost $1,900. How to choose one: ask for a whole wedding, not the best pictures.</p>',
@@ -394,6 +403,7 @@ test('the whole site: its questions, the page for each, who is used, and what to
   expect(again).toMatch(/Last time, on \d+ \w+: used every time for 1 of 3 questions/);
   expect(await map('--fresh')).not.toContain('Last time');
   expect(list).not.toBe('');
+  // A search that breaks once is tried again; one that keeps breaking is a gap, and the map says so.
   const search = taster.search!;
   let broken = 1;
   taster.search = async (q) => (broken-- > 0 ? Promise.reject(new Error('told to slow down')) : search(q));

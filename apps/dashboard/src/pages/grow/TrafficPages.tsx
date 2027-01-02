@@ -6,6 +6,11 @@ import { CopyPrompt } from './shared';
 import { BTN, BTN_QUIET, Chevron, PagePath, ShowAll } from './trafficKit';
 import type { LadderRow, PageSaid, TrafficView } from './trafficTypes';
 
+/**
+ * The pages behind one step of "Where pages stop". A row is a page, where it stands in a few words, and its
+ * numbers.
+ */
+
 const GOOGLE_SAYS: Record<string, string> = {
   listed: 'Listed',
   passed: 'Read, left out',
@@ -26,6 +31,7 @@ function Opened({
   said: PageSaid | undefined;
   canEdit: boolean;
 }) {
+  // Only when there is news: "no AI read it" under every page would be words for nothing.
   const ai = said && ((said.aiReads ?? 0) > 0 || said.fromAi > 0) ? aiLine(said) : null;
   const ask = row.link && row.state !== 'listed';
   return (

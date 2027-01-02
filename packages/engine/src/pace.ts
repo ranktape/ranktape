@@ -1,19 +1,35 @@
+/**
+ * The publishing pace guard: how many new pages may go live today and this week, so a site grows the way a
+ * person builds it and never in the burst that Google's scaled content abuse policy describes.
+ *
+ * Google gives no number. Its policy names "many pages generated for the primary purpose of manipulating
+ * search rankings", and its helpful-content questions ask "Are you producing lots of content on many
+ * different topics in hopes that some of it might perform well?". The caps below are ours: a week may add 10%
+ * of the pages already live, at least 3; a day may add a third of the week, at least 1. Steadiness counts
+ * more than speed: one good page a week for a year beats a hundred in a day.
+ */
+
 const DAY = 24 * 60 * 60 * 1000;
 
 export interface PaceInput {
+  /** When each page that is live now first went live (its first commit, or its first day in the sitemap). */
   live: Date[];
+  /** Pages about to go live now. */
   planned: number;
   now?: Date;
 }
 
 export interface PaceReport {
   verdict: 'go' | 'slow';
+  /** How many of the planned pages may go live now. */
   allowed: number;
   weekCap: number;
   dayCap: number;
   addedWeek: number;
   addedToday: number;
+  /** Weeks of the last 12 with at least one new page. */
   steadyWeeks: number;
+  /** When the next page may go live, if none may today. */
   nextAt: Date | null;
   says: string;
   why: string;
@@ -33,6 +49,8 @@ export function paceOf(input: PaceInput): PaceReport {
   const addedToday = times.filter((t) => t >= startOfDay).length;
   const allowed = Math.max(0, Math.min(input.planned, weekCap - addedWeek, dayCap - addedToday));
   const weeks = new Set(times.filter((t) => t >= now - 84 * DAY).map((t) => Math.floor((now - t) / (7 * DAY))));
+  // When the first page that must wait may go: after today's allowed ones are out, the week frees a slot when
+  // its oldest page passes seven days; otherwise tomorrow, when the day's cap starts again.
   let nextAt: Date | null = null;
   if (input.planned > allowed) {
     const inWeek = [...times.filter((t) => t >= now - 7 * DAY), ...Array.from({ length: allowed }, () => now)].sort(

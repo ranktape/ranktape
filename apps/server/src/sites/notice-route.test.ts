@@ -5,6 +5,7 @@ import { config } from '../config';
 import { createSite } from '../db/app';
 import { saveIntegration } from '../revenue/integrations';
 
+/** The visitor notice says the site takes payments only when a payment company is connected, not any platform. */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 
@@ -13,7 +14,7 @@ describe("the visitor notice's payments line", () => {
     const owner = await createUser({ email: `notice-${stamp}@example.com`, password: 'a long test password' });
     const team = await createTeam('Test', owner.id);
     const site = await createSite({ domain: `notice-${stamp}.example.com`, teamId: team.id });
-    const cookie = `omh_s=${await createSession(owner.id)}`;
+    const cookie = `rt_s=${await createSession(owner.id)}`;
     const facts = async () => {
       const r = await app.request(`/api/sites/${site.id}/notice`, {
         headers: { Cookie: cookie, Origin: config.appOrigin },

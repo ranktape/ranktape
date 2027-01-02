@@ -5,6 +5,22 @@ import { config } from '../config';
 import { near, reading, wrote, wroteAll } from './near';
 import { LOCK_DOWN, MIGRATIONS } from './schema';
 
+/**
+ * The app database: Postgres (an in-memory one in tests).
+ *
+ * One small surface for the whole server, with SQLite-style "?" placeholders:
+ *   db.get(sql, ...params)  first row, or null
+ *   db.all(sql, ...params)  every row
+ *   db.run(sql, ...params)  { changes }
+ *   db.exec(sql)            several statements, no parameters (schema changes)
+ *   db.together([[sql, ...params], …])  several writes in one trip
+ *   db.tx(async () => …)    one transaction; every db call inside it, however deep, uses it
+ *   db.whenSaved(() => …)   work of its own, started once the transaction this is in has been saved
+ *
+ * Statements are prepared once per connection and reused. BIGINT and NUMERIC come back as JavaScript numbers
+ * (timestamps in milliseconds, counts and sums), the way the rest of the code expects them.
+ */
+
 interface Conn {
   query(text: string, params: unknown[]): Promise<{ rows: unknown[]; count: number }>;
   exec(text: string): Promise<void>;
@@ -14,6 +30,7 @@ interface Conn {
 
 const numberedCache = new Map<string, string>();
 
+/** "?" placeholders become $1, $2, … (never inside quotes or comments). */
 export function numbered(text: string): string {
   const cached = numberedCache.get(text);
   if (cached !== undefined) return cached;
@@ -31,6 +48,7 @@ export function numbered(text: string): string {
       out += text.slice(i, stop);
       i = stop - 1;
     } else if (ch === '?') {
+      // "?" takes the next number; SQLite's "?2" names one (plain "?"s after it carry on from there).
       const digits = /^\d+/.exec(text.slice(i + 1))?.[0];
       if (digits) {
         n = Math.max(n, Number(digits));
@@ -52,12 +70,21 @@ function closing(text: string, start: number, quote: string): number {
   return text.length - 1;
 }
 
+/** What Postgres can store: booleans as 1/0 (the columns are integers), undefined as NULL. */
 const clean = (p: unknown): unknown => (p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p);
 
+/**
+ * The transaction somebody is in. Whatever is started inside one carries it along, also work nobody waits
+ * for, like the job queue waking up. Once the transaction has ended its line belongs to others: a question
+ * asked on it then would run inside somebody else's transaction, and never be answered after that line has
+ * closed. So what goes on after the end (`over`) asks on an ordinary line.
+ */
 interface Open {
   conn: Conn;
   over: boolean;
+  /** what waits until it has been saved */
   next: Array<() => void>;
+  /** what it wrote: others see it once it has been saved, so what is kept near (near.ts) is told again then */
   wrote: Array<() => void>;
 }
 const inTx = new AsyncLocalStorage<Open | undefined>();
@@ -65,12 +92,19 @@ const open = (): Open | undefined => {
   const t = inTx.getStore();
   return t && !t.over ? t : undefined;
 };
+/** People's lines. */
 let root: Conn | null = null;
+/** The background's own, where there is a real Postgres. */
 let behind: Conn | null = null;
 
+/**
+ * Somebody waits for this: every request that comes through the door (app.ts). Everything else is background
+ * work, and it has lines of its own.
+ */
 const waited = new AsyncLocalStorage<true | undefined>();
 export const personWaits = <T>(fn: () => T): T => waited.run(true, fn);
 export const isWaitedFor = (): boolean => waited.getStore() === true;
+/** Work of its own: nobody waits for it, and it is in nobody's transaction. */
 const apart = (fn: () => void): void => inTx.run(undefined, () => waited.run(undefined, fn));
 
 function conn(): Conn {
@@ -79,6 +113,10 @@ function conn(): Conn {
   return c;
 }
 
+/**
+ * Something is written: what is kept near learns it before it leaves and once it is done, also when it failed
+ * half way.
+ */
 async function writing<T>(tell: () => void, work: () => Promise<T>): Promise<T> {
   tell();
   open()?.wrote.push(tell);
@@ -89,6 +127,10 @@ async function writing<T>(tell: () => void, work: () => Promise<T>): Promise<T> 
   }
 }
 
+/**
+ * What a person waits for comes from beside the server when nothing it reads has changed (near.ts). A
+ * transaction always asks.
+ */
 async function rowsOf(text: string, params: unknown[]): Promise<unknown[]> {
   const values = params.map(clean);
   const ask = async () => (await conn().query(numbered(text), values)).rows;
@@ -117,6 +159,10 @@ export const db = {
   async exec(text: string): Promise<void> {
     await writing(wroteAll, () => conn().exec(text));
   },
+  /**
+   * Many rows in one statement per 500, instead of one round trip each. `conflict` is what follows ON
+   * CONFLICT, e.g. "(site_id, path) DO NOTHING". Returns how many rows were written.
+   */
   async insertMany(table: string, columns: string[], rows: unknown[][], conflict?: string): Promise<number> {
     let n = 0;
     for (let i = 0; i < rows.length; i += 500) {
@@ -131,6 +177,13 @@ export const db = {
     }
     return n;
   },
+  /**
+   * Several writes sent as one statement: one trip to the database instead of one each, which counts when
+   * every trip crosses an ocean. Each is a plain DELETE, UPDATE or INSERT with "?" placeholders and no
+   * RETURNING. Postgres runs them side by side on the database as it was before any of them, so none may rely
+   * on another's change and no two may touch the same row. Like any single statement, they all happen or none
+   * do.
+   */
   async together(writes: [text: string, ...params: unknown[]][]): Promise<void> {
     if (!writes.length) return;
     const texts = writes.map(([text]) => {
@@ -140,12 +193,17 @@ export const db = {
       return t;
     });
     const last = texts.pop()!;
+    // "?" placeholders are numbered in the order they appear, which is the order of the writes and their
+    // values.
     const text = texts.length ? `WITH ${texts.map((t, i) => `w${i} AS (${t})`).join(', ')} ${last}` : last;
+    // Each tells what it touches by itself: together they name websites and tables that don't belong to one
+    // another.
     await writing(
       () => writes.forEach(([t, ...params]) => wrote(t, params.map(clean))),
       () => db.run(text, ...writes.flatMap(([, ...params]) => params)),
     );
   },
+  /** One transaction. A db.tx() inside another joins it. */
   async tx<T>(fn: () => Promise<T>): Promise<T> {
     if (open()) return fn();
     const next: Open['next'] = [];
@@ -165,6 +223,11 @@ export const db = {
     for (const go of next) apart(go);
     return done;
   },
+  /**
+   * Starts something of its own once what was written here has been saved: at once, or when the transaction
+   * this is in has ended well. Undone with it when it didn't. Nobody waits for it, and its questions are on
+   * the background's lines.
+   */
   whenSaved(fn: () => void): void {
     const t = open();
     if (t) t.next.push(fn);
@@ -172,8 +235,15 @@ export const db = {
   },
 };
 
+// drivers
+
 const asNumber = (x: string) => Number(x);
 
+/**
+ * How values cross to Postgres in production. Booleans travel as 1/0 (see clean), so a parameter Postgres
+ * reads as a true/false must accept those too: the driver's own version turns everything but `true` into
+ * false, without an error.
+ */
 export const POSTGRES_TYPES = {
   bigint: { to: 20, from: [20], serialize: (x: number) => String(x), parse: asNumber },
   numeric: { to: 1700, from: [1700], serialize: (x: number) => String(x), parse: asNumber },
@@ -199,7 +269,19 @@ function fromPostgres(sql: postgres.Sql | postgres.TransactionSql): Conn {
   };
 }
 
+/**
+ * How many lines to the app database are kept, and for how long. Each line pays for itself the first time:
+ * opening it is half a dozen trips across an ocean, and the first use of every question on it is two trips
+ * instead of one. So: few lines (the driver sends questions down a busy line without waiting, so a burst
+ * doesn't queue), and a line stays open through a pause of a few minutes, which is what an owner reading a
+ * screen is. It still closes before four minutes of silence, the point where the network between us and the
+ * database may drop it unseen.
+ */
 const POOL_LINES = 4;
+/**
+ * For the background's work. Both kinds together, twice over (a new version is tried beside the running one),
+ * stay under the 15 that a small hosted Postgres allows.
+ */
 const BACKGROUND_LINES = 2;
 const POOL_IDLE_SECONDS = 210;
 
@@ -225,8 +307,10 @@ async function fromPglite(dir?: string): Promise<Conn> {
     ...(dir ? { dataDir: dir } : {}),
     extensions: { citext },
     parsers: { [types.INT8]: asNumber, [types.NUMERIC]: asNumber },
+    // The same as production, so a query can't behave one way in tests and another way live.
     serializers: { [types.BOOL]: POSTGRES_TYPES.boolean.serialize },
   });
+  // Supabase finds extensions (citext) through its search path; give the in-memory one the same.
   await pg.exec('CREATE SCHEMA IF NOT EXISTS extensions; SET search_path TO public, extensions;');
   type Q = Pick<typeof pg, 'query' | 'exec'>;
   const wrap = (q: Q, top: boolean): Conn => ({
@@ -244,8 +328,14 @@ async function fromPglite(dir?: string): Promise<Conn> {
   return wrap(pg, true);
 }
 
+// opening
+
 let opening: Promise<void> | null = null;
 
+/**
+ * Connects and brings the schema up to date. Production needs DATABASE_URL; without it, tests get a fresh
+ * in-memory Postgres and a developer's copy keeps one in DATA_DIR/pg.
+ */
 export function openDb(): Promise<void> {
   opening ??= (async () => {
     const url = process.env.DATABASE_URL?.trim();
@@ -255,7 +345,7 @@ export function openDb(): Promise<void> {
       behind = fromPostgres(postgresFrom(url, asked || BACKGROUND_LINES));
     } else {
       if (config.isProd && url !== 'memory')
-        throw new Error('DATABASE_URL is not set. Production keeps its data in Postgres (Supabase).');
+        throw new Error('DATABASE_URL is not set. RankTape keeps its accounts and settings in Postgres.');
       root = await fromPglite(
         url === 'memory' || process.env.NODE_ENV === 'test' ? undefined : join(config.dataDir, 'pg'),
       );
@@ -272,6 +362,7 @@ export async function closeDb(): Promise<void> {
   await Promise.all(open.map((c) => c?.close()));
 }
 
+/** Applies the schema steps this database hasn't had yet, one server at a time. */
 async function migrate(): Promise<void> {
   await db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at BIGINT NOT NULL)');
   await db.tx(async () => {
@@ -285,6 +376,7 @@ async function migrate(): Promise<void> {
       console.log(`[db] applied ${m.id}`);
       applied++;
     }
+    // Tables a later step adds are locked down the same way.
     if (applied) await db.exec(LOCK_DOWN);
   });
 }

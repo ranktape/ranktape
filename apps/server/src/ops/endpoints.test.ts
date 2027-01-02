@@ -18,6 +18,8 @@ describe('one name per endpoint', () => {
     expect(routeOf('GET', '/api/sites/clipfen.com/breakdown')).toBe('GET /api/sites/:id/breakdown');
     expect(routeOf('POST', '/api/teams/t_9f8e7d6c/keys')).toBe('POST /api/teams/:id/keys');
     expect(routeOf('POST', '/api/webhooks/dodo/0123456789abcdef0123456789')).toBe('POST /api/webhooks/dodo/:id');
+    // A payment connection's id is 16 random letters and digits: about 1 in 16 has no digit at all, and is
+    // still an id.
     expect(routeOf('POST', '/api/webhooks/dodo/kQwErTyUiOpAsDfG')).toBe('POST /api/webhooks/dodo/:id');
     expect(routeOf('POST', '/api/webhooks/stripe/AbCdEfGhIjKlMnOp')).toBe('POST /api/webhooks/stripe/:id');
     expect(routeOf('POST', '/api/event')).toBe('POST /api/event');
@@ -117,6 +119,7 @@ describe("someone else's site not answering is not our error", () => {
   beforeEach(() => forgetEndpoints());
   test('502 and 504 count apart: never "failing", never in the server errors', () => {
     const T = Date.UTC(2026, 11, 21, 8, 0);
+    // A customer's own site is down, and they keep pressing Watch: twelve "it didn't answer" in a minute.
     for (let i = 0; i < 12; i++)
       noteRequest('GET', '/api/sites/abcdef123/watch/copy', i % 2 ? 502 : 504, 3000, '203.0.113.9', T);
     const s = endpointsSummary(T);

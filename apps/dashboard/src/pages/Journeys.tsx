@@ -29,8 +29,10 @@ interface Journey {
 
 const short = (s: string, n = 30) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
+/** Pages first, by visits; then the ones too small to name; and the way out always last. */
 const rank = (page: string) => (page === '(end)' ? 2 : page.startsWith('(') ? 1 : 0);
 
+/** Sankey of page-to-page moves. Backwards journeys are flipped so time always flows left to right. */
 function Flow({ data, onPick }: { data: Journey; onPick: (page: string) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
@@ -62,12 +64,15 @@ function Flow({ data, onPick }: { data: Journey; onPick: (page: string) => void 
     const s1 = cssVar('--d1');
     const muted = cssVar('--axis');
     const other = cssVar('--q2');
+    // The names of the last column stand to its right: give them the room they need, or the longest is cut at
+    // the edge.
     const last = data.nodes.filter(
       (n) =>
         n.depth === (back ? Math.min(...data.nodes.map((x) => x.depth)) : Math.max(...data.nodes.map((x) => x.depth))),
     );
     const tail = Math.min(230, Math.max(110, ...last.map((n) => short(name(n.page)).length * 7.4 + 16)));
     const ink = cssVar('--ink-2');
+    // And a name in the middle ends before the next column begins.
     const lastDepth = back ? Math.min(...data.nodes.map((x) => x.depth)) : Math.max(...data.nodes.map((x) => x.depth));
     const room = Math.max(
       8,
@@ -101,6 +106,7 @@ function Flow({ data, onPick }: { data: Journey; onPick: (page: string) => void 
                 : '<br/><span style="opacity:.6">Click to start the journey here</span>';
               return `<b>${name(n.page)}</b><br/>${compact(n.visits)} visits · ${pct(n.visits, data.visits)}% of all${hint}`;
             }
+            // Edges keep their original direction for the wording.
             const [srcId, dstId] = back ? [p.data.target!, p.data.source!] : [p.data.source!, p.data.target!];
             const src = byId.get(srcId);
             const dst = byId.get(dstId);
@@ -119,7 +125,9 @@ function Flow({ data, onPick }: { data: Journey; onPick: (page: string) => void 
             top: 8,
             bottom: 8,
             nodeWidth: 6,
+            // A name is 17 px tall: a smaller gap put them on top of each other.
             nodeGap: 20,
+            // Each step is a ranking read from the top, so the columns keep the order given below.
             layoutIterations: 0,
             draggable: false,
             emphasis: { focus: 'adjacency' },
@@ -158,6 +166,10 @@ function Flow({ data, onPick }: { data: Journey; onPick: (page: string) => void 
 const LEFT = '(end)';
 const OTHERS = '(other pages)';
 
+/**
+ * The same picture for a thumb: where visits start, a bar each; press a page, and it is what those people did
+ * next. So a path is walked one step at a time, straight down, instead of pushing a wide drawing sideways.
+ */
 function Walk({ d, from, back, onPick }: { d: Journey; from: string; back: boolean; onPick: (page: string) => void }) {
   const first = Math.min(...d.nodes.map((n) => n.depth));
   const rows = d.nodes
@@ -193,6 +205,7 @@ function Walk({ d, from, back, onPick }: { d: Journey; from: string; back: boole
   );
 }
 
+/** The exact orders people took, one line each. Press one to see where people drop out of it. */
 function Common({ d, onPick }: { d: Journey; onPick: (page: string) => void }) {
   const most = Math.max(1, ...d.paths.map((p) => p.visits));
   return (
@@ -302,12 +315,12 @@ export default function Journeys() {
               <Input
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                list="omh-journey-pages"
+                list="rt-journey-pages"
                 placeholder="Start at a page"
                 aria-label="Start at a page"
                 className="w-[220px]"
               />
-              <datalist id="omh-journey-pages">
+              <datalist id="rt-journey-pages">
                 {(pages.data?.pages ?? []).map((p) => (
                   <option key={p} value={p} />
                 ))}

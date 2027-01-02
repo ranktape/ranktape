@@ -45,6 +45,7 @@ describe('the words', () => {
     expect(normalWords('low', 'week', null)).toEqual({ short: 'low', long: 'low for a week' });
     expect(normalWords('high', '24h', null)!.long).toBe('high for a day');
     expect(normalWords('usual', 'day', 2)).toEqual({ short: 'usual', long: 'usual' });
+    // Said once, in the tip, and not under six numbers in a row.
     expect(normalWords('new', 'day', 2)).toBeNull();
     expect(normalWords('none', 'day', 2)).toBeNull();
   });

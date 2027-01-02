@@ -15,6 +15,8 @@ describe('the address a host gives away, and the one its owner bought', () => {
   });
 
   test('anything else is judged as it always was', () => {
+    // Its own address, none, another free one, and a real domain that points away: that last one is a true
+    // mistake.
     for (const [page, canonical] of [
       ['https://two-ovens.base44.app/', 'https://two-ovens.base44.app/'],
       ['https://two-ovens.base44.app/', '/menu'],
@@ -73,6 +75,8 @@ describe('the whole test on such an address', () => {
     );
   });
 
+  // Of the 49 domains those hidden addresses named, eight led nowhere: five didn't open, three sent us back
+  // to the free one.
   const named = (
     own: Partial<Awaited<ReturnType<Fetcher>>>,
     robots = 'noindex, follow',
@@ -121,6 +125,8 @@ describe('the whole test on such an address', () => {
     expect(loop.fix!.how).toContain('forwards');
   });
 
+  // Of 112 free addresses of seven builders that named a domain, 22 named one that led nowhere. Five of those
+  // domains had no owner at all: the line was made up while the site was built.
   test('open to Google, and naming a domain that leads nowhere: a fault, not "one site"', async () => {
     const canonical = async (own: Partial<Awaited<ReturnType<Fetcher>>>) => {
       const r = await runTest({

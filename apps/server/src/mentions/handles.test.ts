@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-handles-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-handles-'));
 
 const { createSite, db } = await import('../db/app');
 const { config } = await import('../config');
@@ -13,6 +13,7 @@ const h = await import('./handles');
 type Answer = { status: number; url?: string; text: string };
 const ok = (body: unknown): Answer => ({ status: 200, text: typeof body === 'string' ? body : JSON.stringify(body) });
 
+/** The accounts each platform's self-test asks for: all there. */
 const KNOWN: Record<string, Answer> = {
   'https://api.github.com/users/torvalds': ok({ login: 'torvalds' }),
   'https://registry.npmjs.org/react/latest': ok({ name: 'react' }),
@@ -32,6 +33,7 @@ const KNOWN: Record<string, Answer> = {
 };
 const KNOWN_DNS = ['plausible.fly.dev', 'hono.pages.dev'];
 
+/** What a platform says for a name it doesn't have. */
 function missing(url: string): Answer {
   if (url.includes('resolveHandle'))
     return { status: 400, text: '{"error":"InvalidRequest","message":"Unable to resolve handle"}' };
@@ -40,6 +42,7 @@ function missing(url: string): Answer {
 }
 
 const asked: Array<{ url: string; at: number; headers?: Record<string, string> }> = [];
+/** A pretend internet: these addresses answer, every other name is free. */
 function internet(world: Record<string, Answer | null> = {}, dns: string[] = [], gapMs = 0) {
   asked.length = 0;
   h.setHandleNet(
@@ -72,9 +75,11 @@ describe('a name as accounts', () => {
     expect(all).toContain('vercel:clipfen');
     expect(all).toContain('x:clipfen');
     expect(all).toContain('bluesky:clipfen.com');
+    // Docker Hub names have 4 to 30 characters, a bsky.social name at most 18, X at most 15.
     expect(list(['abc'])).not.toContain('docker:abc');
     expect(list(['averyveryverylongname'])).not.toContain('bluesky:averyveryverylongname');
     expect(list(['averyveryverylongname'])).not.toContain('x:averyveryverylongname');
+    // A name in other letters isn't an account name yet; a private site has no domain to check.
     expect(list(['Клип'], 'clipfen.local')).toEqual([]);
   });
 
@@ -98,6 +103,7 @@ describe('every platform proves itself', () => {
     internet();
     for (const p of h.PLATFORMS.filter((p) => p.check)) expect(await h.healthy(p)).toBe(true);
 
+    // GitHub behind a wall: every name looks taken. Its answers stop counting until it passes again.
     const github = h.PLATFORMS.find((p) => p.id === 'github')!;
     const wall: Record<string, Answer> = {};
     internet(
@@ -108,6 +114,7 @@ describe('every platform proves itself', () => {
     );
     expect(await h.healthy(github)).toBe(false);
     expect((await h.checkHandle('github', 'clipfen')).state).toBe('unknown');
+    // Within the hour it isn't asked again.
     const before = asked.length;
     expect(await h.healthy(github)).toBe(false);
     expect(asked.length).toBe(before);
@@ -216,11 +223,13 @@ describe('the card', () => {
     expect(v.rows.find((r) => r.platform === 'github')?.created_at).toBe(Date.parse('2021-03-04T00:00:00Z'));
     expect(v.yours).toBe(4);
     expect(v.checked).toBe(v.total);
+    // The token, when there is one, goes to GitHub and nowhere else.
     expect(
       asked.filter((a) => a.headers?.Authorization).every((a) => a.url.startsWith('https://api.github.com/')),
     ).toBe(true);
     expect(asked.some((a) => a.headers?.Authorization === 'Bearer test-token')).toBe(true);
 
+    // A fresh answer is not asked again.
     internet();
     await h.handlesView(site);
     await h.drainHandles();
@@ -228,6 +237,7 @@ describe('the card', () => {
       asked.filter((a) => !Object.keys(KNOWN).includes(a.url) && !a.url.startsWith('dns:') && !a.url.includes('zq')),
     ).toEqual([]);
 
+    // The owner: the npm package is theirs after all; the Netlify one is not related.
     await h.markHandle(site.id, 'npm', 'clipfen', 'mine');
     await h.markHandle(site.id, 'netlify', 'clipfen', 'hide');
     const after = await h.handlesView(site);
@@ -236,6 +246,7 @@ describe('the card', () => {
     expect(after.hidden).toBe(1);
     expect(await h.siteHandles(site)).toContainEqual({ platform: 'netlify', name: 'clipfen' });
 
+    // A deleted site takes what its owner said with it; what a name is on a platform stays for everyone.
     const { purgeAppData } = await import('../sites/purge');
     await purgeAppData(site.id);
     expect(await db.get('SELECT 1 AS x FROM site_handles WHERE site_id = ?', site.id)).toBeNull();

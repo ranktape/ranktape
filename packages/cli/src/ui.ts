@@ -1,3 +1,4 @@
+/** Terminal output, kept plain. Progress goes to stderr so `--json` output stays clean for scripts and agents. */
 const colors = !process.env.NO_COLOR && (process.stdout.isTTY || process.env.FORCE_COLOR);
 const wrap = (code: string) => (s: string | number) => (colors ? `\x1b[${code}m${s}\x1b[0m` : String(s));
 
@@ -10,16 +11,23 @@ export const green = wrap('32');
 export const say = (s = '') => process.stdout.write(`${s}\n`);
 
 let quiet = false;
+/**
+ * With --json an AI reads the answer. No progress text to get mixed into it, even when both outputs go to one
+ * file.
+ */
 export const beQuiet = (): void => {
   quiet = true;
 };
 export const note = (s = '') => {
   if (!quiet) process.stderr.write(`${s}\n`);
 };
+/** Always shown: a link only the person at the keyboard can act on. */
 export const tell = (s = '') => process.stderr.write(`${s}\n`);
 
+/** A person at the keyboard (not an AI or a script), who can answer a question. */
 export const canAsk = () => Boolean(process.stdin.isTTY && process.stderr.isTTY);
 
+/** Reads one line without showing it on screen, for keys. Returns '' when nobody can type. */
 export async function askHidden(question: string): Promise<string> {
   if (!canAsk()) return '';
   const stdin = process.stdin;
@@ -75,6 +83,7 @@ export function progress(): {
       }
       last = s;
     },
+    /** A finding that is ready now. It stays on the screen while the steps below it change. */
     found(n) {
       if (quiet) return;
       const mark = n.tone === 'good' ? green('✓') : n.tone === 'gap' ? yellow('!') : dim('·');
@@ -88,6 +97,7 @@ export function progress(): {
   };
 }
 
+/** Very small argument reader: --flag value, --flag=value, --flag, and everything else is positional. */
 export interface Args {
   _: string[];
   flags: Record<string, string | true>;
@@ -129,6 +139,10 @@ export const list = (a: Args, name: string): string[] | undefined =>
 
 export class CliError extends Error {}
 
+/**
+ * An address the way people read it: "/caf%C3%A9" is "/café", "/a%20b" is "/a b". Kept as written when it
+ * doesn't read back as an address.
+ */
 export function plainPath(written: string): string {
   try {
     const plain = decodeURIComponent(written);
@@ -138,6 +152,10 @@ export function plainPath(written: string): string {
   }
 }
 
+/**
+ * The page a person means: "pricing", "/pricing/" and "https://acme.example/pricing?from=mail" are all
+ * "/pricing".
+ */
 export function pagePath(typed: string): string {
   let p = typed.trim();
   if (/^https?:\/\//i.test(p)) {
@@ -150,9 +168,15 @@ export function pagePath(typed: string): string {
   return p.length > 1 ? p.replace(/\/+$/, '') || '/' : p;
 }
 
+/** Outside words on one line of the terminal: line ends and other control signs become spaces. */
 export const onOneLine = (text: string): string =>
   text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
 
+/**
+ * A page of the site, as it was typed. Git Bash on Windows rewrites a word that starts with "/" into a folder
+ * on the computer ("/pricing" arrives as "C:/Program Files/Git/pricing"): this puts it back, or says how to
+ * write it instead.
+ */
 export function pageWord(
   arg: string,
   env: Record<string, string | undefined> = process.env,
@@ -172,5 +196,10 @@ export function pageWord(
   );
 }
 
+/**
+ * Words for a command that Windows runs through its shell, which npx needs there. It gets them as one line,
+ * so words with a space in them, like the question in `ranktape how "connect razorpay"`, come apart unless
+ * they are quoted again.
+ */
 export const forShell = (args: string[], platform: string = process.platform): string[] =>
   platform === 'win32' ? args.map((a) => (/^[\w./:=@,+-]+$/.test(a) ? a : `"${a.replace(/"/g, '\\"')}"`)) : args;

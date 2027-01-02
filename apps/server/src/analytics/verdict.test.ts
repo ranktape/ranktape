@@ -89,10 +89,12 @@ describe('what a visit was', () => {
       'looked',
     ];
     for (const v of all) expect(VERDICT_SQL).toContain(`'${v}'`);
+    // The list the People filter and the AI tools accept is the same set of words.
     expect([...VERDICTS].sort()).toEqual([...all].sort());
     expect(VERDICT_SQL.startsWith('multiIf(')).toBe(true);
     expect(VERDICT_SQL).toContain(STUCK_SQL);
     expect(VERDICT_SQL).toContain(UNSURE_SQL);
+    // Order matters: bought is checked before stuck, stuck before hesitating.
     expect(VERDICT_SQL.indexOf("'bought'")).toBeLessThan(VERDICT_SQL.indexOf("'stuck'"));
     expect(VERDICT_SQL.indexOf("'stuck'")).toBeLessThan(VERDICT_SQL.indexOf("'unsure'"));
   });

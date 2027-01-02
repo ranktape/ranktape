@@ -10,11 +10,23 @@ export interface Place {
   lat: number;
   lon: number;
   country: string;
+  /** the town, when the position is known (a spot at a country's middle has none) */
   city: string;
+  /** people at this spot */
   n: number;
+  /** how many of them bought */
   paid: number;
 }
 
+/**
+ * Visitors in the chosen dates and filters as spots on the planet, rounded to about 50 km so nobody can be
+ * picked out. Visits without a position sit at their country's middle (no town); someone with no place at all
+ * isn't on it.
+ *
+ * One spot per person, where they opened their first page in these dates, so the spots add up to the visitors
+ * on the dashboard (analytics/counted.ts). Someone whose address moved halfway (a phone between towers) is
+ * still one person.
+ */
 export async function places(site: Site, p: Period, f: Filters): Promise<Place[]> {
   const { where, params } = await scope(site, p.from, p.to, f);
   const rows = await query<{ la: number; lo: number; cc: string; ct: string; n: number; paid: number }>(

@@ -25,6 +25,12 @@ const dayName = (date: string) =>
   });
 const n = (v: number) => compact(Math.round(v));
 
+/**
+ * The next two weeks of visitors: the last four weeks as they were, then a cone from today. The darker band
+ * is where 8 days in 10 should land, the lighter one 19 in 20. The card never prints that promise, only how
+ * often it held on this site's own past: "8 days in 10" above "held 60% of the time" was two answers to one
+ * question.
+ */
 export function ForecastCard({ i = 6, waiting = false }: { i?: number; waiting?: boolean }) {
   const { base, qs } = useApp();
   const near = useOnscreen<HTMLElement>('next');
@@ -54,6 +60,7 @@ export function ForecastCard({ i = 6, waiting = false }: { i?: number; waiting?:
   );
 }
 
+/** Five weeks to learn a site's rhythm: a square a day, the ones it has filled in. */
 function Weeks({ needs }: { needs: number }) {
   const seen = Math.max(0, CONE_MIN_DAYS - needs);
   return (
@@ -81,11 +88,13 @@ function Cone({ f }: { f: Forecast }) {
   const [at, setAt] = useState<number | null>(null);
   const clip = `cone${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const all = f.past.length + f.days.length;
+  // The height is set by the past and the likely band.
   const top = Math.max(1, ...f.past.map((p) => p.visitors), ...f.days.map((d) => d.hi80)) * 1.15;
   const x = (i: number) => (all > 1 ? (i / (all - 1)) * W : 0);
   const y = (v: number) => H - (v / top) * H;
   const start = f.past.length;
   const line = f.past.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.visitors).toFixed(1)}`).join('');
+  // The cone starts from the last real day, so it grows out of the line.
   const last = f.past[f.past.length - 1];
   const from = last
     ? [

@@ -1,33 +1,63 @@
+/**
+ * People coming and going, on the dashboard's Earth. Somebody arrives: a rock from space burns in and strikes
+ * exactly where they are; a shockwave runs over the ground and sparks fly. Somebody leaves: their light goes
+ * back up into space.
+ *
+ * Everything stands in the planet's own space, not on the screen: the rock really comes closer, the wave
+ * bends over the ground, and both stay on their place while the planet turns under them. Drawn with plain
+ * WebGL, no pictures, no library.
+ */
+
 type V3 = [number, number, number];
 interface ImpactView {
+  /** the box in CSS px, and device px per CSS px */
   w: number;
   h: number;
   dpr: number;
+  /** the planet's own directions to the world's (column-major), and the world to the screen */
   model: Float32Array;
   pv: Float32Array;
+  /** how far the camera stands from the planet's middle, in planet radii */
   dist: number;
+  /** the planet's radius on screen, CSS px */
   r: number;
   now: number;
 }
 export interface EarthImpacts {
+  /** what goes on behind the planet: before it is drawn */
   under(v: ImpactView): void;
+  /** what goes on in front of it: after it */
   over(v: ImpactView): void;
+  /** the wave alone, for a computer that can't keep up */
   light: boolean;
+  /** something is moving: keep drawing */
   busy(): boolean;
+  /**
+   * a rock that sets out in `wait` ms and strikes this place (its direction from the planet's middle) `ms`
+   * later
+   */
   strike(at: V3, wait: number, ms: number, struck: () => void): void;
+  /** a light that leaves from this place */
   leave(at: V3): void;
+  /** a ring on the ground: a sale (green), or anything smaller (white) */
   ring(at: V3, kind: 'money' | 'click'): void;
   dispose(): void;
 }
 export type ImpactMaker = (gl: WebGLRenderingContext, wake: () => void) => EarthImpacts;
 
+/** The wave, the sparks and the last glow on the ground. */
 const AFTER_MS = 1900;
 const LEAVE_MS = 950;
 const BURN_OUT_MS = 320;
 const RING_MS = 1300;
+/**
+ * Rocks in the air at once. More than that is a crowd: the rest arrive with their wave only, and past that
+ * they simply arrive.
+ */
 const MOST_ROCKS = 6;
 const MOST_WAVES = 18;
 const SPARKS = 44;
+/** Where a rock is first seen, in planet radii from the ground. */
 const SKY = 1.55;
 
 const NOISE = `
@@ -49,6 +79,7 @@ vec3 cool(float h) {
   return mix(c, vec3(1.0), smoothstep(0.45, 1.0, h));
 }`;
 
+/** The burning air: a strip from the end of the tail to just before the head, in steps of its own half width. */
 const FIRE_VS = `
 attribute vec2 aP;
 uniform vec2 uHead; uniform vec2 uTail; uniform vec2 uSize; uniform float uWide;
@@ -91,6 +122,7 @@ void main() {
   gl_FragColor = vec4(c, a * 0.92);
 }`;
 
+/** The rock: solid, uneven, turning, lit by the sun on one side and glowing where it meets the air. */
 const ROCK_VS = `
 attribute vec2 aP;
 uniform vec2 uAt; uniform vec2 uSize; uniform float uR;
@@ -141,6 +173,7 @@ void main() {
   gl_FragColor = vec4(min(c, vec3(1.0)), 1.0) * edge * uA;
 }`;
 
+/** The ground around a place: a round sheet that bends with the planet. */
 const WAVE_VS = `
 attribute vec2 aAt;
 uniform mat4 uModel; uniform mat4 uPv; uniform vec3 uN; uniform vec3 uS; uniform vec3 uE; uniform float uReach; uniform float uDist;
@@ -205,6 +238,7 @@ void main() {
   gl_FragColor = vec4(c, cover) * seen;
 }`;
 
+/** What is thrown up: each spark flies its own way, falls back, and cools. */
 const SPARK_VS = `
 attribute vec4 aLot; attribute vec2 aP;
 uniform mat4 uModel; uniform mat4 uPv; uniform vec3 uN; uniform vec3 uS; uniform vec3 uE; uniform vec2 uSize; uniform float uAge; uniform float uThick; uniform float uScale;
@@ -248,8 +282,10 @@ interface Rock {
   at: V3;
   t0: number;
   ms: number;
+  /** where it comes from: chosen when it is first seen, in the world's directions */
   from: V3 | null;
   seed: number;
+  /** null once it has struck: its tail still burns out */
   struck: (() => void) | null;
 }
 interface Light {
@@ -275,12 +311,15 @@ const unit = (v: V3): V3 => {
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** Two directions along the ground at a place, square to each other. */
 export function ground(n: V3): [V3, V3] {
   const s = unit(cross(Math.abs(n[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], n));
   return [s, cross(n, s)];
 }
+/** How far a rock still has to go, of the whole way (1) to the ground (0): it is fastest when it strikes. */
 export const left = (k: number): number => 1 - Math.min(1, Math.max(0, k)) ** 1.45;
 
+/** Pass it to the Earth as `impacts`. */
 export const impacts: ImpactMaker = (gl, wake) => {
   let rocks: Rock[] = [];
   let lights: Light[] = [];
@@ -359,6 +398,10 @@ export const impacts: ImpactMaker = (gl, wake) => {
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, at);
   };
   const off = (P: Program) => Object.values(P.a).forEach((loc) => loc >= 0 && gl.disableVertexAttribArray(loc));
+  /**
+   * A point of the world on the screen: device px from the bottom left, and how many of them one planet
+   * radius is there.
+   */
   const see = (v: ImpactView, p: V3) => {
     const m = v.pv;
     const X = m[0]! * p[0] + m[4]! * p[1] + m[8]! * p[2] + m[12]!;
@@ -407,6 +450,7 @@ export const impacts: ImpactMaker = (gl, wake) => {
       if (k < 0 || out >= 1) continue;
       const to = turn(v.model, r.at);
       if (facing(v, to) > 0.03 !== front) continue;
+      // Down through the air at a slant, a little towards us, from the side with more sky.
       r.from ??= unit([to[0] * 0.6 + (to[0] < 0 ? -1 : 1) * 0.62, to[1] * 0.5 + 0.85, to[2] * 0.6 + 0.22]);
       const far = SKY * left(k);
       const at = away(to, r.from, far + 0.012);
@@ -468,6 +512,7 @@ export const impacts: ImpactMaker = (gl, wake) => {
         if (v.now - r.t0 < r.ms || !r.struck) continue;
         const { struck } = r;
         r.struck = null;
+        // The wave starts the moment it strikes, not when the next picture happens to be drawn.
         waves.push({ at: r.at, t0: r.t0 + r.ms, kind: 0, ms: AFTER_MS, seed: r.seed });
         struck();
       }
@@ -476,6 +521,7 @@ export const impacts: ImpactMaker = (gl, wake) => {
       waves = waves.filter((w) => v.now - w.t0 < w.ms);
       for (const w of waves) {
         if (facing(v, turn(v.model, w.at)) < -0.12) continue;
+        // As wide on a small planet as on a big one, and never more than a country or two.
         const px = w.kind === 0 ? 118 : w.kind === 1 ? 64 : 84;
         const reach = Math.min(0.42, Math.max(0.07, px / v.r));
         const age = (v.now - w.t0) / 1000;
@@ -520,6 +566,7 @@ export const impacts: ImpactMaker = (gl, wake) => {
       if (waves.length >= MOST_WAVES) return;
       const now = performance.now();
       waves.push({ at, t0: now, kind: 1, ms: 900, seed: 0 });
+      // The ring runs in first; then the light goes.
       lights.push({ at, t0: now + 240, to: null });
       wake();
     },

@@ -2,6 +2,10 @@ import { createHash, createSign } from 'node:crypto';
 import { config } from '../config';
 import { randomToken } from './crypto';
 
+/**
+ * Google OAuth helpers: "Sign in with Google" and the Search Console connection share them. Dormant until
+ * GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are set.
+ */
 const GOOGLE_REDIRECT = () => `${config.appUrl}/api/auth/google/callback`;
 export const googleEnabled = () => Boolean(config.google.clientId && config.google.clientSecret);
 
@@ -91,6 +95,13 @@ export async function googleUser(
   return (await res.json()) as { sub: string; email: string; email_verified: boolean; name?: string };
 }
 
+// service account
+
+/**
+ * A Google identity that belongs to this server. A customer adds its address as a user of their Search
+ * Console property, and that's the whole connection: no consent screen, and no Google review of RankTape
+ * needed.
+ */
 interface ServiceAccount {
   client_email: string;
   private_key: string;
@@ -118,6 +129,10 @@ export const serviceAccountEmail = (): string | null => serviceAccount()?.client
 
 const serviceTokens = new Map<string, { token: string; exp: number }>();
 
+/**
+ * Google's way for a server to sign in as itself: a signed note, swapped for an access token good for an
+ * hour.
+ */
 export async function serviceAccountToken(
   scope: string,
   fetcher: typeof fetch = fetch,

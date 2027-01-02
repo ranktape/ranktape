@@ -42,6 +42,7 @@ describe('the idea check: is getting found the problem?', () => {
 
   test('people come back or pay: getting found is worth the work', () => {
     expect(verdictOf(base).kind).toBe('working');
+    // One sale is enough to say people stay, however few came back.
     expect(verdictOf({ ...base, returned: 2, paid: 1 }).kind).toBe('working');
   });
 
@@ -51,6 +52,8 @@ describe('the idea check: is getting found the problem?', () => {
 
   test('each question gets what the numbers say, or nothing when there is nothing to measure', () => {
     const e = evidenceOf(base, true);
+    // First-time buyers and customers renewing are two groups: "269 paid and 357 paid again" can't be read as
+    // true.
     expect(e.demand.said).toBe(
       'In 30 days 400 people came: 60 came back on another day and 4 bought for the first time. 1 customer paid again.',
     );
@@ -117,7 +120,7 @@ async function workspace(tag: string) {
     viewer.id,
     Date.now(),
   );
-  return { site, owner: `omh_s=${await createSession(owner.id)}`, viewer: `omh_s=${await createSession(viewer.id)}` };
+  return { site, owner: `rt_s=${await createSession(owner.id)}`, viewer: `rt_s=${await createSession(viewer.id)}` };
 }
 const ask = (cookie: string, method: string, path: string, body?: unknown) =>
   app.request(path, {

@@ -27,25 +27,35 @@ export const PRICE = {
   labsTask: 0.012,
   labsRow: 0.00012,
 } as const;
+/**
+ * The most an AI task is held at under the caps: the live price, above the standard one; settled at the real
+ * cost.
+ */
 const AI_TASK_MOST = 0.004;
 
+/** Google operators DataForSEO charges five times the price for, each. */
 const PRICED_OPERATOR =
   /(?:^|\s)-?(?:site|inurl|intitle|intext|filetype|link|define|id|info|inanchor|allinurl|allintitle|allintext|allinanchor):/gi;
+/** How many of them a keyword holds. */
 export const operatorsIn = (keyword: string) => keyword.match(PRICED_OPERATOR)?.length ?? 0;
 const VOLUME_PER_MINUTE = 12;
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 let send: Fetch = (url, init) => fetch(url, init);
+/** Tests answer for DataForSEO. */
 export function useFetch(f: Fetch | null): void {
   send = f ?? ((url, init) => fetch(url, init));
+  // A stand-in isn't DataForSEO: what was sent to it doesn't count against their limit of 12 a minute.
   volumeCalls.length = 0;
 }
 
+/** A failure DataForSEO reported, with what it charged for it (usually nothing). */
 export class SupplierError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly cost: number | null = null,
+    /** DataForSEO's own status code for the task, when it gave one */
     readonly code: number | null = null,
   ) {
     super(message);
@@ -58,6 +68,7 @@ export function dataforseoOn(): boolean {
 
 const auth = (login: string, password: string) => `Basic ${Buffer.from(`${login}:${password}`).toString('base64')}`;
 
+/** Their codes for an account with no money left. */
 const NO_MONEY = new Set([40200, 40210]);
 
 interface Envelope<R> {
@@ -68,6 +79,10 @@ interface Envelope<R> {
   tasks?: Array<{ id?: string; status_code?: number; status_message?: string; cost?: number; result?: R[] | null }>;
 }
 
+/**
+ * One question to DataForSEO. Only for the files in this folder: everyone else asks through a function with a
+ * price.
+ */
 export async function call<R>(
   method: 'GET' | 'POST',
   path: string,
@@ -78,7 +93,7 @@ export async function call<R>(
   const login = creds?.login ?? serverKey('dataforseo_login');
   const password = creds?.password ?? serverKey('dataforseo_password');
   if (!login || !password)
-    throw new SupplierError('Bought search data is off: connect DataForSEO on the admin Launch page.', 0);
+    throw new SupplierError('Bought search data is off: set DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD in .env.', 0);
   const res = await send(`${API}${path}`, {
     method,
     headers: { authorization: auth(login, password), 'content-type': 'application/json' },
@@ -98,6 +113,8 @@ export async function call<R>(
     );
   const task = j.tasks?.[0];
   const cost = typeof j.cost === 'number' ? j.cost : typeof task?.cost === 'number' ? task.cost : null;
+  // A task's own code below 20000 or from 40000 up is an error (their codes run 10000 to 60000; 20000 is
+  // "Ok.").
   const code = task?.status_code ?? j.status_code ?? 0;
   if (NO_MONEY.has(code)) noteBalance(0);
   if (code < 20000 || code >= 30000)
@@ -110,8 +127,16 @@ export async function call<R>(
   return { result: task?.result ?? [], cost, id: typeof task?.id === 'string' ? task.id : null };
 }
 
+/**
+ * The account by its own count: what it holds, and what anybody with this login spent today and since the
+ * account began.
+ */
 export type Account = { balance: number | null } & Pick<BalanceReading, 'today' | 'ever'>;
 
+/**
+ * The account: is the login right, how much money is left, and what was spent. Free. Used to check a login
+ * before saving it.
+ */
 async function dataforseoAccount(creds?: { login: string; password: string }): Promise<Account> {
   const { result } = await call<{
     money?: { total?: unknown; balance?: unknown; statistics?: { day?: { value?: unknown; total?: unknown } } };
@@ -130,14 +155,26 @@ async function dataforseoAccount(creds?: { login: string; password: string }): P
   };
 }
 
+// the balance
+
+/** The balance is asked for at most this often, per server copy. */
 const BALANCE_EVERY_MS = 10 * 60_000;
+/** Under this, the AI watch asks each question weekly, so a small balance (or a small budget) lasts. */
 const STRETCH_UNDER_USD = 5;
 
 let lastReading: BalanceReading | null = null;
 let triedAt = 0;
 let reading: Promise<BalanceReading | null> | null = null;
 
+/**
+ * What the account holds: the last reading, or a new one when the last try is 10 minutes old. A failed read
+ * keeps the last reading, which stays safe to spend against: spend.ts takes off everything held or spent
+ * since it was made.
+ */
 function readBalance(): Promise<BalanceReading | null> {
+  // Being read right now: the last reading will do; without one, wait for this one. (The first purchase after
+  // a start used to begin the reading and the second, a moment later, was refused for an hour as "couldn't be
+  // read".)
   if (reading) return lastReading ? Promise.resolve(lastReading) : reading;
   if (Date.now() - triedAt < BALANCE_EVERY_MS) return Promise.resolve(lastReading);
   triedAt = Date.now();
@@ -158,6 +195,7 @@ function readBalance(): Promise<BalanceReading | null> {
   return reading;
 }
 
+/** A balance we were just told ("no money" in an answer). null: forget it. */
 export function noteBalance(
   balance: number | null,
   at = Date.now(),
@@ -167,11 +205,17 @@ export function noteBalance(
   triedAt = balance === null ? 0 : Date.now();
 }
 
+/** What is left now: the last reading less everything held or spent since. null: never read. */
 async function dollarsLeft(opts: { fresh?: boolean } = {}): Promise<number | null> {
   const r = opts.fresh ? await readBalance() : lastReading;
   return r ? balanceLeft('dataforseo', r) : null;
 }
 
+/**
+ * The sentence to show when bought data can't buy even one search now, or null. `fresh` asks the account when
+ * the last reading is old (a background job); a screen never waits on the network and says nothing until
+ * there is a reading.
+ */
 export async function boughtPaused(opts: { fresh?: boolean } = {}): Promise<string | null> {
   if (!dataforseoOn()) return null;
   const r = opts.fresh ? await readBalance() : lastReading;
@@ -181,11 +225,16 @@ export async function boughtPaused(opts: { fresh?: boolean } = {}): Promise<stri
     : null;
 }
 
+/** Is the balance low enough to stretch (under $5 left)? No reading yet: no. */
 export async function balanceLow(): Promise<boolean> {
   const left = await dollarsLeft();
   return left !== null && left < STRETCH_UNDER_USD;
 }
 
+/**
+ * Little left to spend, so what repeats by itself goes weekly: under $5 at DataForSEO, or in the testing
+ * purse. A workspace that pays has its own share (spend/spend.ts), so for it only the balance counts.
+ */
 export async function moneyShort(
   whose: { pays: boolean; free: boolean } = { pays: false, free: false },
 ): Promise<boolean> {
@@ -194,22 +243,31 @@ export async function moneyShort(
   return whose.free ? (await freeLeft()) < 1 : (await budgetLeft()) < STRETCH_UNDER_USD;
 }
 
+// Every hold for DataForSEO is checked against this from the moment this file is loaded.
 useBalance('dataforseo', readBalance);
 
 export interface SerpItem {
   type: string;
   rank: number;
+  /** the page. '' when Google hid it, so nobody is ever sent to a wrong one */
   url: string;
+  /** its site. '' when Google hid that too */
   domain: string;
   title: string;
+  /** the text Google shows under the title, when it shows one */
   description?: string;
+  /** Google's own door to a page it hides: a person's browser goes through it, we don't */
   door?: string;
 }
 
+/** Google searches for the words as they were typed, and never for others it likes better. */
 const AS_TYPED = '&nfpr=1';
 
+/** Google's own door: a link through it doesn't say where it goes. */
 const GOOGLE_DOOR = /^https?:\/\/(?:www\.)?google\.[a-z.]{2,8}\/(?:goto|url)\?/i;
+/** An address as Google prints it above a title: "https://github.com › AminForou › mcp-gsc". Not "1.2K views". */
 const PRINTED_SITE = /^(?:https?:\/\/)?((?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+))(?=$|[\s›/:])/iu;
+/** Sites Google prints by name instead ("Reddit · r/SEO"), with a count or a date where the address would be. */
 const PRINTED_NAME: Record<string, string> = {
   facebook: 'facebook.com',
   instagram: 'instagram.com',
@@ -223,6 +281,10 @@ const PRINTED_NAME: Record<string, string> = {
   youtube: 'youtube.com',
 };
 
+/**
+ * Where a result goes. One that comes back through Google's door keeps its page unknown rather than wrong,
+ * and its site is the one Google prints above the title.
+ */
 function whereTo(i: Record<string, unknown>): { url: string; domain: string } {
   const url = String(i.url ?? '');
   if (!GOOGLE_DOOR.test(url)) return { url, domain: String(i.domain ?? '') };
@@ -237,9 +299,11 @@ function whereTo(i: Record<string, unknown>): { url: string; domain: string } {
   return { url: '', domain: (printed ?? named ?? '').toLowerCase() };
 }
 
+/** Opening Google's links takes DataForSEO about a minute, and giving up early would still be paid for. */
 const RESULTS_MS = 120_000;
 
 type RawResults = { items?: Array<Record<string, unknown>> };
+/** The results as we read them, from either way of asking. */
 function itemsIn(raw: RawResults | undefined): SerpItem[] {
   return (raw?.items ?? []).map((i) => ({
     type: String(i.type ?? ''),
@@ -249,6 +313,7 @@ function itemsIn(raw: RawResults | undefined): SerpItem[] {
     ...(typeof i.description === 'string' && i.description ? { description: i.description.slice(0, 600) } : {}),
   }));
 }
+/** The question as the pool knows it: the same search, asked either way, is one answer. */
 const searchOf = (q: { keyword: string; location: number; language: string }, depth: number, exact: boolean) => ({
   keyword: q.keyword.trim().toLowerCase(),
   location: q.location,
@@ -259,6 +324,13 @@ const searchOf = (q: { keyword: string; location: number; language: string }, de
   as: 'typed',
 });
 
+/**
+ * Google's results for one search, in one place and language, from its Web tab (above, why). Kept in the
+ * shared pool a day. Answers in seconds with the site of each result; `exact` also opens Google's links for
+ * the page itself, which takes about a minute: for work in the background, and where the pages will be read.
+ * `again`: a second look on the same day, when the first one is hard to believe (grow/traffic.ts).
+ * `youngerMs`: for somebody who wants it as it is now.
+ */
 export async function googleResults(
   q: {
     keyword: string;
@@ -282,6 +354,8 @@ export async function googleResults(
     question,
     keepMs: DAY,
     youngerMs: q.youngerMs,
+    // The most it can cost, held under the caps before buying: five times as much for each operator, to be
+    // safe.
     most: pages * PRICE.serpPage * 5 ** operatorsIn(question.keyword),
     buy: async () => {
       const { result, cost } = await call<RawResults>(
@@ -310,29 +384,44 @@ export async function googleResults(
   });
 }
 
+/** Google's page as people see it: what stands around the results as well. */
 export interface GooglePage {
   items: SerpItem[];
+  /** Google's own AI answer, in plain markdown, and the names of what it read. null: this search has none */
   answer: { text: string; sources: string[] } | null;
+  /** "People also ask" */
   asks: string[];
+  /** "People also search for" */
   related: string[];
+  /** Google had shown a false page, so the results are the Web tab's */
   repaired: boolean;
 }
 
-function plainAnswer(markdown: string): string {
-  return markdown
-    .replace(/\s*`?\s*\[Highlight (?:start|end)\]\s*`?[ ]*/g, ' ')
-    .replace(/\u2060[^\n\u2060[\]]{0,90}(?=\[\[\d+\]\])/g, '')
-    .replace(/(?:\[\[\d+\]\]\([^)\s]*\))+/g, '')
-    .replace(/([^\n[\]]{2,90})\[\1\]\([^)\s]*\)/g, '$1')
-    .replace(/\[([^[\]\n]{1,200})\]\([^)\s]*\)/g, '$1')
-    .replace(/[ \t]*\*\*[ \t]*([:,.;])[ \t]*\*\*[ \t]*/g, '$1 ')
-    .replace(/\*\*[ \t]*([^*\n]+?)[ \t]*\*\*/g, '**$1**')
-    .replace(/[ \t]*\*\*([(/][^*\n]*)\*\*[ \t]?/g, ' $1 ')
-    .replace(/\u2060/g, '')
-    .replace(/[ \t]+([,.;:!?)])(?=[\s:,.;]|$)/g, '$1')
-    .replace(/([^\s])[ ]{2,}/g, '$1 ')
-    .replace(/[ \t]+$/gm, '')
-    .trim();
+/**
+ * What Google puts into its AI answer for its own page: marks of what it paints, small numbers with links, a
+ * name said twice.
+ */
+export function plainAnswer(markdown: string): string {
+  return (
+    markdown
+      .replace(/\s*`?\s*\[Highlight (?:start|end)\]\s*`?[ ]*/g, ' ')
+      // "Zoho +2[[1]](…)[[2]](…)": the small label of a source, then its numbers.
+      .replace(/\u2060[^\n\u2060[\]]{0,90}(?=\[\[\d+\]\])/g, '')
+      .replace(/(?:\[\[\d+\]\]\([^)\s]*\))+/g, '')
+      // "Zoho Invoice[Zoho Invoice](…)" and "[Matomo](…)": the links go through Google's door, so only the name
+      // is kept.
+      .replace(/([^\n[\]]{2,90})\[\1\]\([^)\s]*\)/g, '$1')
+      .replace(/\[([^[\]\n]{1,200})\]\([^)\s]*\)/g, '$1')
+      .replace(/[ \t]*\*\*[ \t]*([:,.;])[ \t]*\*\*[ \t]*/g, '$1 ')
+      .replace(/\*\*[ \t]*([^*\n]+?)[ \t]*\*\*/g, '**$1**')
+      // Bold that only held what stood between two links: "**(and Looker Studio):**", "** / HubSpot /**".
+      .replace(/[ \t]*\*\*([(/][^*\n]*)\*\*[ \t]?/g, ' $1 ')
+      .replace(/\u2060/g, '')
+      .replace(/[ \t]+([,.;:!?)])(?=[\s:,.;]|$)/g, '$1')
+      .replace(/([^\s])[ ]{2,}/g, '$1 ')
+      .replace(/[ \t]+$/gm, '')
+      .trim()
+  );
 }
 
 type Loose = Record<string, unknown>;
@@ -340,7 +429,8 @@ const text = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) :
 const listOf = (v: unknown): Loose[] =>
   Array.isArray(v) ? (v as unknown[]).filter((x): x is Loose => Boolean(x) && typeof x === 'object') : [];
 
-function pageIn(raw: RawResults | undefined): GooglePage {
+/** The main page as we read it. */
+export function pageIn(raw: RawResults | undefined): GooglePage {
   const all = raw?.items ?? [];
   const items = itemsIn(raw).map((i, n) =>
     !i.url && /^https:\/\//.test(String(all[n]!.url ?? '')) ? { ...i, door: String(all[n]!.url).slice(0, 700) } : i,
@@ -383,6 +473,10 @@ function pageIn(raw: RawResults | undefined): GooglePage {
   };
 }
 
+/**
+ * Google's main page for one search as it stands now, with its AI answer, held against the Web tab by the
+ * supplier (above).
+ */
 export async function googlePage(
   q: { keyword: string; location: number; language: string; youngerMs?: number },
   site: string | null,
@@ -419,6 +513,7 @@ export async function googlePage(
 }
 const PAGE_MS = 40_000;
 
+/** Google's first ten if anybody bought them today, however they were asked for: free. */
 export async function pooledResults(
   q: { keyword: string; location: number; language: string },
   now = Date.now(),
@@ -427,6 +522,11 @@ export async function pooledResults(
   return (await pooledMany<SerpItem[]>('dataforseo', [key], now)).get(key) ?? null;
 }
 
+/**
+ * Ask for Google's first ten the slow way: bought now, at less than a third of the live price, and fetched
+ * with getGoogleTask when it is ready. Google's own links come back opened. The same search is bought once a
+ * day, whoever asks.
+ */
 export async function postGoogleTask(
   q: { keyword: string; location: number; language: string; day: string },
   site: string | null,
@@ -438,6 +538,7 @@ export async function postGoogleTask(
     what: 'google_task',
     question: { keyword, location: q.location, language: q.language, day: q.day, tab: 'web', as: 'typed' },
     keepMs: 2 * DAY,
+    // Held at the live price, above the slow one; settled at the real cost.
     most: PRICE.serpPage * 5 ** operatorsIn(keyword),
     buy: async () => {
       const { id, cost } = await call<unknown>('POST', '/serp/google/web_mode/task_post', [
@@ -456,6 +557,10 @@ export async function postGoogleTask(
   });
 }
 
+/**
+ * The results of a task bought with postGoogleTask, or NotReady. Fetching is free; the answer joins today's
+ * pool.
+ */
 export async function getGoogleTask(
   id: string,
   q: { keyword: string; location: number; language: string },
@@ -481,9 +586,11 @@ interface Volume {
   cpc: number | null;
   competition: string | null;
   monthly: Array<{ year: number; month: number; volume: number }>;
+  /** the newest month in `monthly`, YYYY-MM */
   month: string | null;
 }
 
+/** The newest month Google Ads counted, as YYYY-MM. */
 function newestMonth(monthly: Volume['monthly']): string | null {
   const best = monthly
     .filter((m) => m.year > 2000 && m.month >= 1 && m.month <= 12)
@@ -493,6 +600,10 @@ function newestMonth(monthly: Volume['monthly']): string | null {
 
 const volumeCalls: number[] = [];
 
+/**
+ * How many people search each keyword a month (Google Ads), up to 1,000 at once. Kept in the shared pool 30
+ * days.
+ */
 async function keywordVolumes(
   q: { keywords: string[]; location: number; language: string },
   site: string | null,
@@ -509,6 +620,7 @@ async function keywordVolumes(
     keepMs: 30 * DAY,
     most: PRICE.volumeTask,
     buy: async () => {
+      // Their limit is 12 a minute for the account: past it, wait our turn rather than be refused.
       const now = Date.now();
       while (volumeCalls.length && now - volumeCalls[0]! > 60_000) volumeCalls.shift();
       if (volumeCalls.length >= VOLUME_PER_MINUTE)
@@ -541,10 +653,20 @@ async function keywordVolumes(
   });
 }
 
+/** Where bought volumes come from, said beside every one of them. */
 export const VOLUME_SOURCE = 'Google Ads, via DataForSEO';
+/** The search used for bought results, said beside every place they give. */
 export const SERP_ENGINE = "Google's Web tab, via DataForSEO";
 export const FALSE_ENGINE = 'Google, via DataForSEO';
 
+/**
+ * A keyword as Google Ads takes it, or null when it would be refused. Their rules: at most 80 characters and
+ * 10 words, made lowercase, no UTF symbols or emoji, none of `, ! @ % ^ ( ) = { } ; ~ \` < > ? \ | ―`, no
+ * 4-byte characters; and one refused keyword fails the whole task of 1,000. So only what is surely allowed is
+ * sent: letters a-z with or without accents (Latin), digits, spaces and # $ & ' - . / : _. "+" is left out
+ * too: it comes back as a space, and the number would not find its keyword. Anything else is skipped, never
+ * changed into something the owner didn't search.
+ */
 const ADS_SAFE = /^[ a-z0-9#$&'\-./:_\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f]+$/;
 export function adsKeyword(raw: string): string | null {
   const k = raw.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -552,11 +674,13 @@ export function adsKeyword(raw: string): string | null {
   return /[a-z0-9\u00c0-\u024f]/.test(k) ? k : null;
 }
 
+/** One keyword's numbers as kept in the pool. null: Google Ads has no number for it. */
 export interface VolumeNumber {
   volume: number | null;
   cpc: number | null;
   competition: string | null;
   month: string | null;
+  /** how hard page one is, 0 to 100, when the answer said (labs.ts) */
   difficulty?: number | null;
 }
 
@@ -565,6 +689,10 @@ export const VOLUME_KEPT_MS = VOLUME_KEEP_MS;
 export const volumeKey = (keyword: string, location: number, language: string) =>
   answerKey('keyword_volume', { keyword, location, language });
 
+/**
+ * Numbers already bought for these keywords (made with adsKeyword), by anyone in the last 30 days, each with
+ * when.
+ */
 export async function pooledVolumes(
   keywords: string[],
   location: number,
@@ -607,6 +735,10 @@ export async function buyVolumes(
   return { numbers, from: r.from, cost: r.cost };
 }
 
+/**
+ * A keyword Google Ads refused by itself: pooled with no number for 30 days, so nobody pays to be refused
+ * again.
+ */
 export async function poolNoNumber(
   keyword: string,
   location: number,
@@ -623,6 +755,11 @@ const ordinary = (items: SerpItem[], most: number) =>
     .sort((a, b) => a.rank - b.rank)
     .slice(0, most);
 
+/**
+ * The ordinary results of a search, in Google's order, as the rest of Grow reads results: the first ten. One
+ * whose page Google hid is its site's front page, marked `siteOnly`: right for who ranks and where, not a
+ * page to read.
+ */
 export function organicTop(items: SerpItem[], most = 10): Array<{ url: string; title: string; siteOnly?: true }> {
   return ordinary(items, most).flatMap((i) => {
     if (/^https?:\/\//i.test(i.url)) return [{ url: i.url, title: i.title }];
@@ -630,8 +767,14 @@ export function organicTop(items: SerpItem[], most = 10): Array<{ url: string; t
   });
 }
 
+/**
+ * How many of the first ten could be anybody's: Google hid the page and the site. Then nobody's place is
+ * certain.
+ */
 export const siteHidden = (items: SerpItem[], most = 10) =>
   ordinary(items, most).filter((i) => !i.url && !i.domain).length;
+
+// AI answers
 
 export type AiEngine = 'chatgpt' | 'gemini' | 'ai_mode';
 export const AI_ENGINES: AiEngine[] = ['chatgpt', 'gemini', 'ai_mode'];
@@ -641,6 +784,7 @@ const AI_PATH: Record<AiEngine, string> = {
   ai_mode: '/serp/google/ai_mode',
 };
 
+/** The answer isn't ready yet: ask again later. Quiet: the queue doesn't log it as a failure. */
 class NotReady extends Error {
   readonly quiet = true;
 }
@@ -650,10 +794,17 @@ export interface AiTaskAnswer {
   sources: Array<{ url: string; domain?: string; title?: string }>;
   brands: string[];
   model: string;
+  /**
+   * ChatGPT only: the searches it ran before answering (DataForSEO's `fan_out_queries`). Absent when the
+   * engine doesn't say (Gemini and AI Mode document none), so "no searches" is never confused with "can't
+   * tell".
+   */
   searches?: string[];
+  /** ChatGPT only: every page those searches brought back, in order, used or not (`search_results`). */
   retrieved?: Array<{ url: string; domain?: string; title?: string }>;
 }
 
+/** ChatGPT marks every link with ?utm_source=chatgpt.com; the page is the same without it. */
 function cleanAiUrl(raw: string): string {
   if (!URL.canParse(raw)) return raw;
   const u = new URL(raw);
@@ -661,6 +812,11 @@ function cleanAiUrl(raw: string): string {
   return u.toString().replace(/\?$/, '');
 }
 
+/**
+ * Ask one AI one question, the slow cheap way: the task is bought now and its answer fetched later with
+ * getAiTask. Through the pool, so the same question asked of the same AI on the same day is bought once,
+ * whoever asks. `site`: the website it is bought for, out of whose share it comes.
+ */
 export async function postAiTask(
   engine: AiEngine,
   q: { question: string; location: number; language: string; day: string },
@@ -689,6 +845,10 @@ export async function postAiTask(
   });
 }
 
+/**
+ * ChatGPT's answer now, for somebody who waits for it: the page a person gets, with the searches it ran and
+ * the pages it read. The same question in the same place is one answer for a day, whoever asks.
+ */
 export async function chatgptNow(
   q: { question: string; location: number; language: string; youngerMs?: number },
   site: string | null,
@@ -715,11 +875,17 @@ export async function chatgptNow(
     },
   });
 }
+/** Their own limit is 120 seconds, and giving up before it would still be paid for. */
 const ANSWER_MS = 130_000;
 
 const SMALL_AI = 'claude-haiku-5-5';
+/** What one message may hold, theirs. */
 const MESSAGE = 500;
 
+/**
+ * One short job for a small AI: facts first, one message each, then what to do with them. Its answer is a
+ * draft. Whoever asks checks it by rule before anybody sees it, because it will write what sounds good.
+ */
 export async function askSmallAi(
   q: { what: string; system: string; facts: string[]; ask: string; most?: number },
   site: string | null,
@@ -764,6 +930,7 @@ export async function askSmallAi(
 }
 const SMALL_MS = 25_000;
 
+/** Every link an AI Mode answer cites, wherever it sits in the items. */
 function referencesIn(v: unknown, out: AiTaskAnswer['sources'], depth = 0): void {
   if (depth > 6 || out.length >= 60 || !v || typeof v !== 'object') return;
   if (Array.isArray(v)) {
@@ -781,6 +948,7 @@ function referencesIn(v: unknown, out: AiTaskAnswer['sources'], depth = 0): void
   for (const k of ['items', 'references']) if (k in o) referencesIn(o[k], out, depth + 1);
 }
 
+/** The answer to a task bought with postAiTask, or NotReady. Fetching costs nothing. */
 export async function getAiTask(engine: AiEngine, id: string): Promise<AiTaskAnswer> {
   let got: { result: Loose[]; cost: number | null };
   try {
@@ -790,6 +958,7 @@ export async function getAiTask(engine: AiEngine, id: string): Promise<AiTaskAns
       throw new NotReady(`not ready yet (${e.code})`);
     throw e;
   }
+  // AI Mode repeats the task's own price here.
   if (got.cost && got.cost > PRICE.aiTask)
     console.warn(`[dataforseo] fetching a ${engine} answer cost $${got.cost}: the ledger only counts the task itself`);
   const r = got.result[0];
@@ -817,6 +986,7 @@ export async function getAiTask(engine: AiEngine, id: string): Promise<AiTaskAns
   return chatgptAnswer(r);
 }
 
+/** An answer of ChatGPT (or Gemini, which sends the same fields) as we keep it. */
 function chatgptAnswer(r: Loose): AiTaskAnswer {
   const sources = ((Array.isArray(r.sources) ? r.sources : []) as Loose[])
     .filter((x) => typeof x.url === 'string')
@@ -831,6 +1001,8 @@ function chatgptAnswer(r: Loose): AiTaskAnswer {
     .filter(Boolean)
     .slice(0, 40);
   const answer: AiTaskAnswer = { markdown: text(r.markdown, 40_000), sources, brands, model: text(r.model, 80) };
+  // Kept only when DataForSEO sends the list at all: a missing list means the engine didn't say, not "no
+  // searches".
   if (Array.isArray(r.fan_out_queries))
     answer.searches = [
       ...new Set((r.fan_out_queries as unknown[]).map((q) => text(q, 300).replace(/\s+/g, ' ').trim()).filter(Boolean)),

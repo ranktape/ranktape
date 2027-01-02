@@ -12,61 +12,18 @@ import {
   withRange,
   type SearchStretch,
 } from './whatif';
-
-function rng(seed: number) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function normal(r: () => number): number {
-  return Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
-}
-function poisson(r: () => number, mean: number): number {
-  if (mean > 50) return Math.max(0, Math.round(mean + Math.sqrt(mean) * normal(r)));
-  const l = Math.exp(-mean);
-  let k = 0;
-  let p = 1;
-  do {
-    k++;
-    p *= r();
-  } while (p > l);
-  return k - 1;
-}
-
-function site(r: () => number, searches = 250, stretches = 12): SearchStretch[] {
-  const top = 0.15 + r() * 0.25;
-  const steep = 1 + r() * 0.6;
-  const ctr = (p: number) => top * Math.max(1, p) ** -steep * (p > 10.5 ? 0.4 : 1);
-  const out: SearchStretch[] = [];
-  for (let q = 0; q < searches; q++) {
-    const demand = Math.exp(Math.log(30) + 1.3 * normal(r));
-    const pull = Math.exp(0.4 * normal(r));
-    let pos = 1 + r() * 25;
-    let level = 0;
-    for (let w = stretches - 1; w >= 0; w--) {
-      pos = Math.min(40, Math.max(1, pos + (r() < 0.1 ? (r() < 0.5 ? -4 : 4) : 1.2 * normal(r))));
-      level += 0.15 * normal(r);
-      const shown = poisson(r, demand * Math.exp(level + 0.2 * normal(r)) * (pos <= 10.5 ? 1 : 0.15));
-      const clicks = poisson(r, shown * ctr(pos) * pull);
-      if (shown) out.push({ key: `q${q}`, w, clicks, impressions: shown, position: Math.round(pos * 10) / 10 });
-    }
-  }
-  return out;
-}
+import { rng } from './forecast.sim';
+import { madeUpSearches } from './whatif.sim';
 
 test("the backtest: on 100 made-up sites, the dial's likely range holds about 80% of real moves it never saw", () => {
   const r = rng(11);
   let checked = 0;
   let inside = 0;
+  // The dial's main use: a page in the middle of the first page climbing into the top three.
   let climbs = 0;
   let climbsIn = 0;
   for (let i = 0; i < 100; i++) {
-    const made = site(r);
+    const made = madeUpSearches(r);
     const s = dialScore(made);
     const c = dialScore(made, (v) => v.p0 > 4 && v.p1 <= 3.5);
     if (s) {
@@ -93,8 +50,10 @@ test("the site's own curve: measured where shown enough, never rising, unknown w
   const rows = [
     { position: 1, clicks: 60, impressions: 300 },
     { position: 2, clicks: 50, impressions: 400 },
+    // A spot that did better than the one above it: pooled with it, so a lower spot never promises more.
     { position: 3, clicks: 80, impressions: 500 },
     { position: 6, clicks: 10, impressions: 400 },
+    // Too few times shown to count.
     { position: 9, clicks: 5, impressions: CURVE_MIN_IMPRESSIONS - 1 },
   ];
   const c = siteCurve(rows);
@@ -117,6 +76,7 @@ test('a search keeps its own pull: twice the usual clicks at its spot, twice the
   const strong = guess(c, 5, 100, 1000, 1)!;
   expect(usual).toBeCloseTo(300, 0);
   expect(strong / usual).toBeGreaterThan(1.9);
+  // A search with almost nothing of its own is shrunk toward usual, not doubled by one click.
   expect(guess(c, 5, 1, 10, 1)! / guess(c, 5, 0.5, 10, 1)!).toBeLessThan(1.2);
 });
 
@@ -162,6 +122,7 @@ test('a climb from page two onto page one borrows nothing: with fewer than 20 of
     { position: 8, clicks: 30, impressions: 1000 },
     { position: 14, clicks: 4, impressions: 1000 },
   ]);
+  // Plenty of moves within page one, 19 from page two onto it.
   const within = Array.from({ length: 40 }, (_, i) => ({
     key: `w${i}`,
     w: 1,
@@ -184,6 +145,8 @@ test('a climb from page two onto page one borrows nothing: with fewer than 20 of
   }));
   expect(rangeFor(rangeOf(c, [...within, ...onto]), c, 8, 2)).not.toBeNull();
   expect(rangeFor(rangeOf(c, [...within, ...onto]), c, 14, 8)).toBeNull();
+  // The twentieth: now it has its own range, centred on how those climbs really went (about twice the click
+  // rate's guess).
   const r = rangeFor(
     rangeOf(c, [...within, ...onto, { key: 'o19', w: 1, p0: 14, c0: 4, i0: 1000, p1: 8, c1: 79, i1: 1000 }]),
     c,

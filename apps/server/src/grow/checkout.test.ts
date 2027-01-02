@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Fetcher, Report } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-checkout-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-checkout-'));
 
 const { createSite, db } = await import('../db/app');
 const { createApp } = await import('../app');
@@ -180,7 +180,7 @@ describe('can an AI buy from this site', () => {
       verified: true,
     });
     const ask = async (user: { id: string }, method: string) => {
-      const cookie = `omh_s=${await createSession(user.id)}`;
+      const cookie = `rt_s=${await createSession(user.id)}`;
       return app.request(`/api/sites/${site.id}/grow/checkout`, {
         method,
         headers: { cookie, origin: config.appOrigin },
@@ -197,6 +197,7 @@ describe('can an AI buy from this site', () => {
     expect(started.status).toBe(202);
     expect(((await started.json()) as { running: boolean }).running).toBe(true);
 
+    // road-routes.example doesn't exist, so the walk ends fast, and says what it saw.
     let saved = null as Awaited<ReturnType<typeof checkoutStatus>>;
     for (let i = 0; i < 150 && !saved; i++) {
       await Bun.sleep(100);

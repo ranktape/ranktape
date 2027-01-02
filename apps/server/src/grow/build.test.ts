@@ -29,6 +29,7 @@ async function owner(name = 'Acme') {
 }
 
 type Shown = { q: string; page: string; shown: number; place: number };
+/** The database of visits, holding what Google showed the site for. null: Google was never connected. */
 const google = (rows: Shown[] | null) =>
   spyOn(ch, 'query').mockImplementation((async ({ query: sql }: { query: string }) => ({
     json: async () =>
@@ -61,6 +62,7 @@ const look = (site: Site, query: string, k: number, engine = 'Google, looked up 
 describe('what one website has for the question', () => {
   test("Google's numbers, the searches it follows and the ones its lab found, in one list, each search once", async () => {
     const { site } = await owner();
+    // The same search on two pages: all its times, and the page Google shows most.
     shown([
       { q: 'late fee calculator', page: `https://${site.domain}/blog/late-fees/`, shown: 300, place: 14.2 },
       { q: 'late fee calculator', page: `https://${site.domain}/`, shown: 60, place: 41 },
@@ -205,6 +207,7 @@ describe('what one website has for the question', () => {
       },
     ]);
     expect(plan.ideas).toHaveLength(1);
+    // Another country's Google is another race.
     await library.write(site.id, 'theirs', { market: '2356 en', hosts });
     expect((await buildPlan(site, NOW)).own).toBe(0);
   });
@@ -239,6 +242,7 @@ describe('what one website has for the question', () => {
     expect((await buildPlan(site, NOW)).plan.ideas).toMatchObject([
       { name: 'late fee calculator', page: '/blog/late-fees', place: 12, rival: null },
     ]);
+    // It may be Search Console's own list, and those words are never sent on to a supplier.
     await library.write(site.id, 'theirs', {
       market: '2840 en',
       hosts: { [site.domain]: { ...own, source: 'Search Console export (sent by your AI)' } },
@@ -306,6 +310,7 @@ test("the owner's AI hears which rival is found for it, and how many small websi
   await look(site, 'late fee calculator', 7);
   const { plan, ...rest } = await buildPlan(site, NOW);
   const idea = plan.ideas[0]!;
+  // Without a map of the web nothing is said about sizes: a nought would read as "none of them is small".
   expect(buildSaid({ plan, ...rest }).ideas[0]!.page_one).not.toHaveProperty('on_a_smaller_website_than_this');
   const said = buildSaid({
     ...rest,
@@ -355,6 +360,7 @@ test("the owner's AI reads the ideas with the whole request, over the web, for i
     return (JSON.parse(line) as { result: { content: Array<{ text: string }>; isError?: boolean } }).result;
   };
   const said = JSON.parse((await tool('what_to_build', { site: site.domain })).content[0]!.text);
+  // The checker is only a guess nobody has looked at, and page one seldom shows one: it is not put forward.
   expect(said).toMatchObject({
     searches_that_wish_for_a_thing: 2,
     ideas: [

@@ -15,13 +15,13 @@ const facts = (more: Partial<SiteFacts> = {}): SiteFacts => ({
   blocked: false,
   ...more,
 });
-const TAG = { src: 'https://om.example/js/omh.js', site: 'shop.example' };
+const TAG = { src: 'https://om.example/js/rt.js', site: 'shop.example' };
 const PAGE = '<html><head><title>x</title></head><body></body></html>';
 const TRACKED =
   '<html><head><script src="https://www.googletagmanager.com/gtag/js"></script></head><body></body></html>';
 
 function project(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'omh-smooth-'));
+  const dir = mkdtempSync(join(tmpdir(), 'rt-smooth-'));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), text);
@@ -107,7 +107,7 @@ describe('which pages get the tag', () => {
   });
   test('quiet when the build script already has the tag', () => {
     const script =
-      'const page = `<head><script src="/js/omh.js"></script></head>`;\nfs.writeFileSync(\'index.html\', page);\n';
+      'const page = `<head><script src="/js/rt.js"></script></head>`;\nfs.writeFileSync(\'index.html\', page);\n';
     expect(
       planInstall(project({ 'index.html': PAGE, 'scripts/build.js': script }), TAG, { policies: false }).warnings,
     ).toEqual([]);

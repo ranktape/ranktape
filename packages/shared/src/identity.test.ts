@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cleanTraits, cleanUserId, emailKey, identityLabel, rolesOfTraits, USER_KEY_RE, userKey } from './identity';
 
+// An independent SHA-256 (Node's), so a mistake in ours can't agree with itself.
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 describe('fingerprints', () => {

@@ -1,34 +1,55 @@
 export interface SkyView {
+  /** the box in CSS px, and device px per CSS px */
   w: number;
   h: number;
   dpr: number;
+  /** the planet on screen, CSS px */
   cx: number;
   cy: number;
   r: number;
+  /** where the planet is turned to: the sky follows it, far more slowly */
   lat: number;
   lon: number;
+  /**
+   * 0: behind a screen with words on it. 1: nothing but the planet, so the night may be darker and the stars
+   * brighter.
+   */
   calm: number;
+  /** it fades in over this many px from the top (0: not at all) */
   top: number;
   now: number;
 }
 export interface EarthSky {
+  /** the stars and the Milky Way: before the planet is drawn */
   under(v: SkyView): void;
+  /** stars only, for a computer that can't keep up */
   light: boolean;
+  /** something is moving by itself: keep drawing */
   busy(now: number): boolean;
+  /** everything is here, or never will be */
   ready: Promise<void>;
   dispose(): void;
 }
 export interface SkyHost {
   assets: string;
+  /** the planet's first map is in: the sky never makes it wait */
   after: Promise<void>;
+  /** draw again */
   wake: () => void;
+  /** show the finished sky at once (a picture to download) */
   still: boolean;
 }
 export type SkyMaker = (gl: WebGLRenderingContext, host: SkyHost) => EarthSky;
 
 const DEG = Math.PI / 180;
+/** How much sky the screen shows, top to bottom: wide, like looking up on a clear night. */
 const LENS = 1 / Math.tan((58 / 2) * DEG);
+/**
+ * Where the sky stands at first: the bright heart of the Milky Way beside the planet, the band crossing on a
+ * slant.
+ */
 const START = { along: 30, up: 5, slant: 27 };
+/** The sky's turn for each degree of the planet's. */
 const FOLLOW = { lon: 0.14, lat: 0.22 };
 const COME_OUT_MS = 2600;
 
@@ -103,6 +124,7 @@ const times = (a: M3, b: M3): M3 => {
     for (let c = 0; c < 3; c++) for (let k = 0; k < 3; k++) o[r * 3 + c]! += a[r * 3 + k]! * b[k * 3 + c]!;
   return o as M3;
 };
+/** The Milky Way's own directions (x to its heart, z up) to the screen's (x right, y up, z towards us). */
 export function skyTurn(lat: number, lon: number): M3 {
   const l = (START.along + lon * FOLLOW.lon) * DEG,
     p = (START.up + lat * FOLLOW.lat) * DEG,
@@ -113,6 +135,7 @@ export function skyTurn(lat: number, lon: number): M3 {
     sp = Math.sin(p),
     cs = Math.cos(s),
     ss = Math.sin(s);
+  // look along the band at longitude l, then up by p, then lean
   const look: M3 = [sl, -cl, 0, 0, 0, 1, -cl, -sl, 0];
   const up: M3 = [1, 0, 0, 0, cp, sp, 0, -sp, cp];
   const lean: M3 = [cs, -ss, 0, ss, cs, 0, 0, 0, 1];
@@ -120,6 +143,7 @@ export function skyTurn(lat: number, lon: number): M3 {
 }
 const columns = (m: M3) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 
+/** Downloaded once for every planet on the page. A failed download is tried again by the next planet. */
 const had = new Map<string, Promise<Blob>>();
 function file(url: string): Promise<Blob> {
   let p = had.get(url);
@@ -139,6 +163,7 @@ interface Program {
   a: Record<string, number>;
   u: Record<string, WebGLUniformLocation | null>;
 }
+/** The real sky. Pass it to the Earth as `sky`. */
 export const realSky: SkyMaker = (gl, host) => {
   let gone = false;
   let stars: { buffer: WebGLBuffer | null; n: number } | null = null;
@@ -196,6 +221,7 @@ export const realSky: SkyMaker = (gl, host) => {
       lat = new Uint16Array(data, 4 + n * 2, n),
       mag = new Uint8Array(data, 4 + n * 4, n),
       hue = new Uint8Array(data, 4 + n * 5, n);
+    // eight bytes a star: its direction as three whole numbers, then its brightness and colour
     const out = new ArrayBuffer(n * 8);
     const dir = new Int16Array(out),
       look = new Uint8Array(out);
@@ -215,6 +241,7 @@ export const realSky: SkyMaker = (gl, host) => {
       colorSpaceConversion: 'none',
       premultiplyAlpha: 'none',
     });
+    // An old graphics card that can't hold it keeps the stars.
     if (!gone && !gl.isContextLost() && pic.width <= (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number)) {
       band = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, band);
@@ -228,6 +255,7 @@ export const realSky: SkyMaker = (gl, host) => {
     }
     pic.close();
   };
+  // Without one of the two the other still makes a sky, and without both the planet still turns.
   const quietly = (what: string) => (e: unknown) => console.warn(`The Earth's ${what} didn't load`, e);
   const ready = host.after
     .then(() =>
@@ -271,6 +299,7 @@ export const realSky: SkyMaker = (gl, host) => {
         gl.uniform2f(full.u.uLens!, lens[0], lens[1]);
         gl.uniform2f(full.u.uSize!, v.w * v.dpr, v.h * v.dpr);
         gl.uniform3f(full.u.uDisc!, v.cx * v.dpr, (v.h - v.cy) * v.dpr, v.r * v.dpr);
+        // the band is the last to come out
         gl.uniform1f(full.u.uOut!, shown * shown * (3 - 2 * shown));
         gl.uniform1f(full.u.uCalm!, v.calm);
         gl.uniform1f(full.u.uTop!, (2 * v.top) / v.h);

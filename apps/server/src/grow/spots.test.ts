@@ -12,6 +12,7 @@ const { library, ours } = await import('./traffic');
 const { buyersOf, checkKeywords, outside, seenOf, spotsView, thingsOf } = await import('./spots');
 type Site = import('../db/app').Site;
 
+/** Open spots, on a web counted by hand. Google's box, Search Console and the visits are played. */
 const dir = mkdtempSync(join(tmpdir(), 'spots-'));
 writeFileSync(join(dir, 'tiny.map'), tinyMap());
 const was = { map: process.env.RANKTAPE_MAP, outside: { ...outside }, signals: ours.signals };
@@ -103,6 +104,7 @@ describe('open spots', () => {
     expect(spots!.near).toEqual([
       { search: 'invoice app for roofers', often: null, sites: 0, shown: { times: 80, place: 16, page: '/pricing' } },
     ]);
+    // What is typed and shown says so on its own line.
     expect(spots!.open.find((s) => /vets/.test(s.search))!.shown).toEqual({ times: 3, place: 40, page: '/' });
   });
 
@@ -128,6 +130,7 @@ describe('open spots', () => {
     const other = await spotsView(site, { thing: 'CRM', start: true, wait: true });
     expect(other.spots!.open[0]).toMatchObject({ search: 'best crm for vets', paid: true });
     expect(names(other.spots!.open)).toContain('crm for couples');
+    // And it stays on that one when the screen is opened again.
     expect((await spotsView(site, { start: true, wait: true })).spots!.thing).toBe('crm');
   });
 

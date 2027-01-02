@@ -6,12 +6,14 @@ export interface Where {
   ip: string;
   country: string;
   city: string;
+  /** "Chrome on macOS" */
   device: string;
   ua: string;
 }
 
 export const NOWHERE: Where = { ip: '', country: '', city: '', device: '', ua: '' };
 
+/** "Chrome on macOS", or '' when there's no browser to name. */
 export function deviceWords(ua: string): string {
   if (!ua) return '';
   const u = parseUA(ua);
@@ -20,6 +22,7 @@ export function deviceWords(ua: string): string {
   return `${u.browser === 'Other' ? 'A browser' : u.browser} on ${u.os === 'Other' ? 'another system' : u.os}${u.device === 'mobile' ? ' (phone)' : u.device === 'tablet' ? ' (tablet)' : ''}`;
 }
 
+/** Where a request came from: address, place (from the front door's location headers) and browser. */
 export function whereFrom(c: Context | null | undefined): Where {
   if (!c) return NOWHERE;
   const ip = clientIp(c);

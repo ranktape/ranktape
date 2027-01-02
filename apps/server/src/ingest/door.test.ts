@@ -8,6 +8,10 @@ import { processHit } from './collect';
 import { remember, takenRecently } from './dedup';
 import { ledger } from './ledger';
 
+/**
+ * The door (app.ts handleIngest) and the ledger, through the real app: every hit is written down once, and
+ * the properties a visit count rests on hold for any hits fast-check can think of.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36';
@@ -25,6 +29,7 @@ const send = (body: unknown, opts: { ua?: string; origin?: string } = {}) =>
       },
     }),
   );
+// The ledger is the server's own; the hits of this file and of others in the same run all go in it.
 const balance = () => ledger.balance(eventBuffer.held());
 const delta = <T extends object>(before: T, after: T) =>
   Object.fromEntries(
@@ -105,6 +110,9 @@ describe('properties of the door (fast-check)', () => {
     );
   });
 
+  // The memory of ids is two generations of 15 minutes (dedup.ts). Planted: forgetting the older generation
+  // when the window turns (`previous = new Set()`); fast-check found a hit sent again 10 seconds later, just
+  // after the memory turned over, taken twice.
   test('a repeat within 15 minutes of the first arrival is always caught, whenever the memory turns over', async () => {
     let base = Date.now() + 3_600_000;
     await fc.assert(
@@ -155,6 +163,8 @@ describe('properties of the door (fast-check)', () => {
     wait: fc.integer({ min: 0, max: 120_000 }),
   });
 
+  // Planted: letting a bot through unless it opens a page (`bot.isBot && p.t === 'pageview'` in collect.ts);
+  // fast-check shrank it to Googlebot's live ping keeping a person's visit open.
   test('a bot never becomes a row, whatever it sends, and bots mixed in never change the people', async () => {
     let n = 0;
     await fc.assert(
@@ -197,6 +207,10 @@ describe('properties of the door (fast-check)', () => {
   });
 });
 
+/**
+ * The tag lets go of a hit only on an answer that can only be ours: taken, "not a hit" (400) or "too big"
+ * (413). So the door never says no with any other number: the tag would send that hit again for a day.
+ */
 test('the door and the tag agree on which answers are final', () => {
   const door = readFileSync(new URL('../app.ts', import.meta.url), 'utf8').match(
     /^async function door\([\s\S]*?^}/m,
@@ -204,6 +218,6 @@ test('the door and the tag agree on which answers are final', () => {
   const said = [...new Set([...door.matchAll(/c\.body\(null, (\d+)/g)].map((m) => Number(m[1])))].sort();
   expect(said).toEqual([202, 400, 413, 429]);
   expect(door.match(/c\.(json|text|html|redirect|notFound)\(|new Response\(/g)).toBeNull();
-  const tag = readFileSync(new URL('../../../../packages/tracker/src/omh.ts', import.meta.url), 'utf8');
+  const tag = readFileSync(new URL('../../../../packages/tracker/src/rt.ts', import.meta.url), 'utf8');
   expect(tag).toContain('if (!r.ok && r.status !== 400 && r.status !== 413) throw 0;');
 });

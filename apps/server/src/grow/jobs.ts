@@ -9,6 +9,13 @@ import { engineFetcher } from './fetcher';
 import { contextWith, getProfile } from './profile';
 import { STAYS, latestTest, saveTest } from './store';
 
+/**
+ * Running the test from the dashboard. It's the same engine as `npx ranktape test`, so results match.
+ *
+ * Each test is a job in the queue (ops/queue.ts), named after its site, so asking twice runs it once, at most
+ * two run at once on a server and the rest wait their turn, and a test cut off by a deploy starts again on
+ * the new version.
+ */
 export interface TestJob {
   siteId: string;
   startedAt: number;
@@ -16,9 +23,11 @@ export interface TestJob {
   detail: string;
   done?: number;
   of?: number;
+  /** what it has found so far */
   notes: Note[];
 }
 
+/** How the test reaches the internet. Tests hand in a pretend one. */
 export const testWeb: { fetcher: Fetcher; pauseMs?: number } = { fetcher: engineFetcher };
 
 const KIND = 'site-test';
@@ -55,11 +64,16 @@ const asView = (siteId: string, j: Job): TestJob => {
   };
 };
 
+/** The site's test while it waits or runs; null when none is. */
 export async function testJob(siteId: string): Promise<TestJob | null> {
   const j = await activeJob(jobId(siteId));
   return j ? asView(siteId, j) : null;
 }
 
+/**
+ * The last test never got into the site, so an older reading is on the screen: when that was, and why. Null
+ * when all is well.
+ */
 export async function shutOut(siteId: string): Promise<{ at: number; why: string } | null> {
   const j = await jobOf(jobId(siteId));
   return j?.state === 'failed' && j.error.endsWith(STAYS)
@@ -67,6 +81,10 @@ export async function shutOut(siteId: string): Promise<{ at: number; why: string
     : null;
 }
 
+/**
+ * `soon`: somebody is watching, so it goes in front of every test that nobody waits for. `category`: the
+ * owner told us what the site is, which every later test keeps (toldContext).
+ */
 export async function startWebTest(site: Site, opts: { soon?: boolean; category?: string } = {}): Promise<TestJob> {
   const { id } = await enqueue(KIND, {
     id: jobId(site.id),
@@ -82,7 +100,10 @@ export async function startWebTest(site: Site, opts: { soon?: boolean; category?
 
 async function runSiteTest(job: Job, ctx: JobContext): Promise<void> {
   const site = job.siteId ? await findSite(job.siteId) : undefined;
+  // The site was deleted while its test waited: nothing to do.
   if (!site) return;
+  // Keep what the owner told us last time, with the map of the product their AI made: its areas and real
+  // rivals.
   const [last, profile] = await Promise.all([
     latestTest(site.id),
     getProfile(site.id).catch((e) => {
@@ -126,6 +147,8 @@ async function runSiteTest(job: Job, ctx: JobContext): Promise<void> {
         });
       },
     });
+    // Stopped mid-way (a deploy, or too long): the job is handed back or tried again; a late result isn't
+    // saved twice.
     if (ctx.signal.aborted) return;
     await saveTest(site, report, 'web');
   } catch (e) {

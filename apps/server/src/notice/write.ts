@@ -1,8 +1,23 @@
+/**
+ * The brain's words, written by a small AI model from the fact sheet, and shown only if code passes every
+ * sentence (verify.ts). The template's words come first and stay the floor: the model may say the same thing
+ * in a warmer, plainer way, never a new fact. A version that fails the check gets one more try, told exactly
+ * what failed; a second failure, a refusal or any error, and the template is shown. Without a key, it is
+ * templates only.
+ *
+ * Why a model at all: templates repeat themselves night after night ("A normal Tuesday has 120 to 180
+ * visits…"), and owners stop reading words that never change. Why it can't be trusted alone: a writer can't
+ * check its own numbers, so the checker reads every number, page, weekday and confidence phrase.
+ *
+ * The model: Claude Haiku 5.5 by default. A request is about 1,660 characters, about 415 tokens at 4
+ * characters a token, and the reply about 100 tokens: about $0.0001 a finding.
+ */
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config';
 import { CONFIDENCE, type Facts, type Words } from './explain';
 import { verify } from './verify';
 
+/** Sends one request and gives back the reply's text, or null when the model declined. */
 export type Writer = (system: string, user: string) => Promise<string | null>;
 
 let client: Anthropic | null = null;
@@ -19,11 +34,14 @@ function writer(): Writer | null {
     const r = await c.messages.create({
       model: config.brainAi.model,
       max_tokens: 1024,
+      // Rewording a checked fact sheet needs no long thinking; Haiku 5.5 takes "disabled" at effort high or
+      // below.
       thinking: { type: 'disabled' },
       output_config: { effort: 'low' },
       system,
       messages: [{ role: 'user', content: user }],
     });
+    // A refusal (Haiku has no server-side fallback) or a cut-off answer is not a version to check.
     if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens') return null;
     return r.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
   };
@@ -48,6 +66,7 @@ title: at most 70 characters. short: at most 90. detail: at most 420. fix: at mo
 
 const LIMITS = { short: 90, title: 70, detail: 420, fix: 160 } as const;
 
+/** The model's reply as words, keeping the template's number card, or the reason it can't be used. */
 export function wordsFrom(reply: string, template: Words): Words | string {
   const m = reply.match(/\{[\s\S]*\}/);
   if (!m) return 'the answer was not a JSON object';
@@ -70,10 +89,16 @@ export function wordsFrom(reply: string, template: Words): Words | string {
 export interface Written {
   words: Words;
   by: 'ai' | 'template';
+  /** what the checker refused on the way, for the log and the receipt */
   problems: string[];
 }
 
+/**
+ * The words a finding is shown with: the model's, if they pass the check within two tries; the template's if
+ * not.
+ */
 export async function writeWords(f: Facts, template: Words, w: Writer | null = writer()): Promise<Written> {
+  // Search Console's numbers go to no company the owner didn't choose.
   if (!w || f.metric === 'google') return { words: template, by: 'template', problems: [] };
   const system = SYSTEM.replace('{CONFIDENCE}', CONFIDENCE[f.level]);
   const draft = JSON.stringify({
@@ -89,6 +114,7 @@ export async function writeWords(f: Facts, template: Words, w: Writer | null = w
     try {
       reply = await w(system, ask);
     } catch (e) {
+      // The model is a nicety: a failed call shows the template, and the log says why.
       console.error('[notice] the AI words failed, the template is shown:', (e as Error).message);
       return { words: template, by: 'template', problems: [...problems, `the call failed: ${(e as Error).message}`] };
     }

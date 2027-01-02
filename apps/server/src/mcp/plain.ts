@@ -1,3 +1,4 @@
+/** The schema library's words for a wrong argument, in words an AI (and the person reading along) can act on. */
 function plainIssue(message: string): string {
   const oneOf = /^Invalid option: expected one of (.+)$/.exec(message);
   if (oneOf) return `use one of ${oneOf[1]!.replaceAll('|', ', ')}`;
@@ -14,6 +15,10 @@ function plainIssue(message: string): string {
   return message;
 }
 
+/**
+ * "get_visit needs different arguments. session_id: this is required." From the schema library's own list of
+ * problems.
+ */
 export function plainArgs(
   tool: string,
   issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>,

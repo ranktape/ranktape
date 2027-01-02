@@ -1,3 +1,12 @@
+/**
+ * The brain's reads, for one site's night. Every ClickHouse read goes through `query()` (its turn in the
+ * line, its time limit), every count uses the dashboard's own rules (OPENED_PAGE, money.ts's SALE), and every
+ * day is the site's own local day.
+ *
+ * Cost per site per night: one read of ~215 days of the site's page views and sales grouped by day, one tiny
+ * Search Console read; and only when a number fired, two reads of 29 days (hours, bot-like visits), one split
+ * of 29 days, and the releases from Postgres.
+ */
 import { db, type Site } from '../db/app';
 import { EVENTS, GSC, chTime, lostRows, query, savesStuckMs } from '../db/clickhouse';
 import { OPENED_PAGE } from '../analytics/counted';
@@ -10,7 +19,13 @@ import { changedPages, type DeployFact, type GuardFacts } from './doubt';
 import type { NightData } from './think';
 
 const DAY = 86_400_000;
+/** Days read before the judged day: the history, the replay, and one spare. */
 const SPAN = HISTORY + REPLAY + 1;
+/**
+ * Search Console's numbers settle about three days late. The day judged is that far back, and it is judged
+ * only once Google has called it final (gsc/fresh.ts): a day it is still counting is "not yet", whatever it
+ * shows.
+ */
 const GOOGLE_LAG_DAYS = 3;
 
 export const addDays = (day: string, n: number) =>
@@ -21,11 +36,13 @@ const daysBetween = (from: string, to: string) => {
   return out;
 };
 
+/** The instant a local day starts, in the site's time zone. */
 export function dayStart(day: string, tz: string): number {
   const [y, m, d] = day.split('-').map(Number) as [number, number, number];
   return localMidnight(y, m, d, tz).getTime();
 }
 
+/** Consecutive days from the first with data (never a run of zeros before the site began) to `to`. */
 export function fill(
   rows: Array<{ d: string; n: number }>,
   from: string,
@@ -40,6 +57,11 @@ export function fill(
   return { metric, days, values: days.map((d) => by.get(d) ?? 0) };
 }
 
+/**
+ * Google's clicks for the brain, from the days Google called final (`fin` 1) only. The day is judged only
+ * once Google has called it final: a missing or still-counting day is "not yet", never a day of zero clicks,
+ * and never a drop.
+ */
 export function googleSeries(
   rows: Array<{ d: string; n: number; fin: number }>,
   from: string,
@@ -49,6 +71,7 @@ export function googleSeries(
   return settled.some((r) => r.d === day) ? fill(settled, from, day, 'google') : null;
 }
 
+/** A release's `pages` column (a JSON list of paths); a row that isn't a list is logged and read as none. */
 function pageList(raw: unknown): string[] {
   try {
     const v = JSON.parse(String(raw ?? '[]'));
@@ -65,6 +88,7 @@ export async function nightData(site: Site, day: string, now = Date.now()): Prom
   const from = addDays(day, -SPAN);
   const googleDay = addDays(day, -GOOGLE_LAG_DAYS);
   const gFrom = addDays(googleDay, -SPAN);
+  // Last year: 60 days before the same date and 2 after, enough for that date's own baseline.
   const ly = addDays(day, -365);
   const lyFrom = addDays(ly, -60);
   const lyTo = addDays(ly, 2);
@@ -99,18 +123,22 @@ export async function nightData(site: Site, day: string, now = Date.now()): Prom
     query<{ d: string; n: number; fin: number }>(googleSql, params),
   ]);
   const pick = (k: 'visits' | 'ai' | 'sales') => events.map((r) => ({ d: r.d, n: Number(r[k]) }));
+  // A site starts on its first day with a page opened; Google on its first day with a row.
   const started = events.find((r) => r.d >= from && Number(r.visits) > 0)?.d;
   const series: SeriesIn[] = [];
   if (started) for (const k of ['visits', 'ai', 'sales'] as const) series.push(fill(pick(k), from, day, k, started));
   const settled = google.filter((r) => Number(r.fin) === 1);
   const g = googleSeries(google, gFrom, googleDay);
   if (g) series.push(g);
+  // A number that never reached 10 in the whole window can't move by the 5 a finding needs: not worth
+  // scoring.
   const useful = series.filter((s) => s.values.length > MIN_HISTORY && s.values.reduce((a, b) => a + b, 0) >= 10);
 
   const lastYear: NightData['lastYear'] = {};
   const lyStarted = events.find((r) => r.d >= lyFrom && r.d <= lyTo && Number(r.visits) > 0)?.d;
   for (const k of ['visits', 'ai', 'sales'] as const) {
     const s = fill(pick(k), lyFrom, lyTo, k, lyStarted);
+    // Only when the site was live then, with enough days before the date for its own baseline.
     if (s.days.indexOf(ly) > MIN_HISTORY) lastYear[k] = s;
   }
   const gly = fill(settled, lyFrom, lyTo, 'google');

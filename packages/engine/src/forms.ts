@@ -1,9 +1,21 @@
 import { NodeType, parse, type HTMLElement } from 'node-html-parser';
 import { calm } from './calm';
 
+/**
+ * Forms that put what people type in the page's address.
+ *
+ * A form that is in the page's HTML can be used before its script has arrived: on a slow phone, or when the
+ * script never comes. The browser then sends it by itself, and without method="post" it sends it the old way:
+ * it opens the page again with every named field in its address, "?email=…&password=…". From there it is in
+ * the browser's history, in the host's logs, and in front of every script on the page.
+ *
+ * Only what the HTML standard says would really happen counts, so a form that can't leak is never accused.
+ */
 export type TypedKind = 'password' | 'email' | 'phone';
 export interface OpenForm {
+  /** the most private thing in it */
   what: TypedKind;
+  /** the names that would show in the address, the most private first: "password", "email" */
   fields: string[];
 }
 
@@ -12,6 +24,7 @@ const attr = (el: HTMLElement, name: string): string => (el.getAttribute(name) ?
 const has = (el: HTMLElement, name: string): boolean => el.hasAttribute(name);
 const tagOf = (el: HTMLElement): string => (el.rawTagName ?? '').toLowerCase();
 
+/** The fields Enter can send without a button, one alone; two of them block it (HTML, "implicit submission"). */
 const TYPED = new Set([
   '',
   'text',
@@ -33,6 +46,7 @@ function kindOf(field: HTMLElement): TypedKind | null {
   if (type === 'password') return 'password';
   if (type === 'email') return 'email';
   if (type === 'tel') return 'phone';
+  // A plain text field that says itself what goes in it.
   if (type && type !== 'text') return null;
   const says = `${attr(field, 'autocomplete')} ${attr(field, 'name')}`.toLowerCase();
   if (/(^|\s)(current-password|new-password)(\s|$)/.test(says)) return 'password';
@@ -42,11 +56,17 @@ function kindOf(field: HTMLElement): TypedKind | null {
 interface Part {
   el: HTMLElement;
   tag: 'input' | 'button';
+  /** switched off, by itself or by the group around it */
   off: boolean;
 }
 
+/**
+ * Code for a form's press, written in the page itself: it is there as early as the form, so the press is
+ * taken.
+ */
 const TAKEN = /addEventListener\(\s*['"`]submit|\.onsubmit\s*=|\.on\(\s*['"`]submit|\.submit\(\s*(?:function|\()/;
 
+/** Every form with what belongs to it, in one walk over the page (a page can be millions of letters long). */
 function formsOf(root: HTMLElement): { forms: Array<{ form: HTMLElement; parts: Part[] }>; taken: boolean } {
   let taken = false;
   const parts = new Map<HTMLElement, Part[]>();
@@ -64,6 +84,7 @@ function formsOf(root: HTMLElement): { forms: Array<{ form: HTMLElement; parts: 
       continue;
     }
     let around = form;
+    // A form inside a form isn't one: the browser drops the inner tag.
     if (tag === 'form' && !form) {
       around = el;
       parts.set(el, []);
@@ -72,6 +93,7 @@ function formsOf(root: HTMLElement): { forms: Array<{ form: HTMLElement; parts: 
     }
     if (tag === 'input' || tag === 'button') {
       const part: Part = { el, tag, off: off || has(el, 'disabled') };
+      // A field belongs to the form around it, unless it names another.
       if (has(el, 'form')) elsewhere.push({ id: attr(el, 'form'), part });
       else if (form) parts.get(form)!.push(part);
     }
@@ -89,6 +111,7 @@ const sends = ({ el, tag }: Part): boolean => {
   const type = attr(el, 'type').toLowerCase();
   return tag === 'button' ? type !== 'button' && type !== 'reset' : type === 'submit' || type === 'image';
 };
+/** Sent the other way, or taken over by the page: nothing shows in the address. */
 const quiet = (method: string, action: string): boolean =>
   ['post', 'dialog'].includes(method.toLowerCase()) || /^javascript:/i.test(action);
 
@@ -99,12 +122,16 @@ export function openForms(html: string): OpenForm[] {
   );
 }
 
+/** The same, on a page that is already read. */
 export function openFormsIn(root: HTMLElement): OpenForm[] {
   const out: OpenForm[] = [];
   const { forms, taken } = formsOf(root);
   if (taken) return out;
   for (const { form, parts } of forms) {
+    // An onsubmit written in the tag is there as early as the form itself. React writes a "javascript:"
+    // address on a form it will take over, which leads nowhere until then.
     if (has(form, 'onsubmit')) continue;
+    // The first button that sends is the one Enter presses, and it may say its own way.
     const button = parts.find(sends);
     if (button) {
       if (button.off || has(button.el, 'onclick')) continue;

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-atlas-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-atlas-'));
 
 const { createSite, db } = await import('../db/app');
 const { setServerKey, removeServerKey } = await import('../ops/keys');
@@ -11,6 +11,11 @@ const { getAiTask, noteBalance, useFetch } = await import('../suppliers/datafors
 const { resetQueueForTests } = await import('../ops/queue');
 const w = await import('../aiwatch/watch');
 const { aiAtlas, changeOf, coverageOf, groupSearches, onSite, placeOf, shareOf, wordsOf } = await import('./atlas');
+
+/**
+ * The fan-out atlas. DataForSEO is a stand-in that answers with the example answers from its own docs
+ * (fixtures/README.md): no paid call is ever made. The bands are checked against cases worked out by hand.
+ */
 
 const fixture = (name: string) => readFileSync(join(import.meta.dir, 'fixtures', name), 'utf8');
 const respond = (body: string) => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
@@ -96,12 +101,17 @@ describe('searches grouped by what they ask', () => {
 
 describe('the bands, against cases worked out by hand', () => {
   const day = (d: number) => `2026-12-${String(d + 1).padStart(2, '0')}`;
+  /** one row per question per day; yesOn says which days that question said yes */
   const rows = (spec: Array<[string, number, (d: number) => boolean]>) =>
     spec.flatMap(([question, days, yesOn]) =>
       Array.from({ length: days }, (_, d) => ({ question, day: day(d), yes: yesOn(d) })),
     );
 
   test('one question, 10 days, yes on 3: 30%, from 0 to 64.5%, and about how many more answers narrow it', () => {
+    // Each day is its own unit: residuals 0.7 (3 days) and -0.3 (7 days); sum of squares 2.1; V =
+    // (10/9)(2.1)/100; se = 0.15275; t(9) = 2.26; half = 0.34522, so 0.3 - 0.345 is cut to 0 and the top is
+    // 0.64522. Wilson for 3 of 10 (0.108 to 0.603) is inside it. The same numbers came from a separate Python
+    // sum.
     const s = shareOf(rows([['a', 10, (d) => d < 3]]));
     expect([s.rate, s.questions, s.days]).toEqual([0.3, 1, 10]);
     expect(s.low).toBe(0);
@@ -110,6 +120,10 @@ describe('the bands, against cases worked out by hand', () => {
   });
 
   test('the same answers give a wider band when the questions say yes on the same days', () => {
+    // Two questions, 10 days, 3 yes each. Together (both on days 1-3): day totals 1.4 and -0.6, sum of
+    // squares 8.4; V = (10/9)(19/18)(8.4)/400; se = 0.15694; half = 0.35468: from 0 to 0.65468. Apart (days
+    // 1-3 and 4-6): day totals 0.4 (6 days) and -0.6 (4 days), sum 2.4; se = 0.08389; half = 0.18958: the low
+    // end is 0.3 - 0.18958 = 0.11042, the top is Wilson's 0.51898 (wider than 0.48958).
     const together = shareOf(
       rows([
         ['a', 10, (d) => d < 3],
@@ -127,10 +141,14 @@ describe('the bands, against cases worked out by hand', () => {
     expect(together.high!).toBeCloseTo(0.65468, 4);
     expect(apart.low!).toBeCloseTo(0.11042, 4);
     expect(apart.high!).toBeCloseTo(0.51898, 4);
+    // ±15 points needs 33 answers: at 33, Wilson's half is 0.14945 (at 32 it is 0.15156) and the day part is
+    // 2.13 x 0.08389 x sqrt(20/33) = 0.1391. So 13 more.
     expect(apart.more_answers).toBe(13);
   });
 
   test('a run of identical answers still has width: never narrower than if every answer were independent', () => {
+    // 0 of 20 over 10 days: no spread between days at all, so Wilson alone: from 0 to 1.96² / (20 + 1.96²) =
+    // 0.16113.
     const s = shareOf(
       rows([
         ['a', 10, () => false],
@@ -155,20 +173,26 @@ describe('the bands, against cases worked out by hand', () => {
   });
 
   test('a change is said only when the last 7 days really moved, question by question', () => {
+    // 21 days before at 1 in 7, then 7 days of yes on both questions: up, from 1/7 to 1.
     const jump = rows([
       ['a', 28, (d) => (d < 21 ? d % 7 === 0 : true)],
       ['b', 28, (d) => (d < 21 ? d % 7 === 3 : true)],
     ]);
     expect(changeOf(jump, day(21))).toEqual({ before: 1 / 7, now: 1, clear: 'up' });
+    // The same rate on both sides: nothing to say.
     const flat = rows([
       ['a', 28, (d) => d % 7 === 0],
       ['b', 28, (d) => d % 7 === 3],
     ]);
     expect(changeOf(flat, day(21)).clear).toBeNull();
+    // A new question that is always found joins in the last week: the share moves, but the questions asked on
+    // both sides didn't, so no change is claimed.
     const added = [...flat, ...rows([['c', 28, () => true]]).filter((r) => r.day >= day(21))];
     const c = changeOf(added, day(21));
     expect([c.before, c.now]).toEqual([1 / 7, 9 / 21]);
     expect(c.clear).toBeNull();
+    // A side with one day can't say anything, however many answers it has: one day can't tell a lasting move
+    // from a day when ChatGPT's search shifted for every question at once.
     const oneDay = rows(
       Array.from(
         { length: 20 },
@@ -180,6 +204,10 @@ describe('the bands, against cases worked out by hand', () => {
 });
 
 describe('the bands keep their promise (simulation, fixed seed)', () => {
+  // Questions differ (each question's own rate is spread around the site's on the logit scale), and on some
+  // sites ChatGPT's search shifts for every question on the same day. The promise is about the same questions
+  // in later weeks, so the truth is each question's rate averaged over many more days. These are the hardest
+  // corners of that grid.
   let seed = 5;
   const rnd = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -247,6 +275,9 @@ describe('the bands keep their promise (simulation, fixed seed)', () => {
 
 describe('coverage: how much of what ChatGPT searches has been seen', () => {
   test('the estimate tracks the true share seen without bias, and gets closer with more searches', () => {
+    // 40 kinds of search with Zipf-like weights; 300 samples from a fixed seed. For each sample the true
+    // coverage is the total weight of the kinds it saw; the estimate only sees the counts. That natural noise
+    // is why the atlas says nothing under 40 searches.
     const run = (n: number) => {
       let seed = 7;
       const rand = () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648;
@@ -279,6 +310,7 @@ describe('coverage: how much of what ChatGPT searches has been seen', () => {
   });
 
   test('a known case by hand, and too few searches to say', () => {
+    // n = 42, f1 = 2, f2 = 1: 1 - 2/42 x (41 x 2) / (41 x 2 + 2) = 1 - (1/21)(82/84) = 0.95351.
     expect(coverageOf([{ times: 1 }, { times: 1 }, { times: 2 }, { times: 38 }])!).toBeCloseTo(0.95351, 4);
     expect(coverageOf([{ times: 20 }, { times: 19 }])).toBeNull();
     expect(coverageOf([{ times: 20 }, { times: 20 }])).toBe(1);
@@ -311,6 +343,8 @@ describe("one site's atlas", () => {
         ? [{ url: 'https://www.folk.app/crm?utm_source=chatgpt.com' }]
         : [{ url: 'https://hubspot.com/' }],
     });
+    // Gmail question: found and cited on two days. Startup question: not found on two days (named once
+    // anyway).
     const [gmail, startup] = gpt[0]!.question.startsWith('Which') ? [gpt[0]!, gpt[1]!] : [gpt[1]!, gpt[0]!];
     await w.saveAnswer(await row(gmail.id), '2026-12-01', answer(true, true, true, ['crm gmail import']), t);
     await w.saveAnswer(
@@ -331,6 +365,7 @@ describe("one site's atlas", () => {
       answer(false, false, false, ['best CRMs for startups 2026']),
       t + 86_400_000,
     );
+    // A Gemini answer: no searches, so it never counts as found or not found.
     await w.saveAnswer(
       await row(gemini.id),
       '2026-12-02',

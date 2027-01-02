@@ -2,9 +2,17 @@ import { expect, test } from 'bun:test';
 import { Glob } from 'bun';
 import { join } from 'node:path';
 
+/**
+ * A person or a visit counts when a page was opened in the dates (counted.ts). This reads every SQL statement
+ * over the events that counts people or visits, and asks that it says so.
+ */
 const COUNTS = /uniq(?:Exact|Combined)?(?:If)?\((?:visitor_id|session_id)/;
 const SAYS_SO = /OPENED_PAGE|type = 'pageview'/;
 
+/**
+ * Statements that rightly count something else, or take the rule from a piece written elsewhere: file, a part
+ * of it, why.
+ */
 const ELSEWHERE: Array<[file: string, part: string, why: string]> = [
   [
     'alerts/alerts.ts',
@@ -19,6 +27,7 @@ const ELSEWHERE: Array<[file: string, part: string, why: string]> = [
   ],
 ];
 
+/** The SQL statement around a place in a file: from the backtick that opens it to the one that closes it. */
 export function statementAt(text: string, at: number): string {
   let from = at;
   while (from > 0 && !(text[from] === '`' && /^`\s*(SELECT|WITH|\$\{)/.test(text.slice(from, from + 40)))) from--;

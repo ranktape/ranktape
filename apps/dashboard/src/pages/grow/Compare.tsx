@@ -18,6 +18,7 @@ import type { Comparison, Deploy, Impact, SectionId, TestSummary } from './types
 
 const shortDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
+/** Every test on a line. Two handles choose which two to compare. Marks show when the site went live. */
 function Timeline({
   tests,
   deploys,
@@ -37,6 +38,7 @@ function Timeline({
   const W = 1000;
   const H = 150;
   const pad = 28;
+  // Placed by date, but never so close together that you can't grab one.
   const xs = (() => {
     if (n <= 1) return [W / 2];
     const t0 = tests[0]!.at;
@@ -52,6 +54,7 @@ function Timeline({
   const line = tests.map((t, i) => `${i ? 'L' : 'M'}${xOf(i)} ${yOf(t.score)}`).join(' ');
   const area = `${line} L${xOf(n - 1)} ${H} L${xOf(0)} ${H} Z`;
 
+  // Each deploy sits between the tests around it, in time.
   const marks = deploys
     .map((d) => {
       let i = tests.findIndex((t) => t.at > d.at);
@@ -152,6 +155,7 @@ function Timeline({
   );
 }
 
+/** How many came in the days after it went live, each held against as many days before. */
 function People({ since }: { since: number }) {
   const { base, site } = useApp();
   const q = useData<Impact>(`${base}/grow/impact?since=${since}`);
@@ -213,6 +217,7 @@ function People({ since }: { since: number }) {
   );
 }
 
+/** No release has reached us: the one press that makes each of them arrive by itself. */
 function NoReleases() {
   const { canEdit, isDemo } = useApp();
   return (
@@ -241,6 +246,7 @@ function NoReleases() {
   );
 }
 
+/** What the newer test found better or worse than the older one. */
 function Changed({ c }: { c: Comparison }) {
   const [side, setSide] = useState<'better' | 'worse'>('better');
   const better = [
@@ -311,6 +317,7 @@ export function CompareTab({
 }) {
   const { base, canEdit, isDemo } = useApp();
   const phone = usePhone();
+  // Oldest first, for the line.
   const ordered = useMemo(() => [...tests].reverse(), [tests]);
   const n = ordered.length;
   const focusAt = focus ? ordered.findIndex((t) => t.id === focus) : -1;
@@ -323,6 +330,7 @@ export function CompareTab({
   const b = ordered[range.to];
   const cmp = useData<Comparison>(a && b && a.id !== b.id ? `${base}/grow/compare?from=${a.id}&to=${b.id}` : null);
   const c = cmp.data;
+  // What people come here for stands first: each release, and what it did. The page's own test scores follow.
   const releases = deploys.length ? <ChangeResults deploys={deploys} /> : <NoReleases />;
 
   if (n < 2) {

@@ -69,9 +69,13 @@ function setSessionCookie(c: Ctx, token: string) {
 async function publicFeatures() {
   return {
     google: googleEnabled(),
+    /** Google is still checking this app: the buttons that lead there say so first */
     googleChecking: googleEnabled() && !config.google.checked,
+    /** Google Search can be connected on this server, by sign-in or by adding its address */
     googleSearch: googleEnabled() || Boolean(serviceAccountEmail()) || composioOn(),
+    /** this server can send email (without it, asking people to confirm theirs leads nowhere) */
     email: canEmail(),
+    /** an address of ours people can write to, when there is one */
     contact: config.contactEmail || null,
     demo: config.demoLogin,
     signup: await doorsOpen(),
@@ -82,7 +86,9 @@ async function publicFeatures() {
   };
 }
 
+/** What the dashboard needs to know about the logged-in person. */
 async function meResponse(user: User) {
+  // Whether an account is paused isn't said here (a paused account can't be signed in anyway).
   const { suspended_at: _paused, ...shown } = user;
   return {
     user: shown,
@@ -92,6 +98,7 @@ async function meResponse(user: User) {
   };
 }
 
+/** How someone got in: some ways are worth a mail when the browser is new. */
 export type How =
   | 'password'
   | 'email code'
@@ -102,13 +109,15 @@ export type How =
   | 'new account'
   | 'demo';
 
-export const PAUSED = "This account is paused. Write to us and we'll sort it out.";
+export const PAUSED = 'This account is paused. Ask whoever runs this server.';
 
+/** Ways in that don't pass through the person's inbox: a stranger using one would leave no other trace there. */
 const WORTH_A_LETTER: readonly How[] = ['password', 'google', 'passkey'];
 
 export async function login(c: Ctx, user: User, how: How) {
   if (user.suspended_at) throw new HttpError(403, PAUSED, 'paused');
   const where = whereFrom(c);
+  // The demo's one account is everybody's: its browsers aren't told apart.
   const browser = user.email === DEMO_EMAIL ? undefined : nameOf(c);
   const token = await createSession(
     user.id,
@@ -118,10 +127,12 @@ export async function login(c: Ctx, user: User, how: How) {
     browser && printOf(browser),
   );
   setSessionCookie(c, token);
+  // A brand-new account's first sign-in is its sign-up, already written down.
   if (browser) {
     const met = await meetBrowser(c, browser, user.id).catch(
       orElse({ first: true, known: true }, '[auth] is this browser known', user.id),
     );
+    // After the answer: signing in never waits for a letter.
     if (!met.first && !met.known && WORTH_A_LETTER.includes(how) && user.email_verified_at)
       void notMeToken(user)
         .then((token) => sendEmail(newBrowserLetter({ to: user.email, from: where, token })))
@@ -186,6 +197,7 @@ authRoutes.post('/signup', async (c) => {
     throw new HttpError(400, (e as Error).message);
   }
   await onboard(user, body.invite);
+  // After the answer: the new owner shouldn't wait for an email to be written.
   void getUser(user.id)
     .then((u) => u && sendVerification(u))
     .catch((e) => console.error('[auth] confirm email', (e as Error).message));
@@ -222,6 +234,7 @@ authRoutes.post('/login', async (c) => {
 authRoutes.post('/logout', async (c) => {
   const p = c.get('principal');
   if (p?.kind === 'user') {
+    // Signing out of a browser switches its notifications off.
     await removeSessionDevices(sha256Hex(p.token)).catch(
       orElse(undefined, '[auth] switching notifications off at sign-out', p.user.id),
     );
@@ -234,6 +247,8 @@ authRoutes.post('/logout', async (c) => {
 authRoutes.patch('/me', async (c) => {
   const user = currentUser(c);
   const body = await readJson<{ name?: string; pro?: unknown; proOnPhone?: unknown; toured?: unknown }>(c);
+  // The demo is one account for everybody who looks at it: what one of them chooses stays in their own
+  // browser.
   const own = user.email !== DEMO_EMAIL;
   const patch = {
     ...(typeof body?.name === 'string' ? { name: body.name } : {}),
@@ -244,6 +259,7 @@ authRoutes.patch('/me', async (c) => {
   return c.json(await meResponse(await updateUser(user.id, patch)));
 });
 
+/** After the answer: "your password was changed", with the way to undo it. */
 function tellPassword(c: Ctx, user: User, first: boolean): void {
   if (!user.email_verified_at || !canEmail()) return;
   const from = whereFrom(c);
@@ -252,6 +268,7 @@ function tellPassword(c: Ctx, user: User, first: boolean): void {
     .catch(orElse(false, '[auth] telling them about a password', user.id));
 }
 
+/** Change password while logged in (current password needed if one is set). Logs out other devices. */
 authRoutes.post('/password', async (c) => {
   const user = currentUser(c);
   const body = await readJson<{ current?: string; password: string }>(c);
@@ -269,10 +286,12 @@ authRoutes.post('/password', async (c) => {
   return c.json({ ok: true });
 });
 
+// a code by email (sign in, sign up, or choose a new password; auth/code.ts)
 const ASK_COOKIE = 'rt_ask';
 export const askOf = (c: Ctx): string | undefined => getCookie(c, ASK_COOKIE);
 export const forgetAsk = (c: Ctx): void => void deleteCookie(c, ASK_COOKIE, { path: '/api/auth' });
 
+/** Writes the mail. The answer is the same for every address, so nobody can learn here who has an account. */
 async function sendCode(c: Ctx, o: { email: string; purpose: Purpose; invite?: string; next?: string }): Promise<void> {
   const email = normalizeEmail(o.email);
   if (!validEmail(email)) throw new HttpError(400, 'Please enter a valid email address.');
@@ -283,6 +302,7 @@ async function sendCode(c: Ctx, o: { email: string; purpose: Purpose; invite?: s
   if (!limits.mailIp.take(clientIp(c)))
     throw new HttpError(429, 'Too many codes asked for from your network. Try again in a few minutes.');
   const user = await findUserByEmail(email);
+  // No account behind a forgotten password: the same code opens a new one, instead of silence.
   const purpose: Purpose = user ? o.purpose : 'sign_in';
   const { ask, code, link } = await askCode({ email, ask: askOf(c), purpose, invite: o.invite, next: o.next });
   setCookie(c, ASK_COOKIE, ask, {
@@ -293,6 +313,8 @@ async function sendCode(c: Ctx, o: { email: string; purpose: Purpose; invite?: s
     maxAge: 30 * 60,
   });
   if (!user && !(await mayJoin({ email, invite: o.invite, proven: true, c }))) {
+    // Silence would leave them waiting for a code that never comes. Only the inbox itself learns there is no
+    // account.
     await sendEmail(notYetLetter({ to: email }));
     return;
   }
@@ -313,6 +335,7 @@ authRoutes.post('/magic', async (c) => {
   return c.json({ ok: true, message: 'Check your inbox for your code.' });
 });
 
+/** Links in mails sent before the page below existed. Opening one uses nothing up: the page asks first. */
 authRoutes.get('/magic', async (c) => {
   const link = c.req.query('token') || '';
   return c.redirect(
@@ -320,6 +343,7 @@ authRoutes.get('/magic', async (c) => {
   );
 });
 
+// email verification
 authRoutes.get('/verify', async (c) => {
   const t = await consumeToken('verify', c.req.query('token') || '');
   if (t?.userId) {
@@ -336,6 +360,7 @@ authRoutes.post('/verify/resend', async (c) => {
   return c.json({ ok: true });
 });
 
+// password reset
 authRoutes.post('/forgot', async (c) => {
   const body = await readJson<{ email: string; next?: string }>(c);
   await sendCode(c, { email: body?.email || '', purpose: 'reset', next: body?.next });
@@ -344,6 +369,7 @@ authRoutes.post('/forgot', async (c) => {
 
 authRoutes.post('/reset', async (c) => {
   const body = await readJson<{ token: string; password: string }>(c);
+  // The password first: a short one must not use up the way in.
   const refused = await passwordRefused(body?.password ?? '');
   if (refused) throw new HttpError(400, refused, 'password');
   const t = await consumeToken('reset', body?.token || '');
@@ -356,6 +382,7 @@ authRoutes.post('/reset', async (c) => {
   return c.json(await login(c, user, 'new password'));
 });
 
+// invites
 authRoutes.get('/invite', async (c) => {
   const inv = await peekInvite(c.req.query('token') || '');
   if (!inv || inv.accepted_at || inv.expires_at < Date.now())
@@ -379,17 +406,24 @@ authRoutes.post('/invite/accept', async (c) => {
   }
 });
 
+// Sign in with Google
+/** Other features (Search Console) reuse the Google callback with their own "mode". */
 export const googleModes = new Map<
   string,
   (c: Ctx, tokens: GoogleTokens, data: Record<string, unknown>) => Promise<Response>
 >();
 
+/**
+ * More that Google can do in the same trip as a sign-in (bring every site from Search Console), registered by
+ * the feature itself. `run` gets the person who ends up signed in and answers with the address to land on.
+ */
 interface GoogleExtra {
   scopes: string[];
   run: (user: User, tokens: GoogleTokens, data: Record<string, unknown>) => Promise<string>;
 }
 export const googleExtras = new Map<string, GoogleExtra>();
 
+/** The person's time zone from their browser, so the sites made for them count days in their own time. */
 const timeZoneOf = (tz: string | undefined) => {
   if (!tz || tz.length > 64) return undefined;
   try {
@@ -403,6 +437,7 @@ const timeZoneOf = (tz: string | undefined) => {
 authRoutes.get('/google', async (c) => {
   if (!googleEnabled()) throw new HttpError(404, 'Google sign-in is not set up on this server.');
   const { verifier, challenge } = pkcePair();
+  // `with` asks for one more thing in the same consent screen; an unknown name asks for nothing more.
   const name = c.req.query('with') ?? '';
   const extra = googleExtras.get(name);
   const data = {
@@ -417,6 +452,10 @@ authRoutes.get('/google', async (c) => {
   return c.redirect(googleAuthUrl({ state, challenge, scopes: extra?.scopes ?? [], offline: Boolean(extra) }));
 });
 
+/**
+ * The same "more" for someone already signed in, without changing who is signed in: the Google account they
+ * pick may not be the one they signed up with, and that must never sign them in as someone else.
+ */
 authRoutes.get('/google/more', async (c) => {
   const user = currentUser(c);
   if (!googleEnabled()) throw new HttpError(404, 'Google is not set up on this server.');
@@ -430,6 +469,10 @@ authRoutes.get('/google/more', async (c) => {
   return c.redirect(googleAuthUrl({ state, challenge, scopes: extra.scopes, offline: true, loginHint: user.email }));
 });
 
+/**
+ * Runs the extra and lands where it says; a failure lands on the screen with a code, never in a blank error
+ * page.
+ */
 async function runExtra(user: User, tokens: GoogleTokens, data: Record<string, unknown>): Promise<string> {
   const name = String(data.with ?? '');
   const extra = googleExtras.get(name);
@@ -446,6 +489,7 @@ authRoutes.get('/google/callback', async (c) => {
   if (!code) return c.redirect(redirectTo(st.data.mode === 'login' ? '/?auth=cancelled' : '/?connect=cancelled'));
   const tokens = await googleExchange(code, st.data.verifier!);
   if (st.data.mode === 'more') {
+    // Only for the same person who asked, still signed in on this browser.
     const p = c.get('principal');
     const user = p?.kind === 'user' && p.user.id === st.data.userId ? p.user : null;
     if (!user) return c.redirect(redirectTo('/?brought=forbidden'));
@@ -472,6 +516,7 @@ authRoutes.get('/google/callback', async (c) => {
     await onboard(user, st.data.invite);
   }
   if (st.data.invite) {
+    // An expired or used invite still signs them in, just without joining the team.
     await acceptInvite(st.data.invite, user).catch(orElse(undefined, '[auth] accepting an invite', user.id));
   }
   await await login(c, user, 'google');
@@ -479,6 +524,7 @@ authRoutes.get('/google/callback', async (c) => {
   return c.redirect(redirectTo(st.data.next || '/'));
 });
 
+// one-click demo (read-only)
 export { DEMO_EMAIL };
 authRoutes.post('/demo', async (c) => {
   if (!config.demoLogin) throw new HttpError(404, 'Not found');
@@ -487,6 +533,7 @@ authRoutes.post('/demo', async (c) => {
   return c.json(await login(c, user, 'demo'));
 });
 
+/** Delete one's own account, and the workspaces where they are the only member. */
 authRoutes.delete('/me', async (c) => {
   const user = currentUser(c);
   const body = await readJson<{ confirm: string; password?: string }>(c);

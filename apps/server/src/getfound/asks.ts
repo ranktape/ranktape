@@ -2,15 +2,33 @@ import { inspectLink, library } from '../grow/traffic';
 import type { Site } from '../db/app';
 import type { MapPage, Stage } from './pages';
 
+/**
+ * "Request indexing", the one thing Google leaves to a person. There is no way for an app to ask it for an
+ * ordinary page: Google's Indexing API is for job adverts and livestreams only. And Google takes only so many
+ * requests a day for one website. So RankTape picks the few pages worth one, opens Google on that very page,
+ * and then says what came of it.
+ *
+ * A page is worth asking for when nothing stands in its way and Google hasn't seen it as it is now. One that
+ * Google read and put aside is not: asked again, it gets the same answer. It comes back here once its words
+ * have changed.
+ */
 export const A_DAY = 10;
 const DAY = 86_400_000;
+/** Asked twice in this time says nothing new to Google. */
 const NOT_AGAIN = 14 * DAY;
+/** How long what came of it is told. */
 const TOLD = 30 * DAY;
 
+/** path → when the owner opened Google on it */
 export type Asked = Record<string, number>;
 
 export interface AskView {
+  /** the pages to ask for now, best first */
   now: Array<{ path: string; href: string; people: number; stage: Stage | null }>;
+  /**
+   * those asked for in the last 30 days, newest first: how long until Google came, and whether it kept the
+   * page
+   */
   asked: Array<{ path: string; at: number; came: number | null; stage: Stage | null }>;
 }
 
@@ -66,6 +84,7 @@ export async function askView(
   };
 }
 
+/** The owner opened Google on this page. Old ones are let go, so the list never grows. */
 export const noteAsked = (site: Site, path: string, now = Date.now()): Promise<void> =>
   library.inTurn(site.id, async () => {
     const had = await library.read<Asked>(site.id, 'asked', {});

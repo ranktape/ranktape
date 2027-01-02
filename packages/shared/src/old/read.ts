@@ -7,6 +7,10 @@ export interface OldRead {
   days: OldDay[];
 }
 
+/**
+ * A file we won't read, with a reason a person can act on. `tool` when we know whose it is, so its steps can
+ * show.
+ */
 export class OldFileError extends Error {
   constructor(
     message: string,
@@ -37,6 +41,10 @@ const SAY = {
 
 const low = (cells: string[]) => cells.map((c) => c.trim().toLowerCase());
 
+/**
+ * A count as these tools write it: 1234, "1,234" or "1 234". Anything else stops the read: a guess would be a
+ * wrong number.
+ */
 function count(s: string | undefined, tool: OldTool, line: number): number {
   const plain = (s ?? '').replace(/[\s\u00a0\u202f,]/g, '');
   if (!/^\d{1,12}$/.test(plain))
@@ -46,6 +54,7 @@ function count(s: string | undefined, tool: OldTool, line: number): number {
 
 const daysOf = (m: Map<string, OldDay>): OldDay[] => [...m.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 
+/** One line a week, or a month, under dates that look like days. */
 export function coarse(dates: string[]): boolean {
   const all = [...new Set(dates)].sort();
   if (all.length < 2) return false;
@@ -55,8 +64,10 @@ export function coarse(dates: string[]): boolean {
   return months || weeks;
 }
 
+/** What one table of a file is, by its heading alone. */
 type Reader = { tool: OldTool; row: (cells: string[], line: number) => void; done: () => OldDay[] };
 
+/** Files with one line a day: the columns to take, and how a day that comes twice is joined. */
 function daily(
   tool: OldTool,
   cols: { date: number; people: number; visits: number; views: number },
@@ -71,6 +82,7 @@ function daily(
       if (!isDay(date)) {
         if (/^\d{4}-\d{2}(-\d{2},.*)?$/.test(said) || /^\d{4}$/.test(said))
           throw new OldFileError(`This ${oldTool(tool)!.name} export ${SAY.coarse}`, tool);
+        // Plausible's export of a single day has a line an hour.
         if (/^\d{4}-\d{2}-\d{2}[ T]\d/.test(said))
           throw new OldFileError(
             `This ${oldTool(tool)!.name} export has one line an hour. Export it again by day.`,
@@ -100,6 +112,7 @@ function daily(
   };
 }
 
+/** Text as a number of 53 bits, so that ten million visits fit in memory (cyrb53, public domain). */
 export function hash53(s: string, seed = 0): number {
   let a = 0xdeadbeef ^ seed;
   let b = 0x41c6ce57 ^ seed;
@@ -113,9 +126,11 @@ export function hash53(s: string, seed = 0): number {
   return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
+/** Which ones were here before: a Set of numbers takes five times the room. */
 export class Seen {
   private slots = new Float64Array(1 << 14);
   size = 0;
+  /** true the first time */
   add(key: number): boolean {
     const k = key + 1;
     if (this.size * 2 >= this.slots.length) this.grow();
@@ -140,6 +155,10 @@ export class Seen {
   }
 }
 
+/**
+ * The site's own day of a moment Umami wrote down in UTC. Worked out once for each quarter of an hour, not
+ * each line.
+ */
 export function dayIn(tz: string): (said: string) => string | null {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
   const known = new Map<string, string>();
@@ -164,6 +183,10 @@ export function dayIn(tz: string): (said: string) => string | null {
   };
 }
 
+/**
+ * Umami's file has a line for each page view and event. Counted as Umami counts: a page view is every line
+ * but an event (2) and a speed reading (5); a visitor is a session, a visit a visit, each with a page view.
+ */
 function umami(at: (name: string) => number, tz: string): Reader {
   const [event, session, visit, made, type, web] = [
     'event_id',
@@ -184,6 +207,7 @@ function umami(at: (name: string) => number, tz: string): Reader {
       if (cells.length <= wide) throw new OldFileError(`Line ${line} of this Umami file is cut short.`, 'umami');
       const kind = type < 0 ? '1' : (cells[type] ?? '').trim();
       if (kind === '2' || kind === '5') return;
+      // The same event can stand in the file twice.
       if (event >= 0 && !events.add(hash53(cells[event]!))) return;
       if (web >= 0) {
         site ??= cells[web];
@@ -198,12 +222,14 @@ function umami(at: (name: string) => number, tz: string): Reader {
       d.views++;
       const newcomer = people.add(hash53(`${date}|${who}`));
       if (newcomer) d.people++;
+      // A visit over midnight is one visit, on the day it is met first.
       if (visit >= 0 ? visits.add(hash53(cells[visit]!, 7)) : newcomer) d.visits++;
     },
     done: () => daysOf(days),
   };
 }
 
+/** What a Fathom export can be split by (its "dimensions"). */
 const FATHOM_SPLITS = [
   'hostname',
   'pathname',
@@ -242,6 +268,10 @@ const PLAUSIBLE_PARTS = [
   'property',
 ];
 
+/**
+ * Whose table this is, by its heading, or null when it isn't one we read. Throws when it is one, of a kind
+ * that can't be right.
+ */
 export function readerFor(heading: string[], tz: string): Reader | null {
   const h = low(heading);
   const at = (name: string) => h.indexOf(name);
@@ -249,6 +279,7 @@ export function readerFor(heading: string[], tz: string): Reader | null {
 
   if (has('session_id', 'created_at')) return umami(at, tz);
 
+  // Matomo: named for people, or by its own names; "Date" first when there is more than one period.
   const matomo = has('unique visitors', 'visits')
     ? (['date', 'unique visitors', 'visits', 'actions'] as const)
     : has('nb_visits')
@@ -257,6 +288,8 @@ export function readerFor(heading: string[], tz: string): Reader | null {
   if (matomo) {
     const [date, people, visits, views] = matomo;
     if (!has(date)) throw new OldFileError(SAY.matomoDays, 'matomo');
+    // Weeks have unique visitors too; months only visits. Both show in the date itself, so that is asked
+    // first.
     const cols = {
       date: at(date),
       people: has(people) ? at(people) : at(visits),
@@ -266,6 +299,7 @@ export function readerFor(heading: string[], tz: string): Reader | null {
     if (cols.views < 0) throw new OldFileError(SAY.matomoColumns, 'matomo');
     return daily('matomo', cols, { check: true });
   }
+  // Months in Matomo have no unique visitors, so the heading above doesn't fit them.
   if (has('date', 'visits', 'actions')) throw new OldFileError(`This Matomo export ${SAY.coarse}`, 'matomo');
   if (h.length === 2 && has('date', 'value')) throw new OldFileError(SAY.matomoColumns, 'matomo');
 
@@ -296,6 +330,7 @@ export function readerFor(heading: string[], tz: string): Reader | null {
   if ((has('date') || has('datetime')) && (has('pageviews') || has('completions') || has('visits') || has('uniques'))) {
     if (FATHOM_SPLITS.some((s) => h.includes(s))) throw new OldFileError(SAY.fathomSplit, 'fathom');
     if (has('datetime')) throw new OldFileError(SAY.fathomDaily, 'fathom');
+    // Without a split, "visitors", "visits" and "uniques" are the same number: the site's visitors that day.
     const who = ['visitors', 'visits', 'uniques'].map(at).find((i) => i >= 0);
     if (who === undefined || !has('pageviews')) throw new OldFileError(SAY.fathomVisitors, 'fathom');
     return daily('fathom', { date: at('date'), people: who, visits: who, views: at('pageviews') }, { check: true });
@@ -303,6 +338,7 @@ export function readerFor(heading: string[], tz: string): Reader | null {
   return null;
 }
 
+/** The files of a ZIP worth opening, or why none is. */
 function pick(all: Inside[]): Inside[] {
   const named = (re: RegExp) => all.filter((f) => re.test(f.name));
   const has = (...names: string[]) => names.every((n) => all.some((f) => f.name.toLowerCase() === n));
@@ -312,6 +348,7 @@ function pick(all: Inside[]): Inside[] {
   }
   if (has('summary.csv')) throw new OldFileError(SAY.fathomPicture, 'fathom');
   if (has('os.csv', 'devices.csv', 'referrers.csv')) throw new OldFileError(SAY.umamiPicture, 'umami');
+  // One export zipped by hand, or named by its owner: the headings decide.
   return named(/\.(csv|tsv|txt)$/i);
 }
 
@@ -320,6 +357,7 @@ export interface OldFile {
   data: Blob;
 }
 
+/** `tz`: the site's own time zone, for files with moments in them. `onRead`: how much of it is read, 0 to 1. */
 export async function readOldFiles(files: OldFile[], tz: string, onRead?: (share: number) => void): Promise<OldRead> {
   const total = files.reduce((n, f) => n + f.data.size, 0);
   if (!total) throw new OldFileError('This file is empty.');
@@ -341,6 +379,7 @@ export async function readOldFiles(files: OldFile[], tz: string, onRead?: (share
     const csv = new Csv((cells) => {
       line++;
       if (line === 1) {
+        // Files of one tool that are one count (Umami in two halves) go on in the same reader.
         const made = readerFor(cells, tz);
         const same = made && `${made.tool}|${low(cells).join()}`;
         if (made && same && !readers.has(same)) readers.set(same, made);
@@ -352,6 +391,7 @@ export async function readOldFiles(files: OldFile[], tz: string, onRead?: (share
         csv.push(text);
         if (reader === null) break;
         read += text.length;
+        // The screen gets a turn, so the page never freezes under a large file.
         if (Date.now() - paused > 40) {
           onRead?.(Math.min(0.99, read / total));
           await new Promise((go) => setTimeout(go));
@@ -360,6 +400,7 @@ export async function readOldFiles(files: OldFile[], tz: string, onRead?: (share
       }
       if (reader !== null) csv.end();
     } catch (e) {
+      // In a folder of files, one that isn't for us stops nothing if another one is.
       if (!(e instanceof OldFileError)) throw new OldFileError((e as Error).message || NOT_OURS);
       if (parts.length === 1 || reader) throw e;
       why ??= e;

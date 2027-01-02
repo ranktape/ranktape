@@ -3,7 +3,21 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ResourceTemplate, type CallToolResult, type McpServer } from '@modelcontextprotocol/server';
 
+/**
+ * RankTape's cards inside the chat, through MCP Apps. A tool names its card in `_meta.ui.resourceUri`; an AI
+ * app that supports MCP Apps (Claude, ChatGPT, VS Code…) reads the card with resources/read and draws it in a
+ * sandboxed frame next to the answer. Every other app ignores `_meta` and gets the same text as always: the
+ * card reads that same text, plus a few extras sent in the result's `_meta`, which ChatGPT shows only to the
+ * card, never to the AI (developers.openai.com/apps-sdk/reference, "Tool result fields").
+ *
+ * A card is one HTML page with its CSS and script inside it. It asks for no outside address (no `csp`
+ * domains, so the host keeps `connect-src 'none'`, and the page's own policy says the same), and it writes
+ * words and numbers only as text (cards/bridge.js). It talks only to the host: our tools, by name, when the
+ * owner presses something; and a quiet note to the AI of what the owner is looking at.
+ */
+
 export const CARD_MIME = 'text/html;profile=mcp-app';
+/** Where the extras for a card go in a tool's result. Hidden from the AI in ChatGPT; other apps don't read it. */
 export const CARD_META = 'ranktape/card';
 
 type CardId = 'pulse' | 'journey' | 'release' | 'launch' | 'guide';
@@ -11,6 +25,7 @@ interface CardDef {
   id: CardId;
   title: string;
   description: string;
+  /** the tools whose answer it draws */
   tools: string[];
 }
 
@@ -54,11 +69,18 @@ export const CARD_DEFS: CardDef[] = [
 const DIR = join(import.meta.dir, 'cards');
 const part = (name: string) => readFileSync(join(DIR, name), 'utf8');
 
+/**
+ * The page's own rule, on top of the host's: no requests of any kind, no forms, no frames, no plugins,
+ * pictures only from inside the page. Scripts and styles are left to the host, which may add its own small
+ * helpers.
+ */
 const CARD_POLICY =
   "connect-src 'none'; img-src data:; media-src 'none'; font-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 function page(def: CardDef): string {
   const script = `(function () {\n${part('bridge.js')}\n${part(`${def.id}.js`)}\n})();`;
+  // Text inside <script> or <style> ends at "</". Ours never has it; this keeps it that way if someone adds
+  // one.
   if (/<\/|<!--/.test(script) || /<\//.test(part('card.css')))
     throw new Error(`The ${def.id} card has "</" or "<!--" in its script or style, which would end the tag early.`);
   return `<!doctype html>
@@ -85,9 +107,15 @@ ${script}
 export interface Card extends CardDef {
   uri: string;
   html: string;
+  /** bytes of the page as sent */
   bytes: number;
 }
 
+/**
+ * Each card's address carries a short fingerprint of its page. Apps keep a card by its address (OpenAI:
+ * "treat the resource URI as a cache key"), so a changed card gets a new address and no app shows an old card
+ * with new numbers.
+ */
 export const CARDS: Card[] = CARD_DEFS.map((def) => {
   const html = page(def);
   const hash = createHash('sha256').update(html).digest('hex').slice(0, 10);
@@ -96,8 +124,14 @@ export const CARDS: Card[] = CARD_DEFS.map((def) => {
 
 const BY_TOOL = new Map(CARDS.flatMap((c) => c.tools.map((t) => [t, c] as const)));
 
+/**
+ * The `_meta` of a tool that only a card may call: an AI app leaves it out of the AI's own list and refuses
+ * it when the AI tries (MCP Apps, "Visibility"). It is how a card looks again by itself without a tool the AI
+ * could be drawn to.
+ */
 export const CARD_ONLY = { ui: { visibility: ['app'] } };
 
+/** The `_meta` a tool carries when it has a card: the MCP Apps link, nothing else. */
 export function cardMeta(tool: string): { ui: { resourceUri: string } } | undefined {
   const card = BY_TOOL.get(tool);
   return card ? { ui: { resourceUri: card.uri } } : undefined;
@@ -105,21 +139,35 @@ export function cardMeta(tool: string): { ui: { resourceUri: string } } | undefi
 
 const EXTRA = Symbol('card extras');
 
+/**
+ * A tool's answer with extras that only its card draws. They sit under a symbol, which JSON.stringify never
+ * writes, so the text every AI reads is exactly what it was without them.
+ */
 export function withCard<T extends object>(data: T, extra: Record<string, unknown>): T {
   Object.defineProperty(data, EXTRA, { value: extra, enumerable: false });
   return data;
 }
 
 const PICTURE = Symbol('picture');
+/**
+ * An answer with one picture (WebP, base64) an AI app can look at, or show. The text beside it stays the
+ * same.
+ */
 export function withPicture<T extends object>(data: T, base64: string): T {
   Object.defineProperty(data, PICTURE, { value: base64, enumerable: false });
   return data;
 }
 
+/**
+ * The most an answer may be. Claude takes about 150,000 characters of a tool's answer. Whatever an app does
+ * with a longer one, the AI can't be sure it saw every row, so we cut it ourselves, between two rows, and say
+ * so.
+ */
 export const MOST_CHARS = 140_000;
 
 type Holder = Record<string | number, unknown>;
 
+/** The one thing worth cutting: the heaviest long list, or, when no list is long, the heaviest text. */
 function heaviest(root: Holder): { holder: Holder; key: string | number; path: string; size: number } | null {
   let list: ReturnType<typeof heaviest> = null;
   let text: ReturnType<typeof heaviest> = null;
@@ -139,6 +187,7 @@ function heaviest(root: Holder): { holder: Holder; key: string | number; path: s
   return list ?? text;
 }
 
+/** How many rows (or characters) stand at each place of an answer, all the lists at that place together. */
 function lengths(data: unknown): Map<string, number> {
   const out = new Map<string, number>();
   const look = (v: unknown, path: string) => {
@@ -151,12 +200,18 @@ function lengths(data: unknown): Map<string, number> {
   return out;
 }
 
+/**
+ * An answer that fits: long lists keep their first rows, which are the ones that matter most, and it says
+ * what was left out.
+ */
 export function fitted(data: unknown, most = MOST_CHARS): { text: string; left: string | null } {
   const whole = JSON.stringify(data ?? null);
   if (whole.length <= most) return { text: whole, left: null };
   const root: Holder = { answer: JSON.parse(whole) };
   const cut = new Map<string, 'list' | 'text'>();
   let text = whole;
+  // Each round makes the heaviest thing smaller, by half at most, so many long lists end up about as long as
+  // each other.
   for (let round = 0; round < 200 && text.length > most; round++) {
     const big = heaviest(root);
     if (!big) break;
@@ -181,6 +236,10 @@ export function fitted(data: unknown, most = MOST_CHARS): { text: string; left: 
   };
 }
 
+/**
+ * The answer an AI app gets for a tool's data: the JSON text, and the card's extras in `_meta` when there are
+ * any.
+ */
 export function answer(data: unknown, caution?: string): CallToolResult {
   const { text, left } = fitted(
     caution && data && typeof data === 'object' && !Array.isArray(data) ? { caution, ...data } : data,
@@ -209,6 +268,8 @@ export function registerCards(server: McpServer): void {
       async () => contents(c),
     );
   }
+  // An app that kept a tool list from before the last change asks for an older fingerprint: it gets today's
+  // card.
   server.registerResource(
     'card_earlier',
     new ResourceTemplate('ui://ranktape/{file}', { list: undefined }),

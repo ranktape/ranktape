@@ -17,11 +17,18 @@ import { matchProject, offersFrom } from './posthog-signin';
 import { accessFor, signinNet } from './signin';
 import { NEW_ACCOUNTS, SUPABASE_APP, lastDays, readSupabase } from './supabase';
 
+/**
+ * Signing in at PostHog, Supabase and GitHub, against stand-ins as strict as the real ones: a code works
+ * once, only at the address it was asked for, and only with the word whose print was sent first (PKCE); a
+ * lasting key works once. What a stand-in can't prove is the company's own half: until a real sign-in has
+ * worked, customers don't see the button.
+ */
 const app = createApp({ trackerJs: '', widgetJs: '', viewJs: '' });
 const stamp = Date.now().toString(36);
 const json = (status: number, body: unknown) => Response.json(body, { status });
 const id = () => randomBytes(9).toString('base64url');
 
+/** One company's sign-in server. */
 class Door {
   codes = new Map<string, { challenge: string; redirect: string; client: string }>();
   access = new Set<string>();
@@ -34,6 +41,7 @@ class Door {
     readonly redirects: () => string[],
     readonly secretIn: 'basic' | 'form' | 'none',
   ) {}
+  /** the owner says yes on the company's page: the address it sends their browser back to */
   yes(address: string): URL {
     const u = new URL(address);
     const q = u.searchParams;
@@ -89,6 +97,7 @@ const sb = new Door('sbp_', 'supabase-secret-supabase-secret', () => [`${HOME}/a
 const gh = new Door('ghu_', 'github-secret-github-secret', () => [`${HOME}/api/auth/apps/github/back`], 'form');
 const SB_ID = '11111111-2222-4333-8444-555555555555';
 
+/** What the stand-in companies hold. */
 const world = {
   region: 'eu' as 'us' | 'eu',
   onlyTeams: [] as number[],
@@ -114,6 +123,7 @@ const server = Bun.serve({
     const [, who, ...rest] = u.pathname.split('/');
     const path = `/${rest.join('/')}`;
     world.asked.push(`${who} ${req.method} ${path}`);
+    // PostHog: one sign-in address, and two clouds that each know only their own people.
     if (who === 'oauth.posthog.com') {
       if (path === '/oauth/token/') return ph.token(req, form);
       if (path === '/oauth/revoke/') return (ph.givenBack.push(form.get('token')!), json(200, {}));
@@ -164,6 +174,7 @@ const server = Bun.serve({
       }
     }
     if (who === 'github.com' && path === '/login/oauth/access_token') {
+      // GitHub says "no" with a 200.
       const r = gh.token(req, form);
       return r.status === 400 ? json(200, { error: 'bad_verification_code' }) : r;
     }
@@ -245,12 +256,17 @@ async function workspace(tag: string) {
   const owner = await createUser({ email: `si-${tag}-${stamp}@example.com`, password: 'a long test password' });
   const team = await createTeam('Test', owner.id);
   const site = await createSite({ domain: `si-${tag}-${stamp}.com`, teamId: team.id, timezone: 'Asia/Kolkata' });
-  return { owner, team, site, cookie: `omh_s=${await createSession(owner.id)}` };
+  return { owner, team, site, cookie: `rt_s=${await createSession(owner.id)}` };
 }
 const call = (cookie: string, method: string, path: string, body?: unknown) =>
   app.request(path, {
     method,
-    headers: { Cookie: cookie, Origin: config.appOrigin, 'Content-Type': 'application/json' },
+    headers: {
+      Cookie: cookie,
+      Origin: config.appOrigin,
+      'Content-Type': 'application/json',
+      'X-Forwarded-For': '203.0.113.77',
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 const press = async (cookie: string, site: Site, what: string): Promise<string> => {
@@ -258,6 +274,7 @@ const press = async (cookie: string, site: Site, what: string): Promise<string> 
   expect(r.status).toBe(200);
   return ((await r.json()) as { url: string }).url;
 };
+/** The browser follows the company's way back to us. Answers where we send it next. */
 const comeBack = async (cookie: string, to: URL): Promise<string> =>
   (await app.request(`${to.pathname}${to.search}`, { headers: { Cookie: cookie } })).headers.get('location') ?? '';
 const tile = async (site: Site, what: string, runsServer = false) =>
@@ -279,11 +296,13 @@ describe('PostHog in one press', () => {
 
     const t = await tile(w.site, 'posthog');
     expect([t.state, t.pick, t.property]).toEqual(['choose', 'some', 'This one']);
+    // A sign-up and a payment first and ticked; PostHog's own $ events are not offered.
     expect(t.choices).toEqual([
       { id: 'signed_up', name: 'signed_up', on: true },
       { id: 'invoice paid', name: 'invoice paid', on: true },
       { id: 'page scrolled', name: 'page scrolled', on: false },
     ]);
+    // An event PostHog didn't list is refused.
     expect(
       (
         await call(w.cookie, 'POST', `/api/sites/${w.site.id}/connect/posthog/property`, {
@@ -305,6 +324,8 @@ describe('PostHog in one press', () => {
     expect((await tile(w.site, 'posthog')).state).toBe('live');
     expect(getSite(w.site.id)!.settings.posthog).toBe(true);
 
+    // The key is sealed: no screen carries it. Disconnect takes our webhook out of their PostHog and gives
+    // the key back.
     const grant = JSON.parse(
       (await integrationHidden((await integrationFor(w.site.id, 'posthog'))!.id, 'grantEnc'))!,
     ) as { access: string; refresh: string };
@@ -399,6 +420,7 @@ describe('PostHog in one press', () => {
 describe('Supabase in one press', () => {
   const NOW = Date.now();
   beforeAll(async () => {
+    // Their database, as Supabase keeps accounts: the real query runs on a real Postgres.
     world.accounts = await PGlite.create();
     await world.accounts.exec(
       'create schema auth; create table auth.users (id serial, email text, created_at timestamptz, is_anonymous boolean)',
@@ -418,6 +440,10 @@ describe('Supabase in one press', () => {
       ]);
   });
   const ref = (n: string) => `abcdefghij${n}`;
+  /**
+   * The read that starts by itself after connecting has asked its question (so it won't renew a key behind a
+   * test).
+   */
   const firstRead = async () => {
     for (let n = 0; n < 100 && !world.asked.some((a) => a.endsWith('/database/query/read-only')); n++)
       await Bun.sleep(20);
@@ -444,11 +470,13 @@ describe('Supabase in one press', () => {
       NOW,
       (async (_t: string, rows: OutsideRow[]) => void kept.push(...rows)) as never,
     );
+    // The guest doesn't count, the one from 2020 is out of range, and midnight is India's, the site's own.
     expect(total).toBe(3);
     const days = lastDays('Asia/Kolkata', 3, NOW);
     expect(days.map((d) => kept.filter((r) => r.date === d).at(-1)!.visits)).toEqual([2, 0, 1]);
     expect(JSON.stringify(kept)).not.toContain('secret.example');
     expect(kept.every((r) => r.site_id === w.site.id && r.provider === 'supabase' && r.dim === '')).toBe(true);
+    // The next read asks for the last three days only, and writes a day that fell back to 0.
     const next: OutsideRow[] = [];
     await readSupabase(w.site, NOW, (async (_t: string, rows: OutsideRow[]) => void next.push(...rows)) as never);
     expect(next.map((r) => r.date)).toEqual(days);
@@ -526,6 +554,7 @@ describe('GitHub in one press', () => {
     const w = await workspace('gh');
     const first = await comeBack(w.cookie, gh.yes(await press(w.cookie, w.site, 'github')));
     expect(first).toStartWith('https://github.com/apps/ranktape/installations/new?state=');
+    // They choose two repositories there; GitHub sends them back, and we ask who they are again.
     world.installations = [
       {
         id: 31,
@@ -547,13 +576,16 @@ describe('GitHub in one press', () => {
     const i = (await integrationFor(w.site.id, 'github'))!;
     expect(i.has_secret).toBe(false);
     expect(await integrationHidden(i.id, 'grantEnc')).toBeNull();
+    // Both sign-ins (before and after choosing) were handed back.
     expect(gh.givenBack).toHaveLength(2);
 
+    // A release goes live: one release, with its commit, however often GitHub tells it.
     expect(await (await tell(deployed())).json()).toEqual({ ok: true, saved: 1 });
     expect(await (await tell(deployed())).json()).toEqual({ ok: true, saved: 0 });
     expect(await listDeploys(w.site.id)).toMatchObject([
       { source: 'github', sha: 'a'.repeat(40), message: 'Faster checkout', url: 'https://shop.example' },
     ]);
+    // A preview, a release still building, somebody else's repository, a wrong secret: nothing.
     expect(
       (await (await tell(deployed({ deployment: { id: 502, sha: 'b'.repeat(40), environment: 'Preview' } }))).json())
         .saved,
@@ -561,6 +593,7 @@ describe('GitHub in one press', () => {
     expect((await (await tell(deployed({ deployment_status: { state: 'in_progress' } }, 503))).json()).saved).toBe(0);
     expect((await (await tell(deployed({ installation: { id: 32 } }, 504))).json()).saved).toBe(0);
     expect((await tell(deployed({}, 505), 'deployment_status', 'another secret')).status).toBe(403);
+    // Vercel told us about the same commit: still one release. A new commit is a new one.
     expect(
       await recordDeployOnce(w.site.id, { source: 'vercel', sha: 'a'.repeat(40), ref: 'vercel:dpl_1' }, Date.now()),
     ).toBeNull();
@@ -568,6 +601,7 @@ describe('GitHub in one press', () => {
       await recordDeployOnce(w.site.id, { source: 'vercel', sha: 'c'.repeat(40), ref: 'vercel:dpl_2' }, Date.now()),
     ).not.toBeNull();
 
+    // The app removed on GitHub: the tile says so, and its messages stop counting.
     await tell({ action: 'deleted', installation: { id: 31 } }, 'installation');
     expect((await tile(w.site, 'github')).state).toBe('error');
     expect((await (await tell(deployed({}, 506))).json()).saved).toBe(0);
@@ -585,6 +619,7 @@ describe('GitHub in one press', () => {
       },
     ];
     await comeBack(w.cookie, gh.yes(await press(w.cookie, w.site, 'github')));
+    // None says it is this site: the owner picks, the one worked on last first.
     expect(await tile(w.site, 'github')).toMatchObject({
       state: 'choose',
       choices: [
@@ -613,6 +648,7 @@ describe('GitHub in one press', () => {
   test("our app on GitHub sees deployments and nothing else, and GitHub's own example of a signature checks out", () => {
     expect(githubManifest().default_permissions).toEqual({ deployments: 'read', metadata: 'read' });
     expect(githubManifest().default_events).toEqual(['deployment_status']);
+    // docs.github.com "Validating webhook deliveries", its test values.
     expect(
       signedByGithub(
         'Hello, World!',
@@ -649,9 +685,10 @@ describe('only the person who pressed Connect can finish it', () => {
       Date.now(),
     );
     expect(
-      (await call(`omh_s=${await createSession(viewer.id)}`, 'POST', `/api/sites/${w.site.id}/connect/supabase`))
-        .status,
+      (await call(`rt_s=${await createSession(viewer.id)}`, 'POST', `/api/sites/${w.site.id}/connect/supabase`)).status,
     ).toBe(403);
+    // Even another admin of the same site can't finish what somebody else started: it isn't their sign-in
+    // over there.
     const second = await createUser({ email: `si-admin-${stamp}@example.com`, password: 'a long test password' });
     await db.run(
       'INSERT INTO memberships (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
@@ -661,12 +698,14 @@ describe('only the person who pressed Connect can finish it', () => {
       Date.now(),
     );
     expect(
-      await comeBack(`omh_s=${await createSession(second.id)}`, sb.yes(await press(w.cookie, w.site, 'supabase'))),
+      await comeBack(`rt_s=${await createSession(second.id)}`, sb.yes(await press(w.cookie, w.site, 'supabase'))),
     ).toContain('connect=app-forbidden');
+    // One company's answer, sent to another company's way back.
     const mixed = sb.yes(await press(w.cookie, w.site, 'supabase'));
     mixed.pathname = '/api/auth/apps/posthog/back';
     expect(await comeBack(w.cookie, mixed)).toContain('connect=app-start');
     expect(await integrationFor(w.site.id, 'supabase')).toBeNull();
+    // The same way back, twice.
     const once = sb.yes(await press(w.cookie, w.site, 'supabase'));
     expect(await quietly(() => comeBack(w.cookie, once))).toContain('connected=supabase');
     expect(await comeBack(w.cookie, once)).toContain('connect=app-start');
@@ -679,6 +718,7 @@ describe('only the person who pressed Connect can finish it', () => {
     mine.searchParams.set('code', theirs.searchParams.get('code')!);
     expect(await quietly(() => comeBack(w.cookie, mine))).toContain('connect=app-failed');
     expect(await integrationFor(w.site.id, 'supabase')).toBeNull();
+    // Pressed Cancel there.
     const no = sb.yes(await press(w.cookie, w.site, 'supabase'));
     no.searchParams.delete('code');
     expect(await comeBack(w.cookie, no)).toContain('connect=app-cancelled');
@@ -719,6 +759,8 @@ describe('a button nobody has seen work is shown to nobody but the person who ru
     const was = config.ownerEmails;
     (config as { ownerEmails: string[] }).ownerEmails = [w.owner.email];
     try {
+      // GitHub shows everyone who made an app, so it is only ever made in the company's account there, never
+      // a person's.
       for (const name of ['', 'two words', '-a', 'a-', 'a--b', 'a/b', '../settings', '"><b>', 'a'.repeat(40)]) {
         expect(
           (await call(w.cookie, 'GET', `/api/auth/apps/github/make?company=${encodeURIComponent(name)}`)).status,
@@ -749,6 +791,7 @@ describe('a button nobody has seen work is shown to nobody but the person who ru
         "SELECT name FROM server_keys WHERE name LIKE 'github%' ORDER BY name",
       );
       expect(rows.map((r) => r.name)).toEqual(['github_hook', 'github_id', 'github_secret', 'github_slug']);
+      // The state works once.
       expect(
         await comeBack(w.cookie, new URL(`${HOME}/api/auth/apps/github/made?code=a-code-from-github&state=${state}`)),
       ).toContain('connect=app-start');

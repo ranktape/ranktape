@@ -2,12 +2,24 @@ import type { CSSProperties } from 'react';
 import { judge, type NormalAnswer, type PulseMetric } from '@ranktape/shared';
 import { normalSentence, normalWords, stripLayout } from '../normal';
 
+/** Room for today's dot (9px) at either end of the line. */
 const PAD = 5;
 const at = (f: number) => `calc(${PAD}px + (100% - ${2 * PAD}px) * ${f})`;
 
+/**
+ * Long words need this much room beside the dots; below it, one word. Whole class names, so Tailwind finds
+ * them.
+ */
 const SHORT: Record<string, string> = { high: '@min-[11.5rem]:hidden', low: '@min-[11.5rem]:hidden' };
 const LONG: Record<string, string> = { high: 'hidden @min-[11.5rem]:inline', low: 'hidden @min-[11.5rem]:inline' };
 
+/**
+ * Is today normal? Under a number on Home: the same number in the site's last comparable periods as small
+ * dots on one line (left is less, right is more), the range most of them fell in behind them, today's dot on
+ * top, and one word. Today's dot is the number printed above it (`value`, from the overview), so the two can
+ * never disagree; the past and the band come from the server (api/normal.ts). It draws once (the past fills
+ * in from the left, then the band, then today) and doesn't move after that.
+ */
 export function NormalStrip({
   a,
   m,

@@ -2,12 +2,17 @@ import { useEffect, useState } from 'react';
 import { getJSON, send } from '../api';
 import { useApp } from '../context';
 
+/**
+ * An AI the owner connected to the site: an app signed in over MCP, or a command-line key from approving a
+ * computer.
+ */
 export interface Agent {
   name: string;
   via: 'mcp' | 'cli';
   at: number;
 }
 
+/** What to call it on a button. */
 export function agentName(a: Agent): string {
   const n = a.name;
   if (/claude/i.test(n)) return 'Claude';
@@ -20,6 +25,7 @@ export function agentName(a: Agent): string {
   return 'your AI';
 }
 
+// One look per site a minute, however many buttons are on the screen.
 const known = new Map<string, { at: number; answer: Promise<Agent | null> }>();
 function connected(base: string): Promise<Agent | null> {
   const hit = known.get(base);
@@ -31,6 +37,7 @@ function connected(base: string): Promise<Agent | null> {
   return answer;
 }
 
+/** A short line for the owner: the first sentence of the request. */
 function gist(request: string): string {
   const first =
     request
@@ -46,6 +53,11 @@ function hash(text: string): string {
   return (h >>> 0).toString(36);
 }
 
+/**
+ * The AI connected to this site, if there is one. Then a job goes straight onto its list, and it does it the
+ * next time the owner talks to it (our MCP tells it to look), instead of the owner copying and pasting a
+ * prompt.
+ */
 export function useAgent() {
   const { base, canEdit, isShare, isDemo } = useApp();
   const [agent, setAgent] = useState<Agent | null>(null);
@@ -61,6 +73,7 @@ export function useAgent() {
   const handOver = async (request: string) => {
     if (!base || !name) return;
     const line = gist(request);
+    // Copied too, quietly, for an owner who would rather paste it somewhere else.
     void navigator.clipboard?.writeText(request).catch(() => undefined);
     await send('POST', `${base}/setup/log`, {
       step: 'ask',

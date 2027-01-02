@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { at, boxFor, inverted, walkKeys } from './glide';
 
+/** Where a box ends up on screen when an element of size `size` is given `transform` with its origin at 0 0. */
 function drawn(transform: string, size: { w: number; h: number }) {
   const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)(?: scale\(([\d.]+), ([\d.]+)\))?/.exec(transform)!;
   const sx = m[3] ? Number(m[3]) : 1;
@@ -25,10 +26,13 @@ describe('the mark that moves to the chosen tab', () => {
   });
 
   test('the first frame of a move draws the mark exactly where it was seen, at its new size', () => {
+    // Seen halfway through a move (a second press), the mark is 80px wide at x=200; the new tab is 120px
+    // wide.
     const seen = { x: 200, y: 4, w: 80, h: 38 };
     const to = { x: 400, y: 4, w: 120, h: 38 };
     const first = drawn(inverted(seen, to), to);
     for (const k of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(first[k] - seen[k])).toBeLessThan(0.01);
+    // and the move ends on the tab, at scale 1
     expect(drawn(at(to), to)).toEqual(to);
   });
 
@@ -38,6 +42,7 @@ describe('the mark that moves to the chosen tab', () => {
 });
 
 describe('arrow keys walk the row', () => {
+  /** A row of buttons, as walkKeys sees it: offsetWidth > 0 means shown. */
   function row(n: number, focused: number, hidden: number[] = []) {
     const buttons: Array<{ i: number; offsetWidth: number; focus: () => void }> = Array.from({ length: n }, (_, i) => ({
       i,

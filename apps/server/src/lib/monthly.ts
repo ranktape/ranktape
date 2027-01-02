@@ -3,12 +3,27 @@ import { join } from 'node:path';
 import { config } from '../config';
 import { Mmdb } from './mmdb';
 
+/**
+ * One of DB-IP's free monthly lists (Creative Commons Attribution 4.0: the screens that show places link back
+ * to DB-IP). It is fetched once a month by the live app, tried before it is trusted, and kept beside our
+ * other files. A visitor's address is looked up in it here and goes nowhere. Without a list nothing is
+ * guessed: whoever asks gets null.
+ */
 export interface Monthly {
+  /** the open list, or null when there is none (yet) */
   list: () => Mmdb | null;
+  /** which month's list is open, or null */
   from: () => string | null;
+  /**
+   * opens the newest list we have and fetches this month's when it is out; older ones are let go once a newer
+   * one works
+   */
   freshen: (now?: number) => Promise<string | null>;
+  /** at the start, then every six hours: most of those find the month's list already there and ask nobody */
   start: () => () => void;
+  /** opens a file, and throws when it doesn't know what everybody knows */
   open: (path: string) => Mmdb;
+  /** tests bring their own list, or none */
   forTests: (made: Mmdb | null, m?: string) => void;
 }
 
@@ -40,11 +55,13 @@ export function monthly(o: { file: string; name: string; tag: string; check: (li
     month = m;
   };
 
+  /** Fetches one month's list. False when DB-IP has none for it yet. */
   const fetchList = async (m: string): Promise<boolean> => {
     const r = await fetch(`${FROM}/${fileOf(m)}.gz`, { signal: AbortSignal.timeout(300_000) });
     if (r.status === 404) return false;
     if (!r.ok || !r.body) throw new Error(`${o.name} answered ${r.status}`);
     const part = join(folder(), `${fileOf(m)}.part`);
+    // Unpacked on its way to the disk, a piece at a time: 125 MB never sits in memory.
     const out = Bun.file(part).writer();
     try {
       const pieces = r.body.pipeThrough(new DecompressionStream('gzip')).getReader();

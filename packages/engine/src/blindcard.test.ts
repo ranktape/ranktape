@@ -44,6 +44,7 @@ test('your page is in the picture however far down it stands', () => {
 });
 
 test('a result that was saved and read again has your page in it once', () => {
+  // It stood there twice, on top and at the end: after JSON `you` is a copy of the page, not the page.
   const read = JSON.parse(JSON.stringify([before, after])) as [typeof before, typeof after];
   expect(blindCard(...read)).toBe(blindCard(before, after));
 });

@@ -18,9 +18,11 @@ export interface ProxyDomain {
   provider_id: string;
   detail: string;
   created_at: number;
+  /** when the current status began */
   since: number;
   checked_at: number;
   nudged_at: number;
+  /** failed checks in a row while active (one bad check must not break a working domain) */
   fails: number;
   active_at: number;
   last_hit_at: number;
@@ -28,6 +30,9 @@ export interface ProxyDomain {
   hits_today: number;
 }
 
+// what can be used as a tracking domain
+
+/** Website builders and hosts that give out subdomains: the customer can't add DNS records there. */
 export const SHARED_HOSTS = [
   ...FREE_HOSTS,
   'railway.app',
@@ -39,11 +44,13 @@ export const SHARED_HOSTS = [
   'stackblitz.io',
 ];
 
+/** Names block lists look for. A tracking domain called any of these gets blocked again. */
 const BLOCKED_WORDS =
-  /(^|[-.])(analytics?|stats?|statistics|metrics?|track(er|ing)?|tag|tags|gtm|pixel|telemetry|beacon|collect|counter|ads?|adserver|log|logs|plausible|umami|matomo|posthog|omh|ranktape)([-.]|$)/;
+  /(^|[-.])(analytics?|stats?|statistics|metrics?|track(er|ing)?|tag|tags|gtm|pixel|telemetry|beacon|collect|counter|ads?|adserver|log|logs|plausible|umami|matomo|posthog|rt|ranktape)([-.]|$)/;
 
 const NAME_IDEAS = ['data', 'hello', 'go', 'cdn', 'edge', 'one'];
 
+/** Second-level names used as a country's public suffix: example.co.uk, example.com.au, example.co.in. */
 const COUNTRY_SECOND_LEVEL = new Set([
   'co',
   'com',
@@ -64,6 +71,10 @@ const COUNTRY_SECOND_LEVEL = new Set([
   'id',
 ]);
 
+/**
+ * The part of a domain the customer owns: shop.example.co.uk → example.co.uk. Close enough without the full
+ * suffix list.
+ */
 export function rootDomain(domain: string): string {
   const parts = domain.toLowerCase().replace(/\.$/, '').split('.');
   if (parts.length <= 2) return parts.join('.');
@@ -73,6 +84,7 @@ export function rootDomain(domain: string): string {
 }
 
 const sharedHost = (domain: string) => SHARED_HOSTS.find((h) => domain === h || domain.endsWith('.' + h));
+/** An address its host gave out, like mine.vercel.app: the domain itself belongs to the host. */
 export const onSharedHost = (domain: string): boolean =>
   sharedHost(domain) !== undefined && !SHARED_HOSTS.includes(domain);
 
@@ -83,6 +95,7 @@ function bareDomain(site: Pick<Site, 'domain'>): string {
     .replace(/\.$/, '');
 }
 
+/** Why this site can't have a tracking domain (null when it can). */
 export function whyNotPossible(site: Pick<Site, 'domain'>): string | null {
   const domain = bareDomain(site);
   if (
@@ -96,6 +109,7 @@ export function whyNotPossible(site: Pick<Site, 'domain'>): string | null {
   return null;
 }
 
+/** Turn what the customer typed ("data", "data.example.com", a pasted link) into a clean hostname. */
 export function cleanHostname(site: Pick<Site, 'domain'>, input: string): string {
   const root = rootDomain(bareDomain(site));
   let v = String(input ?? '')
@@ -127,15 +141,21 @@ export function cleanHostname(site: Pick<Site, 'domain'>, input: string): string
   return host;
 }
 
+// DNS
+
 export interface DnsAnswer {
+  /** where the name points, when it is a CNAME */
   cname: string;
+  /** addresses it ends up at */
   a: string[];
+  /** the lookup itself failed: we know nothing, so change nothing */
   failed?: boolean;
 }
 
 interface Deps {
   dns: (host: string) => Promise<DnsAnswer>;
   fetch: (url: string, init?: RequestInit) => Promise<Response>;
+  /** can this domain be reached over HTTPS, and is it really us? */
   probe: (d: ProxyDomain) => Promise<boolean>;
   now: () => number;
 }
@@ -143,6 +163,7 @@ interface Deps {
 const NO_RECORD = new Set(['ENOTFOUND', 'ENODATA', 'NXDOMAIN', 'DNS_ENOTFOUND', 'DNS_ENODATA']);
 
 const resolver = new Resolver({ timeout: 3000, tries: 2 });
+// Public DNS, so we see what the rest of the world sees rather than a stale local cache.
 resolver.setServers(['1.1.1.1', '8.8.8.8']);
 
 async function realDns(host: string): Promise<DnsAnswer> {
@@ -185,6 +206,7 @@ const realDeps: Deps = {
   now: () => Date.now(),
 };
 let deps = realDeps;
+/** Tests replace the outside world (DNS, Cloudflare, the clock). */
 export function setProxyDepsForTests(d: Partial<Deps> | null): void {
   deps = d ? { ...realDeps, ...d } : realDeps;
 }
@@ -201,10 +223,11 @@ function cloudflareOn(): boolean {
   return Boolean(config.proxy.cfZoneId && config.proxy.cfToken);
 }
 
+/** Is this name already used by something else (a page, a mail server)? A wildcard record doesn't count. */
 async function nameTaken(host: string, root: string): Promise<boolean> {
   const a = await deps.dns(host);
   if (a.failed || (!a.cname && !a.a.length) || a.cname === proxyTarget()) return false;
-  const wild = await deps.dns(`omh-${randomBytes(6).toString('hex')}.${root}`);
+  const wild = await deps.dns(`rt-${randomBytes(6).toString('hex')}.${root}`);
   return !(wild.cname || wild.a.length);
 }
 
@@ -216,6 +239,10 @@ async function freeName(root: string, skip: string): Promise<string | null> {
   return null;
 }
 
+// storage
+
+// Every visit through a customer's own domain looks it up, so the (small) table is kept in memory: re-read
+// after any change made here, and at least every 30 seconds in case another server changed it.
 type Domains = { at: number; byHost: Map<string, ProxyDomain>; bySite: Map<string, ProxyDomain> };
 let cache: Domains | null = null;
 let reading: Promise<Domains> | null = null;
@@ -268,6 +295,8 @@ async function save(d: ProxyDomain, patch: Partial<ProxyDomain>): Promise<ProxyD
   return next;
 }
 
+// Cloudflare for SaaS (issues and renews the certificate for each customer's name)
+
 interface CfHostname {
   id: string;
   hostname: string;
@@ -318,6 +347,7 @@ async function cfCreate(hostname: string): Promise<CfHostname> {
   try {
     return await cf<CfHostname>('POST', '', { hostname, ssl: SSL_SETTINGS });
   } catch (e) {
+    // Already there (a removal that never finished): take it back instead of failing.
     if (
       e instanceof CfError &&
       (e.status === 409 || e.codes.includes(1406) || /duplicate|already exists/i.test(e.message))
@@ -332,6 +362,7 @@ async function cfCreate(hostname: string): Promise<CfHostname> {
   }
 }
 
+/** Stop paying for a hostname. If Cloudflare can't be reached, the loop tries again later. */
 async function releaseProvider(d: Pick<ProxyDomain, 'provider' | 'provider_id' | 'hostname'>): Promise<void> {
   if (d.provider !== 'cloudflare' || !d.provider_id || !cloudflareOn()) return;
   try {
@@ -348,6 +379,7 @@ async function releaseProvider(d: Pick<ProxyDomain, 'provider' | 'provider_id' |
   }
 }
 
+/** Words a customer can act on, from what Cloudflare reports. */
 function certProblem(h: CfHostname): string {
   const all = [...(h.verification_errors ?? []), ...(h.ssl?.validation_errors ?? []).map((e) => e.message ?? '')].join(
     ' ',
@@ -359,6 +391,9 @@ function certProblem(h: CfHostname): string {
   return '';
 }
 
+// one check
+
+/** The DNS part of a check. Returns what is wrong, or '' when the record is right. */
 async function dnsProblem(d: ProxyDomain): Promise<{ ok: boolean; unknown?: boolean; detail: string }> {
   const target = proxyTarget();
   const answer = await deps.dns(d.hostname);
@@ -376,6 +411,7 @@ async function dnsProblem(d: ProxyDomain): Promise<{ ok: boolean; unknown?: bool
     return { ok: false, detail: `It points to ${answer.cname}. It should point to ${target}.` };
   }
   if (answer.a.length) {
+    // Some providers hide the CNAME and only show where it ends up. Same addresses as ours means it is right.
     const ours = await deps.dns(target);
     if (ours.a.some((ip) => answer.a.includes(ip))) return { ok: true, detail: '' };
     return {
@@ -385,6 +421,7 @@ async function dnsProblem(d: ProxyDomain): Promise<{ ok: boolean; unknown?: bool
     };
   }
   if (root) {
+    // Pasting the full name where a provider wants only the first part makes data.example.com.example.com.
     const doubled = await deps.dns(`${d.hostname}.${root}`);
     if (doubled.cname === target) {
       return {
@@ -396,6 +433,7 @@ async function dnsProblem(d: ProxyDomain): Promise<{ ok: boolean; unknown?: bool
   return { ok: false, detail: '' };
 }
 
+/** Look once and move the domain along. Safe to call at any time. */
 export async function checkDomain(start: ProxyDomain, opts: { nudge?: boolean } = {}): Promise<ProxyDomain> {
   if (start.provider === 'demo') return start;
   let d = start;
@@ -404,6 +442,7 @@ export async function checkDomain(start: ProxyDomain, opts: { nudge?: boolean } 
   if (dns.unknown) return save(d, { checked_at: now });
 
   if (!dns.ok) {
+    // A working domain gets a few chances before it counts as broken (DNS answers can flicker).
     if (d.status === 'active' && d.fails < 2) return save(d, { checked_at: now, fails: d.fails + 1 });
     const detail =
       dns.detail || (d.status === 'active' ? 'Your record is gone, so your tag cannot reach us. Add it back.' : '');
@@ -414,6 +453,7 @@ export async function checkDomain(start: ProxyDomain, opts: { nudge?: boolean } 
     try {
       let h: CfHostname;
       if (!d.provider_id) {
+        // Created only now, once the record is right: unfinished setups cost nothing and can't claim a name.
         h = await cfCreate(d.hostname);
         d = await save(d, { provider: 'cloudflare', provider_id: h.id });
       } else {
@@ -441,6 +481,7 @@ export async function checkDomain(start: ProxyDomain, opts: { nudge?: boolean } 
         });
       }
       if (!(h.status === 'active' && ssl === 'active')) {
+        // A no-change update makes Cloudflare look again right away.
         const nudge = opts.nudge || now - d.nudged_at > 10 * 60_000;
         if (nudge)
           await cf('PATCH', `/${d.provider_id}`, { ssl: SSL_SETTINGS }).catch(
@@ -455,6 +496,7 @@ export async function checkDomain(start: ProxyDomain, opts: { nudge?: boolean } 
         });
       }
     } catch (e) {
+      // Our side or Cloudflare's: never blame the customer, try again on the next round.
       console.error('[proxy] cloudflare', d.hostname, (e as Error).message);
       return save(d, { checked_at: now });
     }
@@ -463,19 +505,24 @@ export async function checkDomain(start: ProxyDomain, opts: { nudge?: boolean } 
   if (await deps.probe(d)) {
     return save(d, { status: 'active', detail: '', checked_at: now, fails: 0, active_at: d.active_at || now });
   }
+  // The record and the certificate are right but the page doesn't answer: that's on our side.
   if (d.provider === 'cloudflare')
     console.warn(`[proxy] ${d.hostname}: certificate is active but the domain does not reach this server`);
   if (d.status === 'active' && d.fails < 2) return save(d, { checked_at: now, fails: d.fails + 1 });
   return save(d, { status: 'ssl', detail: '', checked_at: now, fails: 0 });
 }
 
+// changes from the dashboard
+
 function newToken(): string {
+  // Starts with a letter, looks like any other asset folder. Random per site so no block list can name it.
   const a = 'abcdefghijklmnopqrstuvwxyz';
   const b = a + '0123456789';
   const bytes = randomBytes(8);
   return Array.from(bytes, (x, i) => (i === 0 ? a[x % a.length] : b[x % b.length])).join('');
 }
 
+/** Start using (or switch to) a tracking domain. */
 export async function setDomain(site: Site, input: string): Promise<ProxyDomain> {
   if (!proxyAvailable()) throw new HttpError(400, 'This is not switched on for this server yet.');
   const why = whyNotPossible(site);
@@ -514,6 +561,7 @@ export async function removeDomain(siteId: string): Promise<void> {
   await releaseProvider(d);
 }
 
+/** Only for the demo: a domain that always shows as working. */
 export async function setDemoDomain(
   siteId: string,
   hostname: string,
@@ -540,6 +588,8 @@ export async function setDemoDomain(
   );
 }
 
+// traffic through the domain
+
 const pendingHits = new Map<string, number>();
 
 export function noteHit(siteId: string): void {
@@ -564,6 +614,8 @@ async function flushHits(now = deps.now()): Promise<void> {
   }
 }
 
+// what the dashboard shows
+
 function proxyBase(d: Pick<ProxyDomain, 'hostname' | 'token'>): string {
   return `https://${d.hostname}/${d.token}`;
 }
@@ -577,6 +629,7 @@ export function proxyTag(
   return `<script defer src="${base}/s.js" data-api="${base}/e" data-site="${site.domain}"${attribution ? ' data-attribution="true"' : ''}></script>`;
 }
 
+/** The tag this site should use: through its own domain once that works. */
 export async function activeProxy(siteId: string): Promise<ProxyDomain | null> {
   const d = await proxyForSite(siteId);
   return d?.status === 'active' ? d : null;
@@ -618,9 +671,12 @@ export async function proxyView(site: Site) {
   };
 }
 
+// background loop
+
 const MIN = 60_000;
 const DAY = 86_400_000;
 
+/** How long to wait between checks: often while someone is setting up, rarely once it works. */
 export function checkEvery(d: ProxyDomain, now: number): number {
   if (d.status === 'active') return d.fails ? 10 * MIN : DAY;
   const age = now - d.since;
@@ -629,6 +685,7 @@ export function checkEvery(d: ProxyDomain, now: number): number {
   return 60 * MIN;
 }
 
+/** Give up on setups that were never finished, and on domains that stayed broken. Frees the name and the cost. */
 export function isAbandoned(d: ProxyDomain, now: number): boolean {
   if (d.provider === 'demo' || d.status === 'active') return false;
   return d.active_at ? now - d.since > 30 * DAY : now - d.created_at > 7 * DAY;

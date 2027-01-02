@@ -23,7 +23,9 @@ test('a headline is read as the page means it, not as it is drawn', () => {
     ['Click, click, done.'],
   );
   expect(heads('<h1>Watch it <video>Your browser can not play this</video></h1>')).toEqual(['Watch it']);
+  // A question that opens when pressed: its words are inside a button, and they are the heading.
   expect(heads('<h3><button>Is it free?</button><span aria-hidden="true">+</span></h3>')).toEqual(['Is it free?']);
+  // Everything marked as only for show: then that is all there is to read.
   expect(heads('<h2><span aria-hidden="true">Only drawn</span></h2>')).toEqual(['Only drawn']);
 });
 

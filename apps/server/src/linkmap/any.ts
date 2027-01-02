@@ -4,9 +4,21 @@ import { theBook, type Book } from './book';
 import { after, brought, factsOf, knownNames, madeOf, read, shares, usualLinks } from './domain';
 import { mapName } from './open';
 
+/**
+ * Any website's place, for anybody who asks and without an account: how strong it is among all of them, who
+ * makes it so, and what a link from one more would do. The owner's own screen (watch.ts) uses the same book
+ * and the same arithmetic, so the two never say different numbers. Nothing is kept about who asked, or for
+ * what.
+ */
+
 const GIVERS = 12;
+/** A name nobody wants to find on their screen. Its link is counted with the others, without its name. */
 export const RUDE = /porn|xxx|hentai|milf|escort|nude|fuck|camgirl|sexcam|xvideo|onlyfans/i;
 
+/**
+ * What a link from `from` does to `to`, or would. `found`: links to it that are younger than the map
+ * (watch.ts).
+ */
 export async function oneLink(book: Book, to: string, from: string, found: FoundLink[] = []): Promise<OneLink> {
   const host = mapName(from);
   const [own, theirs] = await Promise.all([read(book, to), shares(book, [host])]);
@@ -62,6 +74,7 @@ export async function anyDomain(
   };
 }
 
+/** Where most people who build with AI already have a page of their own to put their address on. */
 const FIRST_LINK = 'github.com';
 const NAMES: Record<string, string> = {
   'wikipedia.org': 'Wikipedia',
@@ -69,6 +82,10 @@ const NAMES: Record<string, string> = {
   'indiehackers.com': 'Indie Hackers',
 };
 
+/**
+ * The first thing a new owner is told, in the moment they type their address: nothing has to be opened for
+ * it. Null where the map can't say anything: no map here, or a free address, whose links count for its host.
+ */
 export async function placeSeen(
   domain: string,
   rivals: Array<{ host: string; name: string }> = [],

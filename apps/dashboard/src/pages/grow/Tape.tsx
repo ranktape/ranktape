@@ -5,20 +5,34 @@ import { settled } from '../../motion';
 import { rows } from './tapeMarks';
 import { useWidth } from './trafficKit';
 
+/**
+ * The web as a tape measure, pulled out as far as this domain reaches. It is printed on both edges as a real
+ * one is: how strong along the lower edge, the place among all websites along the upper. Rivals stand over it
+ * where they reach. Point at a place that could link here and the tape pulls out to where that link would
+ * bring it, in green, before anybody has lifted a finger.
+ */
+
 export interface OnTape {
   key: string;
   name: string;
   host: string;
+  /** 0 to 100 */
   at: number;
   you?: boolean;
+  /** read out, and shown when it is pointed at */
   says: string;
 }
 
 const HIGH = 60;
 const LANE = 34;
 
+/**
+ * How far "place" and "strength" reach, printed at the start of each edge: no number stands on them, and no
+ * long line.
+ */
 const WORD = { upper: 54, lower: 76 };
 
+/** Short lines from an edge inward: one path for each length, so a tape is three shapes and not two hundred. */
 const lines = (ticks: Tick[], px: number, size: 0 | 1 | 2, upper: boolean) => {
   const long = [5, 9, 16][size]!;
   const word = upper ? WORD.upper : WORD.lower;
@@ -28,6 +42,7 @@ const lines = (ticks: Tick[], px: number, size: 0 | 1 | 2, upper: boolean) => {
     .join('');
 };
 
+/** `ends`: where the tape ends, in pixels. A number the end would run through isn't printed. */
 function Print({
   px,
   of,
@@ -87,21 +102,29 @@ export function Tape({
   label,
 }: {
   of: number;
+  /** how much of it is on the table, 0 to 100 */
   to: number;
+  /** 0 to 100; null when nobody links here yet */
   you: number | null;
+  /** where the map before had it */
   was?: number | null;
   marks: OnTape[];
+  /** where a link would bring it */
   ghost: { at: number; says: string } | null;
   looked: string | null;
   onLook: (key: string | null) => void;
+  /** its place is being worked out */
   busy?: boolean;
+  /** pull it out now, also when the screen has long been there: this place is news */
   pull?: boolean;
+  /** what stands under it while nothing is pointed at */
   foot?: ReactNode;
   label: string;
 }) {
   const [box, width] = useWidth<HTMLDivElement>(1200);
   const px = width / to;
   const narrow = width < 480;
+  // On the first screen the tape is pulled out; later it only moves when the place does (motion.ts).
   const [out, setOut] = useState(() => !pull && settled());
   useEffect(() => {
     if (out) return;
@@ -129,6 +152,7 @@ export function Tape({
   const reached = Math.max(at, out && ghost ? ghost.at : 0);
   const seen = marks.find((m) => m.key === looked) ?? null;
   const reading = seen ? { at: seen.at, says: seen.says } : ghost;
+  // It hangs from its mark, on the side with room, and never leaves the tape.
   const long = (reading?.says.length ?? 0) * 8.2;
   const from = reading
     ? Math.max(0, Math.min(width - long, reading.at * px - (reading.at * px > width / 2 ? long - 3 : 0)))

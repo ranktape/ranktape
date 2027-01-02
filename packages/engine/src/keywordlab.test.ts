@@ -19,6 +19,7 @@ describe('the keyword lab', () => {
     expect(q.googleOnly).toContain('clipboard manager a');
     expect(q.googleOnly).toContain('clipboard manager z');
     expect(q.googleOnly).toContain('which clipboard manager');
+    // And the thing that does it for them, which is what a small site can build (tools.ts).
     expect(labQueries('Late fees').googleOnly).toEqual(
       expect.arrayContaining(['late fees calculator', 'late fees template', 'how to calculate late fees']),
     );
@@ -95,6 +96,7 @@ describe('the keyword lab', () => {
     expect(k('clipboard manager windows')).toMatchObject({ position: 26.3, impressions: 19 });
     expect(k('clipboard manager windows').volume).toBeUndefined();
     expect(k('clipboard manager vs ditto')).toMatchObject({ serp: 'open', intent: 'compare' });
+    // Google shows you for it even though no search box offered it: it counts, and it has no "offered" score
     expect(k('clipboard manager software')).toMatchObject({ offered: 0, impressions: 5 });
     expect(k('how to use a clipboard manager').question).toBe(true);
   });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Claim } from '@ranktape/engine';
 
-process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'omh-rulebook-'));
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'rt-rulebook-'));
 
 const { db } = await import('../db/app');
 const { checkRulebook, planRulebook, rulebookView, useRuleFetch } = await import('./rulebook');
@@ -65,6 +65,7 @@ describe('reading every source again', () => {
   test('a quote still on its page is found; a page that dropped it is changed; a page that did not open is unreachable', async () => {
     const two = claim('steady-2', STEADY.source.url, 'helps search engines discover URLs');
     expect(await checkRulebook(1000, [STEADY, two, MOVED, AWAY])).toEqual({ found: 2, changed: 1, unreachable: 1 });
+    // One visit per page, however many claims quote it.
     expect(opened).toEqual([STEADY.source.url, MOVED.source.url, AWAY.source.url]);
     expect(await states()).toEqual({ steady: 'found', 'steady-2': 'found', moved: 'changed', away: 'unreachable' });
     const moved = await db.get<{ note: string; changed_at: number }>(
@@ -83,6 +84,7 @@ describe('reading every source again', () => {
       "SELECT note, checked_at FROM rule_checks WHERE claim_id = 'steady'",
     );
     expect(steady).toEqual({ note: 'the page did not open', checked_at: 2000 });
+    // A page that answers with an error is not read as "changed".
     pages[MOVED.source.url] = { status: 503, text: 'Service Unavailable' };
     await checkRulebook(3000, [MOVED]);
     expect((await states()).moved).toBe('found');
@@ -98,6 +100,7 @@ describe('reading every source again', () => {
   });
 
   test("a robot check at another address that answers 200 doesn't switch a true rule off", async () => {
+    // eCFR sends programs to unblock.federalregister.gov, which answers 200 with a captcha.
     await checkRulebook(1000, [STEADY]);
     pages[STEADY.source.url] = {
       status: 200,
@@ -122,6 +125,7 @@ describe('what owners and their AI see', () => {
     );
     const v1 = await rulebookView(Date.UTC(2026, 11, 22));
     expect(v1.claims.find((c) => c.id === 'g-lang-from-words')).toMatchObject({ state: 'changed', counts: false });
+    // D claims are listed (they are the exam's false statements) but never count.
     expect(v1.claims.find((c) => c.id === 'd-fid')).toMatchObject({ grade: 'D', counts: false });
     expect(v1.summary.changed).toBe(1);
     expect(v1.summary.counting).toBe(v1.claims.filter((c) => c.grade !== 'D').length - 1);
