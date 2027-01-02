@@ -81,7 +81,7 @@
       "name": "@ranktape/engine",
       "version": "0.2.0",
       "dependencies": {
-        "node-html-parser": "^9.0.6",
+        "node-html-parser": "^9.1.0",
       },
     },
     "packages/report": {
