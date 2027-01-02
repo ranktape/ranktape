@@ -78,7 +78,8 @@ describe('what each change did', () => {
     expect(r.verdict).toBe('too_early');
     // the 7 full days after the day it went live
     expect(r.ready_on).toBe(addDays(LIVE, 8));
-    expect(r.said).toBe(`Too early: the 7-day look is ready on ${addDays(LIVE, 8)}.`);
+    expect(r.ready_on).toBe('2026-07-28');
+    expect(r.said).toBe('Too early: the 7-day look is ready on 28 Jul.');
     expect(
       judge(
         series(START, 210, (i) => 100 + wobble(i)),

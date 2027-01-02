@@ -5,7 +5,7 @@ import { OPENED_PAGE } from '../analytics/counted';
 import { randomId, sha256Hex } from '../lib/crypto';
 import { pagePath } from './deploys';
 import { QUIET_SPAN, type Swing } from './proof';
-import { swingOf, type ChangeResult, type Checkpoint } from './results';
+import { shortDay, swingOf, type ChangeResult, type Checkpoint } from './results';
 
 export const MEASURES = ['page_visits', 'google', 'ai', 'sales'] as const;
 export type Measure = (typeof MEASURES)[number];
@@ -197,12 +197,6 @@ const moved = (x: number) =>
   Math.round(x * 100) === 0 ? 'stayed the same' : `went ${x > 0 ? 'up' : 'down'} ${pct(x)}`;
 const addDays = (key: string, n: number) =>
   new Date(Date.parse(`${key}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
-const shortDay = (key: string) =>
-  new Date(Date.parse(`${key}T00:00:00Z`)).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-  });
 
 export interface Graded {
   grade: Grade;

@@ -95,6 +95,13 @@ export interface ChangeResult {
 
 const addDays = (key: string, n: number) =>
   new Date(Date.parse(`${key}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+/** "7 Jan": how a sentence names a day. */
+export const shortDay = (key: string) =>
+  new Date(Date.parse(`${key}T00:00:00Z`)).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
 const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
 
@@ -153,7 +160,7 @@ function googleWords(list: GoogleUpdate[]): string {
 export function sentence(c: Omit<Checkpoint, 'said'>): string {
   const pages = c.control === 'pages';
   let s: string;
-  if (c.verdict === 'too_early') s = `Too early: the ${c.days}-day look is ready on ${c.ready_on}.`;
+  if (c.verdict === 'too_early') s = `Too early: the ${c.days}-day look is ready on ${shortDay(c.ready_on)}.`;
   else if (c.verdict === 'too_few')
     s =
       c.smallest === null
