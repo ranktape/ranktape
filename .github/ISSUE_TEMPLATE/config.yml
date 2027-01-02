@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A question
+    url: https://github.com/ranktape/ranktape/discussions
+    about: Setting it up, or how something works
+  - name: A security hole
+    url: https://github.com/ranktape/ranktape/blob/main/SECURITY.md
+    about: Please write to us instead of opening an issue

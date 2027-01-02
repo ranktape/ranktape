@@ -1,0 +1,13 @@
+name: An idea
+description: What you want to know or do, and can't yet
+labels: [idea]
+body:
+  - type: textarea
+    attributes:
+      label: What are you trying to find out or do?
+      description: The question behind it helps more than the button you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How do you do it today?

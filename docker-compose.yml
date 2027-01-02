@@ -2,8 +2,8 @@ name: ranktape
 
 services:
   app:
+    image: ghcr.io/ranktape/ranktape:${RANKTAPE_VERSION:-latest}
     build: .
-    image: ranktape:latest
     restart: unless-stopped
     depends_on:
       clickhouse:

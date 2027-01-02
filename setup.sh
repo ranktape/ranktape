@@ -10,14 +10,17 @@ busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 domain=""
 proxy=""
+build=""
 for arg in "$@"; do
   case "$arg" in
     -h|--help)
       echo "./setup.sh analytics.example.com               on a server: https comes with it"
       echo "./setup.sh analytics.example.com --own-proxy   you already run nginx, Traefik, Caddy or a tunnel"
       echo "./setup.sh                                     on this computer, http://localhost:3300"
+      echo "  --build                                      build it from this folder, for your own changes"
       exit 0 ;;
     --own-proxy) proxy="yes" ;;
+    --build) build="1" ;;
     -*) stop "I don't know $arg. Try ./setup.sh --help" ;;
     *) domain="$arg" ;;
   esac
@@ -53,6 +56,7 @@ else
       -e "s#^DOMAIN=.*#DOMAIN=${domain:-localhost}#" \
       -e "s#^COMPOSE_PROFILES=.*#COMPOSE_PROFILES=$profiles#" \
       -e "s#^TRUST_PROXY=.*#TRUST_PROXY=$trust#" \
+      -e "s#^BUILD=.*#BUILD=$build#" \
       -e "s#^APP_SECRET=.*#APP_SECRET=$(secret)#" \
       -e "s#^POSTGRES_PASSWORD=.*#POSTGRES_PASSWORD=$(secret)#" \
       -e "s#^CLICKHOUSE_PASSWORD=.*#CLICKHOUSE_PASSWORD=$(secret)#" \
@@ -60,8 +64,9 @@ else
   say "Wrote .env with new secrets. Keep a copy of it: backups can't be read without APP_SECRET."
 fi
 
-say "Building and starting. The first time takes a few minutes."
-docker compose up -d --build
+say "Fetching RankTape and its two databases."
+./deploy/image.sh
+docker compose up -d
 
 url="$(sed -n 's/^APP_URL=//p' .env)"
 printf 'Waiting for RankTape'
