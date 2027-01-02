@@ -236,8 +236,10 @@ export function judgeChange(
     const crossed = proof.crossed && proof.crossed.day <= days ? proof.crossed : null;
     const google = updatesBetween(updates, addDays(day, -BEFORE), addDays(day, crossed?.day ?? days));
     let verdict: Verdict;
-    if (before.visits < MIN_VISITS || after.visits < MIN_VISITS || !look) verdict = 'too_few';
+    if (before.visits < MIN_VISITS || after.visits < MIN_VISITS) verdict = 'too_few';
+    // An answer stays one, also where a young website has too few quiet days for the longer look.
     else if (crossed) verdict = crossed.dir > 0 ? 'helped' : 'hurt';
+    else if (!look) verdict = 'too_few';
     else verdict = look.smallest > TOO_SMALL ? 'too_few' : 'no_change';
     const c = {
       ...base,

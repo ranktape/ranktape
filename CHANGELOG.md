@@ -6,8 +6,8 @@ Easier to try, and easier to check.
 
 **New**
 
-- `./demo.sh`: a made-up shop with 90 days of visits on your own computer, open in a minute, gone with `./demo.sh off`.
-- `bun run claims`: 22 claims about how well the engines judge, tried on websites where the truth is known. [How the numbers are worked out](docs/calculations.md) has the formula, the limits, the code and the test of each.
+- `./demo.sh`: a made-up shop with 90 days of visits, and people walking through it, on your own computer. Gone with `./demo.sh off`.
+- `bun run claims`: 27 claims about how well the engines judge, tried on websites where the truth is known. [How the numbers are worked out](docs/calculations.md) has the formula, the limits, the code and the test of each.
 - A day of crashes, full disks and lost answers, played against the code that saves visits. It found four mistakes, which are mended, and the days that found them stay in the test.
 - `./setup.sh` fetches a ready-made image for Intel and ARM servers, so nothing is built on yours. `--build` still builds it from your folder, and `RANKTAPE_VERSION` keeps you on one version.
 - Pages on [security](docs/security.md), [troubleshooting](docs/troubleshooting.md), [every tool](docs/tools.md), [everything in it](docs/everything.md) and [the map of the code](docs/how-it-works.md). The code carries its comments now.
@@ -17,6 +17,8 @@ Easier to try, and easier to check.
 
 - "Delete this person's data" left their clicks and arrivals behind, and knew only their newest 50 IDs. It empties every table that names them now, and a test fails when a new table is forgotten.
 - `/api/health` told a stranger everything when the proxy in front sent only `X-Real-IP`, as our own guide for nginx does.
+- A locked prediction about money was held against how far *visits* swing. Money swings far more, so on small shops it came out "right" in up to 17 of 100 cases where nothing had happened. Each number is held against itself now: 2 to 4 of 100.
+- A release that was clearly noticed on day 7 could say "too small to tell" on day 14, on websites younger than about three months.
 - `WEB_MAPS=1` could not work: two programs it needs were missing.
 - GitHub could not be connected on a server of one's own: the app asked for a name that was taken, in an account that was ours.
 - A busy first second could leave the dashboard blank.

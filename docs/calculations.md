@@ -63,7 +63,17 @@ If you look at ten numbers after a release, one of them went up. So you, or your
 
 - The row can't be changed: a Postgres trigger refuses it. Each one carries the SHA-256 of what it says, its time, and the hash of the one before. The hash you get is your receipt.
 - When the days are over it is graded *right*, *wrong* or *can't tell*, and nothing else that moved is counted in its favour.
+- *Right* needs two things: it moved at least as much as you said, and further than that very number moves by itself. So the same sums are taken around every quiet day of the past year, `w = ln((after + s) ÷ (before + s))` with `s` half a day's worth, and the real one has to clear `1.65 + 0.6·√(56 ÷ quiet days)` times their root mean square. Money is held against money, not against visits: it swings far more.
 - *Can't tell* is the answer when the search engine or AI it was about has not read the page again since the change. An answer can't come from a page nobody has read.
+
+| "Up by at least 10% in 14 days", called right | |
+| --- | --- |
+| nothing had happened: visits from Google, from AI answers, money from sales | 3 to 5%, 2 to 5%, 2 to 4% |
+| the release had doubled the visits: visits from Google | 95 to 97% |
+| the same seen in the money, with 600 visits a day | 77 to 86% |
+| the same with 60 visits a day | 15 to 24% |
+
+**What it can't do.** A shop with ten sales a fortnight sells twenty in some fortnights, for no reason at all. A release that doubled its sales mostly gets *can't tell* there, and that is the truth.
 
 [`grow/predictions.ts`](../apps/server/src/grow/predictions.ts) · [test](../apps/server/src/grow/predictions.test.ts) · who has read what since when: [`grow/seen.ts`](../apps/server/src/grow/seen.ts)
 

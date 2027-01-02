@@ -107,6 +107,17 @@ describe('what each change did', () => {
     );
   });
 
+  // 63 days before the release: enough quiet days for the looks of a week, too few for those of 14 and 28
+  // days.
+  test('an answer on day 7 is still the answer on day 14, where the longer look knows too little by itself', () => {
+    const release = addDays(START, 63);
+    const young = series(START, 110, (i) => (i > 63 ? 220 : 100) + wobble(i));
+    const [week, two, four] = judgeChange(young, release, addDays(release, 40), []).checkpoints;
+    expect([week!.verdict, two!.verdict, four!.verdict]).toEqual(['helped', 'helped', 'helped']);
+    expect([two!.clear_on_day, two!.smallest]).toEqual([7, null]);
+    expect(two!.said).toMatch(/^Helped: .* clear from day 7/);
+  });
+
   test('the day it went live counts on neither side', () => {
     const spike = series(START, 260, (i) => (i === 200 ? 5000 : 100 + wobble(i)));
     const r = judge(spike, LIVE, 7, LATER, []);
