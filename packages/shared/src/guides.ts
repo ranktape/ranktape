@@ -371,7 +371,7 @@ export const GUIDES: Guide[] = [
         at: 'press:Google Analytics',
       },
     ],
-    then: 'The blue line is yours, and the two are never added together. No name there? Connect Google, or bring your old tool’s file.',
+    then: 'The blue line is yours, and the two are never added together. No name there? Press Visitors. Still none? Connect Google, or bring your old tool’s file.',
   },
   {
     id: 'live',
