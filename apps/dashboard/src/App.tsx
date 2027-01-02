@@ -46,7 +46,6 @@ import { Bold, PlaceRow, useNavSheet, type Place } from './components/nav';
 import { PhoneRow, TabBar, type Tab } from './components/PhoneShell';
 import { DimIcon, Flag, LogoTile, SiteIcon } from './components/logos';
 import { Button, LiveDot, Popover, Spinner, Toaster } from './components/ui';
-import { LoveAsk } from './components/love';
 import { AddSite } from './pages/AddSite';
 import { Mark } from './components/brand';
 import { Connecting, Guard } from './components/Guard';
@@ -612,7 +611,6 @@ function Shell({
           )}
         </div>
         {!isShare && <TabBar tabs={tabs} more={more} words={pro} />}
-        {!isShare && !live && !guided && !askTour && <LoveAsk />}
         {!isShare && !guided && <Tour key={site.id} ask={askTour} again={again} />}
         <OfflineLine />
       </Frame>

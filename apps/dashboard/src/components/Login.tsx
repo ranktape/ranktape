@@ -92,46 +92,6 @@ const Quiet = ({ onClick, children, disabled }: { onClick: () => void; children:
   </button>
 );
 
-/**
- * Where the mail is, as our mail service tells it. Waiting is only hard when nothing is said, and "check your
- * inbox" is a lie to someone whose address has a typo.
- */
-function useFate(email: string, on: boolean, again: number): { says: string; bad?: boolean } | null {
-  const [state, setState] = useState<'delivered' | 'delayed' | 'bounced' | 'sent' | null>(null);
-  useEffect(() => {
-    setState(null);
-    if (!on) return;
-    let gone = false;
-    let n = 0;
-    let t: ReturnType<typeof setTimeout>;
-    const look = async () => {
-      // A mail lands in seconds or it takes minutes: often at first, then seldom, for as long as a code
-      // lives.
-      const r = await getJSON<{ state: typeof state }>('/api/auth/code/mail').catch(() => null);
-      if (gone) return;
-      if (r?.state) setState(r.state);
-      if (r?.state === 'delivered' || r?.state === 'bounced' || ++n > 40) return;
-      t = setTimeout(() => void look(), n < 8 ? 2500 : 20_000);
-    };
-    t = setTimeout(() => void look(), 2000);
-    return () => {
-      gone = true;
-      clearTimeout(t);
-    };
-  }, [email, on, again]);
-  const who = /@(gmail|googlemail)\./.test(email)
-    ? 'Gmail'
-    : /@(outlook|hotmail|live|msn)\./.test(email)
-      ? 'Outlook'
-      : /@(yahoo|ymail)\./.test(email)
-        ? 'Yahoo'
-        : 'Your mail service';
-  if (state === 'delivered') return { says: "It's there now. Not in sight? Look in spam." };
-  if (state === 'delayed') return { says: `${who} is holding it back. It can take a few minutes.` };
-  if (state === 'bounced') return { says: 'It came back. Is the address right?', bad: true };
-  return null;
-}
-
 const words = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'That went wrong. Try once more.');
 
 type Step = 'email' | 'code' | 'password' | 'choose' | 'offer';
@@ -170,14 +130,13 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
   const [busy, setBusy] = useState(false);
   const [paper, setPaper] = useState<CodeState>('ready');
   const [wait, setWait] = useState(0);
-  const [sends, setSends] = useState(0);
-  const fate = useFate(email, step === 'code', sends);
+  const [, setSends] = useState(0);
   const [asked, setAsked] = useState<{ email: string; team: string; role: string; hasAccount: boolean } | null>(null);
   const [came, setCame] = useState<CameIn | null>(null);
   // After sign-in, come back to where the person was going (but never to a one-time link).
   const next = (() => {
     const n = new URLSearchParams(window.location.search);
-    for (const k of ['reset', 'auth', 'signup', 'in', 'notme']) n.delete(k);
+    for (const k of ['reset', 'auth', 'signup', 'in', 'notme', 'demo']) n.delete(k);
     const s = n.toString();
     // /login and /signup are this screen's own addresses, not a place in the dashboard.
     return (
@@ -269,6 +228,12 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
     setBusy(false);
   };
 
+  const lookAround = () => run(async () => (await send('POST', '/api/auth/demo', {}), leave()));
+  // A link that ends in ?demo opens the made-up shop at once, where a server has one.
+  useEffect(() => {
+    if (features.demo && !invite && q.has('demo')) void lookAround();
+  }, []);
+
   const sendCode = (way: 'magic' | 'forgot') =>
     run(async () => {
       try {
@@ -346,15 +311,6 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
           <SixNumbers state={paper} onFull={(c) => void typed(c)} />
         </div>
         <Wrong>{msg}</Wrong>
-        {!msg && fate && (
-          <p
-            key={fate.says}
-            role="status"
-            className={`step-in mt-3 text-[16px] ${fate.bad ? 'text-[var(--critical)]' : 'text-muted'}`}
-          >
-            {fate.says}
-          </p>
-        )}
         {box && (
           <a
             href={box.to}
@@ -536,12 +492,7 @@ export function Login({ features, onDone }: { features: Me['features']; onDone: 
             </ToGoogle>
           )}
           {features.demo && !invite && (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              className={`${BIG} !text-muted`}
-              onClick={() => void run(async () => (await send('POST', '/api/auth/demo', {}), leave()))}
-            >
+            <Button variant="ghost" disabled={busy} className={`${BIG} !text-muted`} onClick={() => void lookAround()}>
               Try the live demo
             </Button>
           )}
