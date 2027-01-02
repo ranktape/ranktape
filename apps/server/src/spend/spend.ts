@@ -75,9 +75,12 @@ type BalanceReader = () => Promise<BalanceReading | null>;
 
 const readers = new Map<Supplier, BalanceReader>();
 
-export function useBalance(supplier: Supplier, reader: BalanceReader | null): void {
+/** Answers with the reader it replaced, so whoever swaps it for a moment can put it back. */
+export function useBalance(supplier: Supplier, reader: BalanceReader | null): BalanceReader | null {
+  const before = readers.get(supplier) ?? null;
   if (reader) readers.set(supplier, reader);
   else readers.delete(supplier);
+  return before;
 }
 
 /** What was bought after a balance was read, so the two can be added up. */

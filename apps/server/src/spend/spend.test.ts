@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from 'bun:test';
+import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { db } from '../db/app';
 import { LIMITS } from './limits';
 import { budgetLeft, buy, onItsOwn, purgePool, SpendCapped, useBalance } from './spend';
@@ -17,8 +17,15 @@ const ask = (question: string, cost = 0.1, most = 0.2) =>
     buy: async () => ({ value: ++bought, cost }),
   });
 
+// No balance to read in here. The real reader and budget go back at the end: the files that run after this one need them.
+const reader = useBalance('dataforseo', null);
+const budget = LIMITS.dataUsd;
+afterAll(() => {
+  useBalance('dataforseo', reader);
+  LIMITS.dataUsd = budget;
+});
+
 beforeEach(async () => {
-  useBalance('dataforseo', null);
   await db.run('DELETE FROM spend');
   await db.run('DELETE FROM bought_answers');
   LIMITS.dataUsd = 4;
