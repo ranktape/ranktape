@@ -45,9 +45,15 @@ afterAll(() => {
 });
 
 test('a stranger, and a customer, read how well we are and never how much we are used', async () => {
+  // Each door in front writes down who calls in its own way: nginx may only say X-Real-IP, a tunnel
+  // CF-Connecting-IP.
+  const doors: Array<Record<string, string>> = ['x-forwarded-for', 'x-real-ip', 'x-door-ip', 'cf-connecting-ip'].map(
+    (h) => ({ [h]: '8.8.8.8' }),
+  );
   for (const headers of [
     OUTSIDE,
-    { 'x-forwarded-for': '8.8.8.8' },
+    ...doors,
+    { via: '1.1 proxy' },
     { ...OUTSIDE, cookie: customer },
     { ...OUTSIDE, cookie: 'rt_s=made-up' },
   ]) {

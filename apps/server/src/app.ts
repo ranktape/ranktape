@@ -606,11 +606,12 @@ export function createApp(scripts: Scripts): Hono<AppEnv> {
     return mine.result;
   };
   /**
-   * The owner, signed in, or a call from this server itself: both doors write down who calls
-   * (deploy/Caddyfile).
+   * The owner, signed in, or a call from this server itself: whatever stands in front leaves one of these on
+   * a call from outside.
    */
+  const FROM_OUTSIDE = ['x-forwarded-for', 'x-real-ip', 'x-door-ip', 'cf-connecting-ip', 'forwarded', 'via'];
   const oneOfUs = async (c: Ctx, database: boolean): Promise<boolean> => {
-    if (!c.req.header('x-forwarded-for') && !c.req.header('x-door-ip')) return true;
+    if (!FROM_OUTSIDE.some((h) => c.req.header(h))) return true;
     const token = getCookie(c, SESSION_COOKIE);
     if (!token || !database) return false;
     const user = await sessionUser(token).catch(orElse(null, '[health] who is asking', 'this server'));
