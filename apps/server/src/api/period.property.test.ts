@@ -169,10 +169,27 @@ describe("days in the site's time zone (fast-check)", () => {
       ),
       {
         numRuns: 300,
-        examples: APIA.map((t): [number, string, '7d', number[]] => [t, 'Pacific/Apia', '7d', [0, 0.5, 1]]),
+        examples: [
+          ...APIA.map((t): [number, string, '7d', number[]] => [t, 'Pacific/Apia', '7d', [0, 0.5, 1]]),
+          // Lord Howe Island, just after its clock went back by half an hour: the hour that had begun was
+          // missing. Found by a run of this test.
+          [1333207800001, 'Australia/Lord_Howe', 'month', [0]],
+        ],
       },
     );
   }, 60_000);
+
+  test('the last 24 hours have every local hour once, also where the clock moves by half an hour', () => {
+    for (const tz of ['Australia/Lord_Howe', 'America/New_York', 'Asia/Kathmandu'])
+      for (const day of ['2026-04-04', '2026-10-03', '2026-03-08', '2026-11-01'])
+        for (let t = Date.parse(day) + 1; t < Date.parse(day) + 3 * DAY; t += 900_000) {
+          const p = resolvePeriod('24h', tz, new Date(t));
+          const hours = new Set<string>();
+          for (let x = p.from.getTime(); x < p.to.getTime(); x += 900_000) hours.add(hourOf(x, tz));
+          hours.add(hourOf(p.to.getTime() - 1, tz));
+          expect([tz, t, bucketKeys(p)]).toEqual([tz, t, [...hours].sort()]);
+        }
+  });
 
   test('"yesterday" is the whole local day before today, 23 to 25 hours', async () => {
     await fc.assert(

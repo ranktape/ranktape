@@ -222,13 +222,19 @@ export function dayCount(p: Pick<Period, 'from' | 'to' | 'tz'>): number {
 export function bucketKeys(p: Period): string[] {
   const keys: string[] = [];
   if (p.interval === 'hour') {
-    // Step on local hour boundaries (matters for zones like India, UTC+5:30).
-    const lp = parts(p.from, p.tz);
-    const start = p.from.getTime() - (lp.min * 60 + lp.s) * 1000 - (p.from.getTime() % 1000);
-    for (let t = start; t < p.to.getTime(); t += 3_600_000) {
+    if (p.to <= p.from) return keys;
+    // Step on local hour boundaries (matters for zones like India, UTC+5:30). The first and the last hour are
+    // asked for by their own moments: Lord Howe Island moves its clock by half an hour, so a step can begin
+    // an hour before the period does, or pass over the hour that has only just begun.
+    const add = (t: number) => {
       const k = localHourKey(new Date(t), p.tz);
       if (keys[keys.length - 1] !== k) keys.push(k);
-    }
+    };
+    const lp = parts(p.from, p.tz);
+    const start = p.from.getTime() - (lp.min * 60 + lp.s) * 1000 - (p.from.getTime() % 1000);
+    add(p.from.getTime());
+    for (let t = start + 3_600_000; t < p.to.getTime(); t += 3_600_000) add(t);
+    add(p.to.getTime() - 1);
   } else {
     // Every local day from the first to the one containing the last instant (the end is exclusive).
     const last = localDateKey(new Date(p.to.getTime() - 1), p.tz);
