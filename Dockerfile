@@ -11,6 +11,9 @@ COPY packages/cli/package.json packages/cli/
 RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
+# What a running server needs (it bundles the script for your pages itself), without the tools that built the rest.
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules \
+  && bun install --production --frozen-lockfile --filter @ranktape/server --filter @ranktape/tracker
 
 FROM oven/bun:1.4-slim
 WORKDIR /app

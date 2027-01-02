@@ -10,7 +10,7 @@ Easier to try, and easier to check.
 - `bun run claims`: 30 claims about how well the engines judge, tried on made-up websites where the truth is known, and on the real daily readers of 300 Wikipedia articles. [How the numbers are worked out](docs/calculations.md) has the formula, the limits, the code and the test of each.
 - `bun run yours visits.csv`: "did this release help?", asked of every day of your own website, from an export of Plausible, Umami, Fathom, Matomo or Google Analytics, or any file with a date and a number on each line. It names the days on which something changed. Nothing to install on a server, and nothing leaves your computer.
 - A day of crashes, full disks and lost answers, played against the code that saves visits. It found four mistakes, which are mended, and the days that found them stay in the test.
-- `./setup.sh` fetches a ready-made image for Intel and ARM servers, so nothing is built on yours. `--build` still builds it from your folder, and `RANKTAPE_VERSION` keeps you on one version.
+- `./setup.sh` fetches a ready-made image for Intel and ARM servers, so nothing is built on yours. It is about 125 MB to download. `--build` still builds it from your folder, and `RANKTAPE_VERSION` keeps you on one version.
 - Pages on [security](docs/security.md), [troubleshooting](docs/troubleshooting.md), [every tool](docs/tools.md), [everything in it](docs/everything.md) and [the map of the code](docs/how-it-works.md). The code carries its comments now.
 - On a phone, maps and charts keep their place when you look at another part of the screen and come back.
 
