@@ -4,7 +4,7 @@
  *
  *   bun run claims                  all of it, side by side: about half a minute
  *   bun run claims --seed 7         other made-up websites. The claims have to hold there too
- *   bun run claims --part release   one part alone: release, wikipedia, prediction, alarms, forecast, hidden, clicks, dial, robots, badday
+ *   bun run claims --part release   one part alone: release, wikipedia, model, prediction, alarms, forecast, hidden, clicks, dial, robots, badday
  *   bun run claims --json
  *
  * The websites are made up, because there the truth is known: whether a release changed anything, how many
@@ -29,7 +29,7 @@ import { findHidden } from '../packages/shared/src/hidden';
 import { madeUp } from '../packages/shared/src/hidden-sim';
 import { dialScore } from '../packages/shared/src/whatif';
 import { madeUpSearches } from '../packages/shared/src/whatif.sim';
-import { differ, mean } from './lib/usual-ways';
+import { differ, mean, structural } from './lib/usual-ways';
 import { DAYS, wikipedia } from './lib/wikipedia';
 
 interface Row {
@@ -175,6 +175,72 @@ const PARTS: Record<string, Part> = {
         },
         { what: 'when we added half as many again', got: noticed(0.5), of: '%', least: 0.6 },
         { what: 'when we added a fifth', got: noticed(0.2), of: '%', note: 'mostly too small to tell' },
+      ];
+    },
+  },
+  model: {
+    title:
+      'The model a statistician would take instead (a level that wanders, weekdays and noise: CausalImpact without a control series), looked at every day too:',
+    code: 'scripts/lib/usual-ways.ts',
+    run: async (seed) => {
+      const r = rng(seed * 32_452_843);
+      const more = (x: number[], day: number) => x.map((v, i) => (i > day ? Math.round(v * 1.5) : v));
+      const real = (await wikipedia()).flatMap(({ views }) =>
+        [1, 2].map(() => {
+          const day = 84 + Math.floor(r() * (DAYS - 28 - 84));
+          return { day, nothing: views, half: more(views, day) };
+        }),
+      );
+      const made = [20, 50, 200].flatMap((level) =>
+        Array.from({ length: 200 }, (_, s) => {
+          const of = { seed: seed * 4_000_037 + level * 10_000 + s, level, history: 182 };
+          const { total, release } = simulate(of);
+          return { day: release, nothing: total, half: simulate({ ...of, lift: 0.5 }).total };
+        }),
+      );
+      const held = (cases: typeof real) => {
+        const clearest = (x: number[], day: number, up: boolean) => {
+          const z = structural(x.slice(Math.max(0, day - 365), day));
+          return Math.max(
+            ...Array.from({ length: 22 }, (_, i) => z(x.slice(day + 1, day + 8 + i))).map((v) =>
+              up ? v : Math.abs(v),
+            ),
+          );
+        };
+        const quiet = cases.map((c) => clearest(c.nothing, c.day, false)).sort((a, b) => b - a);
+        const wrong = cases.filter((c) => proofEngine({ a: c.nothing }).prove(c.day).crossed).length;
+        const line = quiet[wrong]!;
+        const share = (yes: number) => yes / cases.length;
+        return {
+          usual: share(quiet.filter((z) => z > 1.96).length),
+          line,
+          notices: share(cases.filter((c) => clearest(c.half, c.day, true) > line).length),
+          ours: share(cases.filter((c) => proofEngine({ a: c.half }).prove(c.day).crossed?.dir === 1).length),
+        };
+      };
+      const [articles, websites] = [held(real), held(made)];
+      return [
+        { what: 'nothing released, said that something had changed: the articles', got: articles.usual, of: '%' },
+        {
+          what: 'the made-up websites',
+          got: websites.usual,
+          of: '%',
+          note: 'at its usual line of 1.96 standard errors',
+        },
+        { what: 'the line at which it is wrong as seldom as RankTape: the articles', got: articles.line },
+        { what: 'the made-up websites', got: websites.line, note: 'and nobody tells you which one yours needs' },
+        {
+          what: 'half as many again, noticed at that line: the articles',
+          got: articles.notices,
+          of: '%',
+          note: `RankTape ${number(articles.ours, '%')}`,
+        },
+        {
+          what: 'the made-up websites',
+          got: websites.notices,
+          of: '%',
+          note: `RankTape ${number(websites.ours, '%')}`,
+        },
       ];
     },
   },
@@ -538,6 +604,6 @@ for (const id of ids) {
   console.log('');
 }
 console.log(
-  `${broken ? paint(31, `${broken} of ${kept + broken} claims don't hold`) : `${kept} of ${kept} claims hold`}. ${Math.round((Date.now() - started) / 1000)} seconds.\n`,
+  `${broken ? paint(31, `${broken} of ${kept + broken} claims don't hold`) : kept ? `${kept} of ${kept} claims hold` : 'Nothing is promised in this part'}. ${Math.round((Date.now() - started) / 1000)} seconds.\n`,
 );
 process.exit(broken ? 1 : 0);

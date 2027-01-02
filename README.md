@@ -46,7 +46,7 @@ The first account you make owns the server, and sign-up closes behind it. Your o
 
 Each has its formula, its limits, its code and its test on [one page](docs/calculations.md).
 
-- **Did this release help?** The median of all weekday-to-weekday differences (Hodges and Lehmann, 1963), held against the same number on every quiet day of the past year. One line is set for all 22 daily looks together, so looking every day costs nothing.
+- **Did this release help?** The median of all weekday-to-weekday differences (Hodges and Lehmann, 1963), held against the same number on every quiet day of the past year. One line is set for all 22 daily looks together, so looking every day costs nothing. We also [held it against](docs/calculations.md#did-this-release-help) the kind of model statisticians use: neither sees clearly more, but that one needs another limit for every kind of website.
 - **One prediction, locked.** Before the result is in, you or your agent say what should move, and by how much. Postgres refuses to change the row, and each carries the hash of the one before. It counts as right only when it moved further than that number moves by itself, so a good fortnight for sales proves nothing.
 - **Who has read it since.** An AI can't answer from a page it hasn't read. For each page a release touched you see whether ChatGPT, Claude, Perplexity and Google came back, from Vercel's logs or a few lines on your server.
 - **What happened yesterday?** A change has to survive seven ordinary explanations: the weekday, robots, a Google update, a broken script. Then the sentence is checked too, and the word *because* has to be earned. Most mornings it says nothing.

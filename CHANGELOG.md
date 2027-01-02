@@ -1,5 +1,9 @@
 # What changed
 
+## Next
+
+- `bun run claims` holds the answer about a release against a stronger opponent than a t-test: a structural time-series model. [Neither sees clearly more](docs/calculations.md#did-this-release-help); the page says where each is better.
+
 ## 0.7.0
 
 Easier to try, and easier to check.

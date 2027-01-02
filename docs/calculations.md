@@ -72,6 +72,17 @@ The t-test promises 5%. It misses that because days aren't independent: a good w
 
 Things do happen to articles, so not every yes in the first table has to be wrong, in any row. In the second one we multiplied the real numbers, which is a cleaner step than most releases make. The numbers are [in this repo](../scripts/fixtures/wikipedia/readers.tsv), and `bun scripts/wikipedia.ts` asks Wikimedia whether they are theirs.
 
+**Against a better opponent.** A t-test is easy to beat. So we took the model a statistician would take: a level that wanders from day to day, a weekday pattern and noise, fitted by maximum likelihood to the days before, a year at most, and its forecast held against what came. CausalImpact does the same when it has no control series. On days made by that very model it is wrong 4 to 8 times in 100, as it should be. Looked at every day, like ours:
+
+| | made-up websites | the articles |
+| --- | --- | --- |
+| nothing released, at its usual line of 1.96 standard errors: said that something had changed | 19 to 23% | 8 to 13% |
+| the line at which it is wrong as seldom as RankTape | 3.3 to 3.8 | 2.3 to 3.0 |
+| half as many visits again, noticed at that line | 54 to 76% | 62 to 76% |
+| the same, noticed by RankTape | 62 to 68% | 73 to 79% |
+
+So neither sees clearly more than the other. The difference is the line. The model needs another one for every kind of website, and nobody tells you which one yours needs. RankTape reads it off your own quiet days. If you know a model that does better, its place is [`scripts/lib/usual-ways.ts`](../scripts/lib/usual-ways.ts), and we would like to see it win.
+
 **On your own website.** An article isn't a shop, so ask it about yours. It takes an export of Plausible, Umami, Fathom, Matomo or Google Analytics, or any file with a date and a number on each line, and puts the question to every single day: had something gone live then, who would have said that it changed something? It names the days on which something did. You know whether it is right.
 
 ```bash
