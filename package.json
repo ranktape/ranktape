@@ -15,6 +15,7 @@
     "test": "bun test",
     "claims": "bun scripts/claims.ts",
     "figures": "bun scripts/figures.ts",
+    "tools": "bun scripts/tools.ts",
     "typecheck": "tsc -p apps/server --noEmit && tsc -p packages/shared --noEmit && tsc -p packages/tracker --noEmit && tsc -p apps/dashboard --noEmit && tsc -p packages/engine --noEmit && tsc -p packages/report --noEmit && tsc -p packages/cli --noEmit",
     "format": "prettier --write \"{apps,packages,scripts}/**/*.{ts,tsx,css}\""
   },

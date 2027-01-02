@@ -1,105 +1,87 @@
-<h1 align="center">RankTape</h1>
+# RankTape
 
-<p align="center"><b>The open-source alternative to Google Analytics that also tells you what to do next.</b><br>
-Visitors, sales, Google and AI answers in one dashboard, on your own server. No cookies.</p>
+Web analytics that shows its work, to you and to the coding agent that acts on it.
 
-<p align="center">
-<a href="https://ranktape.com/demo/">Live demo</a> ·
-<a href="#run-it">Run it</a> ·
-<a href="docs/self-hosting.md">Self-hosting guide</a> ·
-<a href="https://ranktape.com">RankTape Cloud</a> ·
-<a href="#connect-your-ai">MCP</a>
-</p>
+**[Live demo](https://ranktape.com/demo/)** · [Run it](#run-it) · [How the numbers are worked out](docs/calculations.md) · [Everything in it](docs/everything.md) · [Hosted for you](https://ranktape.com)
 
-![The dashboard: visitors, revenue and where they came from](docs/images/home.webp)
+![The home screen of a made-up shop: one sentence first, then visitors, money, and each release on the chart](docs/images/home.webp)
+
+Coding agents can read your analytics now, and they believe what they read. Ask one whether Tuesday's release helped: it finds 412 visits this week and 371 the week before, says yes, and builds on that. But a website moves that much by itself.
+
+Here are 100 releases that changed nothing, and how often each way of looking called one better or worse:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/nothing-changed-dark.svg"><img src="docs/images/nothing-changed.svg" alt="This week beside last week: 55 wrong calls. A t-test looked at every day: 26. RankTape looked at every day: 1." width="760"></picture>
+
+So an answer from RankTape says what it was held against, how sure it is, and *too small to tell* when that is the truth. You don't have to believe this page either. One command makes up websites where the truth is known, and has them judged by the same code that judges yours:
+
+```bash
+bun install
+bun run claims     # 22 claims, half a minute, no database, nothing leaves your computer
+```
 
 ## Run it
 
-You need a computer or a small server with [Docker](https://docs.docker.com/engine/install/): 2 GB of memory is enough.
+You need [Docker](https://docs.docker.com/engine/install/) and 2 GB of memory.
 
 ```bash
 git clone --depth 1 https://github.com/ranktape/ranktape.git
 cd ranktape
-./setup.sh analytics.example.com
+./demo.sh                       # to look around: a made-up shop, on your own computer
+./setup.sh stats.example.com    # for real: on a server, with its certificate
 ```
 
-Point the domain at the server first, and the certificate makes itself. Already running nginx, Traefik or a tunnel? Add `--own-proxy`. To try it on your own computer, leave the domain out and open http://localhost:3300.
-
-The first account you make owns the server. After that only people you invite can join. Everything else is in the [self-hosting guide](docs/self-hosting.md).
-
-Then add one line to your website:
+Then one line on your website:
 
 ```html
-<script defer src="https://analytics.example.com/tape.js" data-site="example.com"></script>
+<script defer src="https://stats.example.com/tape.js" data-site="example.com"></script>
 ```
 
-Or press **Install** and let Claude, Cursor or another assistant put it in for you. Your own events, sales and accounts: [what the script can do](docs/tracking.md).
+The first account you make owns the server, and sign-up closes behind it. Mail, Google, your own proxy, backups and updates are in the [guide](docs/self-hosting.md).
 
-## What you get
+## The unusual parts
 
-Nothing is held back for the paid version: funnels, sales, recordings and the AI tools are all in here, for as many websites as you like.
+The formula, the limits, the code and the test of each are on [one page](docs/calculations.md).
+
+- **Did this release help?** The median of all weekday-to-weekday differences (Hodges and Lehmann, 1963), held against the same number on every quiet day of the past year. One line is set for all 22 daily looks together, so looking every day costs nothing.
+- **One prediction, locked.** Before the result is in, you or your agent say what should move, and by how much. Postgres refuses to change the row, and each carries the hash of the one before. Nothing else that went up counts later.
+- **Who has read it since.** An AI can't answer from a page it hasn't read. For each page a release touched you see whether ChatGPT, Claude, Perplexity and Google came back, from Vercel's logs or a few lines on your server.
+- **What happened yesterday?** A change has to survive seven ordinary explanations: the weekday, robots, a Google update, a broken script. Then the sentence is checked too, and the word *because* has to be earned. Most mornings it says nothing.
+- **Visits an AI sent that don't say so.** They arrive as "Direct", minutes after the assistant opened that same page. The test that neuroscience uses to see whether one nerve cell fires another finds them, and gives a range.
+- **Where the clicks from Google went.** Fewer people searched, your place fell, they pressed less often: each gets its Shapley value, and the lines add up to the change, to the click.
+- **Books for visits.** Every hour, what arrived equals what was kept out, repeated and counted, and what was counted equals what is saved, waiting and lost. A test plays days of crashes, full disks and lost answers against it.
+- **Money finds its visit** by an order number, a known customer, the page they came back to. By time only when a single visit was there, and then it says "likely". A sale that can't be tied gets a row of its own.
+- **The public link map on your own disk.** 126 million websites and 1.5 billion links, five bytes each. What one more link would add is arithmetic.
+
+## Your agent
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/a-release-dark.svg"><img src="docs/images/a-release.svg" alt="A release on day 0, a locked prediction, who read the pages again, and one look a day until the answer on day 16" width="760"></picture>
+
+Settings → Connect AI connects Claude Code, Codex, Cursor and others to [126 tools](docs/tools.md) over MCP. 80 can only read, and [security](docs/security.md) says what a key can never do. Beside your code, `npx ranktape gate` sends the agent back when a page would vanish without a redirect, or a `noindex` was left in. It needs no account and no network.
+
+## The usual parts
 
 | | |
 | --- | --- |
-| ![Who ChatGPT, Gemini, Claude and Perplexity sent you](docs/images/ai.webp) | ![Every sale, and the visit that brought it](docs/images/money.webp) |
-| ![Where people come from, and what each place earned](docs/images/sources.webp) | ![Where people stop on the way to paying](docs/images/funnels.webp) |
+| ![Where people come from, and what each place earned](docs/images/sources.webp) | ![Every sale, and the visit that brought it](docs/images/money.webp) |
+| ![Where people stop on the way to paying](docs/images/funnels.webp) | ![People on the website right now](docs/images/live.webp) |
 
-**The numbers**
-- Visitors, pages, sources, countries, devices, campaigns, live on a globe
-- Goals, funnels, journeys, retention, segments, alerts and a daily PDF
-- Session recordings only you can open: the browser locks them with your key before they leave
-- Robots that pretend to be people are kept out, and you can see which
+Live visitors, funnels, journeys, retention, campaigns, recordings locked in the visitor's browser with a key only you have, Search Console beside your sales, nine payment companies, releases from Vercel and GitHub, alerts, a daily PDF, a site check. [One line for each thing](docs/everything.md).
 
-**The money**
-- Every sale tied to the visit, post or page that brought it: Stripe, Paddle, Lemon Squeezy, Polar, Dodo Payments, Razorpay, Cashfree, Shopify, WooCommerce
-- Refunds counted as refunds
+## Where it is weak
 
-**Google and AI**
-- Search Console beside your visits: what people searched, what they did next, who paid
-- Visits from ChatGPT, Claude, Perplexity and Gemini, and which AI robots read your pages
-- A site check that says what is broken and how to fix it, page by page
-- Rivals: three searches worth your time, what each would bring *you*, and later what came of it
-- Keywords nobody has answered yet, and who links to your rivals but not to you
+- A release that brings a fifth more visits is noticed about one time in seven. The other six times it says that it can't tell.
+- Without cookies, somebody who comes back tomorrow is a new visitor. Attribution mode, which you switch on, keeps an ID in the browser.
+- A robot that comes alone, from a home address, and behaves like a person is counted as a person.
+- Rankings, search volumes and asking the AIs need an account of yours at DataForSEO.
+- It wants ClickHouse and Postgres. They come along in Docker, but it isn't one small file.
 
-**Your AI**
-- An MCP server with more than 100 tools, so your assistant can read the numbers and do the work
+## Hosted, or your own
 
-![People on your website right now](docs/images/live.webp)
+It is the same product. [RankTape Cloud](https://ranktape.com/pricing/) adds updates, backups, search data and the web map: free for one website up to 3,000 visitors a month, from $20 above that. A website can move between the two, both ways, with everything it has.
 
-## Connect your AI
+## Inside
 
-Settings → Connect AI shows the two clicks for Claude, Cursor, Codex and others. The address is your server's own:
-
-```
-https://analytics.example.com/mcp
-```
-
-## Cloud or your own server
-
-|  | Your own server | [RankTape Cloud](https://ranktape.com/pricing/) |
-| --- | --- | --- |
-| The product | The same | The same |
-| Websites and visits | As many as your server carries | By plan |
-| Search volumes, rankings, AI answers | With your own DataForSEO account | Included |
-| Who links to your rivals, how others grew | `WEB_MAPS=1`, if your server can read 8 to 12 GB at a time | Included |
-| Updates and backups | `./update.sh`, `./backup.sh` | Done for you |
-| Price | Your server and your time | Free for one small website (3,000 visitors a month), more from $20 |
-
-**You can change your mind.** In either one, Settings → Website → **Move** makes a link that takes a website along with every visit, sale, customer and goal. Paste it in the other one. Nothing counts twice.
-
-## Keep it running
-
-```bash
-./update.sh            # the newest version; it makes a backup first
-./backup.sh            # everything into one file
-./restore.sh <file>    # and back
-```
-
-Settings live in `.env`. Each one says what it does in [`.env.example`](.env.example): mail, Google sign-in and Search Console, bought search data, daily backups to S3. [What changed](CHANGELOG.md) is written down for each version.
-
-## What it is made of
-
-[Bun](https://bun.sh) and [Hono](https://hono.dev) for the server, [ClickHouse](https://clickhouse.com) for visits, Postgres for accounts, React for the dashboard, and a tracking script without cookies.
+[Bun](https://bun.sh) and [Hono](https://hono.dev), [ClickHouse](https://clickhouse.com) for visits, Postgres for accounts, React for the dashboard.
 
 ```
 apps/server         takes visits, answers the dashboard, speaks MCP
@@ -110,26 +92,12 @@ packages/cli        the command line
 packages/shared     what they share
 ```
 
-To work on it:
-
-```bash
-bun install
-bun run dev         # databases in Docker, the app on http://localhost:3300
-bun test
-```
-
-[How it works](docs/how-it-works.md) is the map of the code, and [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. Questions are welcome in the [discussions](https://github.com/ranktape/ranktape/discussions).
+`bun run dev` starts it all, `bun test` needs no database. [How it works](docs/how-it-works.md) is the map of the code, and [CONTRIBUTING](CONTRIBUTING.md) says how to send a change.
 
 ## Privacy
 
-No cookies by default, and nothing that follows a visitor from day to day: a visitor is counted with a number made from address and browser that changes every day, and neither of the two is stored. Attribution mode, which you switch on yourself, keeps a random ID in the browser. Countries and cities come from a list on your own server: [IP Geolocation by DB-IP](https://db-ip.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-
-Found a hole? [SECURITY.md](SECURITY.md).
+No cookies by default. A visitor is counted with a number made from address and browser that changes every day, and neither of the two is stored. Names and emails of your signed-in users are sealed in their browser with your key. Countries come from a list on your own server: [IP Geolocation by DB-IP](https://db-ip.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Licence
 
-[AGPL-3.0](LICENSE). Use it, change it, run it for your clients. If you offer a changed version to others over the internet, share your changes under the same licence.
-
-The script that goes on your website ([packages/tracker](packages/tracker)) is MIT, so it asks nothing of your website. The engine, the report and the command line are Apache-2.0, and also live on their own in [ranktape/seo-brain](https://github.com/ranktape/seo-brain). [NOTICE](NOTICE) names the work of others in here.
-
-The name RankTape and its mark are not part of the licence: a service of your own needs a name of its own.
+[AGPL-3.0](LICENSE): use it, change it, run it for your clients, and if you offer a changed version to others, share the changes. The [script](packages/tracker) on your website is MIT. The engine, the report and the command line are Apache-2.0, and also live in [ranktape/seo-brain](https://github.com/ranktape/seo-brain). [NOTICE](NOTICE) names the work of others in here. The name RankTape and its mark are not part of the licence.

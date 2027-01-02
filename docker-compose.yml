@@ -10,7 +10,7 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-    env_file: .env
+    env_file: ${ENV_FILE:-.env}
     environment:
       DATA_DIR: /data
       TRUST_PROXY: ${TRUST_PROXY:-none}
